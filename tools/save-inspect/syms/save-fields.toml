@@ -80,7 +80,7 @@ meaning = "boolean array (all 0x01 in the one sample)"
 confidence = "speculative"
 evidence = "save-inspect README, one played DS1 save"
 
-# ---- SAVE/1 + SAVE/7 decoded (2026-09-06, structural analysis) ----
+# ---- Game-specific SAVE arrays (DS1 corrected by issue #33) ----
 
 [[field]]
 kind = "SAVE"
@@ -88,9 +88,9 @@ id = 1
 game = "ds1"
 record_size = 32
 range = [0, 32]
-meaning = "actor record: party slot 0-3 / empty (0xFF-filled); word at +1 = index into the visible-object array (SAVE/7)"
-confidence = "probable"
-evidence = "size 10240 = 320x32; records 0-3 populated (the 4-PC party), 4+ 0xFF; +1 values 27/106/105/104 adjacent for co-spawned members"
+meaning = "actor draw record. The word at +1 indexes an 8-byte record in SAVE/8"
+confidence = "verified"
+evidence = "Preserver Engine #33; DS1 save tables and draw-list accessor at file 0x25703"
 
 [[field]]
 kind = "SAVE"
@@ -105,10 +105,31 @@ evidence = "size 11840 = 320x37 = the DGROUP:0x67bb actor array stride from the 
 [[field]]
 kind = "SAVE"
 id = 7
+game = "ds1"
+record_size = 21
+range = [0, 21]
+meaning = "item pool record"
+confidence = "verified"
+evidence = "Preserver Engine #33; DS1 SAVE pointer setup at 0x69095 and item-pool stride at 0x83CDF"
+
+[[field]]
+kind = "SAVE"
+id = 8
+game = "ds1"
+record_size = 8
+range = [0, 8]
+meaning = "record indexed by an actor draw entry in SAVE/1"
+confidence = "verified"
+evidence = "Preserver Engine #33; DS1 SAVE pointer setup at 0x6909D and indexed read at 0x25703"
+
+[[field]]
+kind = "SAVE"
+id = 7
+game = "ds2"
 range = [0, 8400]
 meaning = "visible-object array: 1050 records x 8 bytes (word x, word y, byte, flags byte 0x20 active/0x40 dirty, word owner = actor index into SAVE/1)"
 confidence = "probable"
-evidence = "size 8400 = 1050x8, both games; record layout from the ovr18 accessor analysis (engine-quirks dossier)"
+evidence = "DS2 size 8400 = 1050x8; record layout from the ovr18 accessor analysis (engine-quirks dossier)"
 
 [[field]]
 kind = "SAVE"

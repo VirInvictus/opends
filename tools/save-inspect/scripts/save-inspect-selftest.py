@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Regression checks for the save-edit write path, using a synthetic GFF."""
+"""Save editor and semantic diff regressions, using synthetic GFFs."""
 
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -61,6 +63,54 @@ def check_backup_collision(save, dump, original, summary):
     assert save.read_bytes() == original.replace(b"ab", b"yb", 1)
 
 
+def check_game_specific_save_annotations(before, after):
+    header = {"header": {"version": 0x30000, "file_flags": 0, "data0": 0}}
+    before.write_bytes(
+        save_inspect.write_gff(header, [("SAVE", n, bytes(64)) for n in (1, 7, 8)])
+    )
+    offsets = {1: 33, 7: 22, 8: 9}
+    after_chunks = []
+    for n, offset in offsets.items():
+        payload = bytearray(64)
+        payload[offset] = 1
+        after_chunks.append(("SAVE", n, bytes(payload)))
+    after.write_bytes(save_inspect.write_gff(header, after_chunks))
+
+    def annotations(game):
+        result = subprocess.check_output(
+            [
+                sys.executable,
+                str(SCRIPT.parent / "scripts" / "save-semantic-diff.py"),
+                str(before),
+                str(after),
+                "--game",
+                game,
+                "--json",
+            ],
+            text=True,
+        )
+        return {
+            row["chunk"]: row["clusters"][0]["annotations"]
+            for row in json.loads(result)["chunks"]
+        }
+
+    ds1 = annotations("ds1")
+    assert len(ds1["SAVE-1"]) == 1 and "SAVE/8" in ds1["SAVE-1"][0]["meaning"]
+    for chunk_id in (7, 8):
+        (annotation,) = ds1[f"SAVE-{chunk_id}"]
+        assert annotation["record"] == 1
+        assert annotation["field_offset_in_record"] == 1
+    assert ds1["SAVE-7"][0]["meaning"] == "item pool record"
+
+    ds2 = annotations("ds2")
+    assert len(ds2["SAVE-1"]) == 1 and "SAVE/7" in ds2["SAVE-1"][0]["meaning"]
+    assert (
+        len(ds2["SAVE-7"]) == 1
+        and "visible-object array" in ds2["SAVE-7"][0]["meaning"]
+    )
+    assert ds2["SAVE-8"] == []
+
+
 def main():
     with TemporaryDirectory() as scratch:
         root = Path(scratch)
@@ -74,7 +124,8 @@ def main():
         check_backup_collision(save, dump, original, summary)
         save.write_bytes(original)
         check_parse_count(save, dump, out, original, summary)
-    print("save-edit selftest passed")
+        check_game_specific_save_annotations(save, out)
+    print("save-inspect selftest passed")
 
 
 if __name__ == "__main__":

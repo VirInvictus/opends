@@ -23,7 +23,7 @@ section 6.
 | DGROUP [0x11b8] / [0x4c25] | interaction mode (0 none, 1 walk, 2 melee cursor, 3 spell, 4 ranged cursor, 5 other) / saved mode |
 | DGROUP [0x4979] | active party-member slot, copied from VM:0x369 at region enter (0x1d536) |
 | DGROUP [0x11d6] (dword) | master frame tick (incremented at 0x25d21) |
-| VM:0x35b (dword) | game clock: +1 every 64 master ticks in mode 1, non-combat (0x25d42..0x25d62); SECONDS-scale (chargen-flow.md 4) |
+| VM:0x35b (dword) | game clock: +1 every 64 master ticks in mode 1, out of combat, with `[0x0BC9] != 2` (0x25d42..0x25d62); SECONDS-scale (chargen-flow.md 4) |
 | DGROUP [0x1650]/[0x1652] | formation half-width / height = desc&7 / desc>>8 of the leader's charrec+0x3d descriptor byte (0x21f54) |
 | DGROUP [0x546]/[0x548] + 4*slot | party formation-destination tiles (0x142f:0x323) |
 | DGROUP [0x42cc]:[0x42ce] | far ptr to the 13-byte-stride TRIGGER table |
@@ -192,8 +192,15 @@ while the leader stays outside the margin. Clicks convert viewport->world
 as (click + offset) >> 4 (e.g. 0x1d821).
 
 Master tick (0x25d18): [0x1f7e] = dirty; [0x11d6]++; every 8 ticks set
-[0x1194] (the palette-pump request honored at 0x1a93c); every 64 ticks, in
-mode 1, non-combat: VM:0x35b++ (the game clock). Main loop (0x1a5f0..
+[0x1194] (the palette-pump request honored at 0x1a93c). Every 64
+ticks the clock at `VM:0x35b` advances by one if `[0x11B8] == 1`,
+`GSTATE:0x0019 == 0`, and `[0x0BC9] != 2`. The third guard is at
+file `0x25D56`. In [Preserver Engine's runtime check](https://github.com/VirInvictus/opends/issues/33),
+the clock advanced 11 units over 700 ticks with the walk cursor
+active. It stayed fixed with the attack or look cursor, on the
+inventory or character sheet, and in combat.
+
+Main loop (0x1a5f0..
 0x1a960): cursor latch, dialog service, cycle pump, exploration tick,
 regen tick, loop while [0x11da] == 0. Region enter (0x1cda0..0x1cf29): mode
 = 1, the four StartCycle registrations, party sprites placed, [0x4979] =

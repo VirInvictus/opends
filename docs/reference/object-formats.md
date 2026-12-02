@@ -291,6 +291,20 @@ reference these ids (negated). Layout (`gff_ojff_t`):
 | 19 | i8 | bonus (39 on bags only; capacity?) | H |
 | 20 | u8 | enchantment plus (0 = mundane; 1-3 appended to the display name) | H (2026-11-23 census: 61 records with +20>0, every cross-checkable one matching its in-game +N name -- 2642 Mace +2, 2533 Sling +2, 30005 Dag's Dagger +3; surfaced by the Sling +1 cross-read) |
 
+**DS1 shop prices.** The sell offer displays the item value at
++6 (file `0x83CCA–0x83CFE`). When `IT1R` +0x0F has bit 0x02,
+TAKE IT multiplies that value by the quantity word at +2 in
+32 bits (file `0x83D58–0x83D98`). Other items pay the displayed
+value. A value of 9,999 refuses the sale (file `0x83C99`).
+In the [Preserver Engine reproduction](https://github.com/VirInvictus/opends/issues/33), a stack of
+240 one-ceramic arrows displayed an offer of 1 and paid 240.
+
+The buy routine reads the low quantity byte at +2 for the same
+flag, or uses one for other items. It multiplies value by that
+quantity, zero-extends the low 16 bits, then compares with and
+subtracts from party money (file `0x8384B–0x838CE`). A stack
+price over 65,535 therefore wraps modulo 65,536.
+
 ### 4.2 DS2 item instance (type 1 payload, 23 bytes)
 
 | Off | Type | Field | Conf |

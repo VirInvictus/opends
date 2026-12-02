@@ -691,18 +691,82 @@ end-to-end editing.
 
 ### 3.2 DARKRUN.GFF `SAVE` chunks
 
-The DS1 `DARKRUN.GFF` carries ~60 `SAVE` chunks. Each is an
-opaque byte blob in the GFF; the chunk id assigns its
-semantics. Known assignments (DS1 GOG 1.10):
+A full DS1 GOG 1.10 save writes 60 `SAVE` chunks. Chunk `n`
+uses entry `n - 1` in the 60-entry far-pointer table at
+`DS:0x12E2` (file offset `0x49C42`) and the parallel u32 size
+table at file offset `0x3EA20`. Sizes below are table values in
+bytes. Static addresses use the segment words stored in the EXE.
+Add `0x1000` to those segment words for the contributor's Ghidra
+image base. Bracketed entries name pointer cells copied into the
+table at runtime (file `0x69085–0x6912A`).
 
-| Chunk     | Size     | Contents                                        |
-|-----------|---------:|-------------------------------------------------|
-| `SAVE/1`  | ~10 KB   | Largest; structure not yet RE'd                 |
-| `SAVE/5`  | ~2.4 KB  | **Party combat sub-blocks** (see §3.3)          |
-| `SAVE/6`  | ~1.2 KB  | **Party character sub-blocks** (see §3.4)       |
-| `SAVE/10..17` | 2 B each | u16 LE values; counters / region pointers (semantic TBD) |
-| `SAVE/18` | ~51 B    | Boolean array (all `0x01` in a played save)     |
-| `SAVE/2..4, 7..9, 19+` | varies | Various per-region state; not yet RE'd |
+The [Preserver Engine report](https://github.com/VirInvictus/opends/issues/33)
+supplied the mapping and checked chunks 1–22 against a live memory
+dump. OpenDS read back both tables in the canonical executable.
+Rows marked unidentified have a known address and size.
+
+| SAVE id | Data address or pointer source | Bytes | Contents |
+|---|---|---:|---|
+| 1 | `4356:6694` | 10,240 | Actor draw records, 320 × 32 bytes |
+| 2 | `3972:08A6` | 912 | Exploration order records |
+| 3 | `3972:0C36` | 1,572 | Slot-state table starts here |
+| 4 | `3972:0366` | 1,344 | Animation and movement records |
+| 5 | `DS:[0x1665]` | 2,436 | Party combat sub-blocks (§3.3) |
+| 6 | `DS:[0x1661]` | 1,207 | Party character sub-blocks (§3.4) |
+| 7 | `DS:[0x165D]` | 8,400 | Item pool, 400 × 21 bytes |
+| 8 | `DS:[0x6690]` | 10,000 | 8-byte records indexed by the draw records |
+| 9 | `DS:[0x4C44]` | 3,136 | Explored map |
+| 10 | `4356:4D70` | 2 | Unidentified |
+| 11 | `4356:4D78` | 2 | Unidentified |
+| 12 | `4356:4D74` | 2 | Unidentified |
+| 13 | `4356:4D76` | 2 | Unidentified |
+| 14 | `4356:4D72` | 2 | Unidentified |
+| 15 | `4356:4C4A` | 2 | Unidentified |
+| 16 | `4356:4C48` | 2 | Unidentified |
+| 17 | `4356:117C` | 2 | Current region ID |
+| 18 | `3972:0333` | 51 | Character status bytes (see [combat flow](combat-flow.md)) |
+| 19 | `3800:0168` | 552 | Party mirror |
+| 20 | `37F0:0077` | 136 | PSST mirror |
+| 21 | `37F0:0000` | 28 | PSIN mirror |
+| 22 | `4356:4AFD` | 120 | Unidentified |
+| 23 | `3BF6:0106` | 1,920 | Effect list, 192 × 10 bytes |
+| 24 | `3BF6:000A` | 252 | Unidentified |
+| 25 | `4356:1E24` | 2 | Effect count |
+| 26 | `4010:0352` | 1,700 | Unidentified |
+| 27 | `4010:0000` | 850 | Unidentified |
+| 28 | `4356:2FC6` | 4 | Unidentified |
+| 29 | `VM:[0x34B]` | 101 | GFLAG array |
+| 30 | `VM:[0x347]` | 400 | GNUM array |
+| 31 | `VM:[0x343]` | 80 | GBIGNUM array |
+| 32 | `VM:[0x33F]` | 420 | GSTR array |
+| 33 | `VM:[0x33B]` | 9 | LFLAG array |
+| 34 | `VM:[0x337]` | 64 | LNUM array |
+| 35 | `VM:[0x333]` | 40 | LBIGNUM array |
+| 36 | `VM:[0x32F]` | 420 | LSTR array |
+| 37 | `ES:[0x42CC] at file 0x69122` | 2,600 | Trigger-node pool, 200 × 13 bytes |
+| 38 | `3781:0357` | 4 | Party money |
+| 39 | `3781:035B` | 4 | Game clock |
+| 40 | `377E:001B` | 2 | Last GetXY result |
+| 41 | `377E:001D` | 2 | Last GetXY result |
+| 42 | `377E:001F` | 2 | Last GetXY result |
+| 43 | `377E:0019` | 2 | Combat-active word |
+| 44 | `377E:0021` | 2 | VM region |
+| 45 | `3781:0369` | 2 | GNAME 37 |
+| 46 | `3781:0367` | 2 | GNAME 38 |
+| 47 | `3781:0365` | 2 | GNAME 39 |
+| 48 | `3781:0363` | 2 | GNAME 40 |
+| 49 | `3781:035F` | 2 | GNAME 43 |
+| 50 | `3781:032D` | 2 | Trigger-node free-list head |
+| 51 | `377E:0005` | 2 | Trigger-list head |
+| 52 | `377E:0007` | 2 | Trigger-list head |
+| 53 | `377E:0009` | 2 | Trigger-list head |
+| 54 | `377E:000B` | 2 | Trigger-list head |
+| 55 | `377E:000D` | 2 | Trigger-list head |
+| 56 | `377E:000F` | 2 | Trigger-list head |
+| 57 | `377E:0011` | 2 | Trigger-list head |
+| 58 | `377E:0013` | 2 | Trigger-list head |
+| 59 | `377E:0015` | 2 | Trigger-list head |
+| 60 | `377E:0017` | 2 | Trigger-list head |
 
 ### 3.3 `SAVE/5`: party combat sub-blocks
 

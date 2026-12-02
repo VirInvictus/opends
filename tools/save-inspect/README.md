@@ -67,28 +67,24 @@ should know about: [`docs/reference/engine-quirks.md`](
 
 `scripts/save-semantic-diff.py` diffs two DARKRUN-shape saves and
 annotates each changed byte range with field meaning from
-`syms/save-fields.toml` (confidence + evidence per row); uncovered
+`syms/save-fields.toml` (confidence + evidence per row). Pass
+`--game ds1` or `--game ds2` to select that game's rows. Uncovered
 ranges print as UNKNOWN. Do an action in-game, save, diff against
 the pre-action save, and confirmed findings become new catalogue
 rows.
 
 ## What's known about SAVE-chunk structure
 
-Based on one DS1 played save (see `syms/save-fields.toml` for the
-row-level view):
-
-| Chunk id   | Size           | Speculation                          |
-|------------|----------------|--------------------------------------|
-| 1          | 10240 bytes    | Largest. Almost certainly party / PCs.|
-| 2-9        | 100-3000 bytes | Per-region world state (varies).     |
-| 10-17      | 2 bytes (u16)  | Counters / coords / region pointers. |
-| 18         | 51 bytes       | Boolean array (all 0x01 in sample).  |
-| 19-60      | 100-2000 bytes | More per-region or per-NPC blobs.    |
+The [DS1 SAVE chunk map](../../docs/reference/file-formats.md#32-darkrungff-save-chunks)
+lists all 60 entries from the executable's address and size tables.
+`SAVE/1` contains actor draw records. DS1 `SAVE/7` is the item
+pool, and the draw records index `SAVE/8`. DS2's actor records
+instead index the visible-object array in `SAVE/7`.
 
 SAVE/5 (58-byte combat records: stats at 34..39, name at 40..57)
 and SAVE/6 (character sub-blocks) are verified via
-`scripts/ds1-party-edit.py`. DS2 shares the wire format per the
-engine's shape; treat unverified rows as questions.
+`scripts/ds1-party-edit.py`. For the DS2 active party layout, see
+[file formats §3.5](../../docs/reference/file-formats.md#35-ds2-contrast).
 
 ## Roundtrip
 

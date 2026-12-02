@@ -207,6 +207,9 @@ commits to this repo):
 - **TimQuester** ([DarkSunTools](https://github.com/TimQuester/DarkSunTools)):
   the FONT format facts verified into our file-formats docs and
   the fixed-length string invariant.
+- **Preserver Engine** ([issue #33](https://github.com/VirInvictus/opends/issues/33)):
+  the DS1 SAVE chunk map, exploration clock guard, and shop-price
+  behavior.
 
 ## Credits
 

@@ -201,6 +201,14 @@ adoption wave.
 | Uncompressed (0x02) string form corroboration: payload byte = character rotated right 2, terminator stored 0xC0. The decode is ours (`docs/reference/gpl-vm.md`, the 2026-09-19 interpreter read; implemented in gpl-disasm 0.9.1 / gpl-asm 0.10.1, and no shipped chunk carries one), with the codec's own comment as the independent corroboration | `TimQuester/DarkSunTools` `Common/Gpl/GplStringCodec.cs` (comment) | Apache-2.0; corroboration credit, the decode is ours |
 | GPL string editing: `tools/gpl-text/src/lib.rs` ports the `GPLDocument` validate/apply layer (every string operand's packed span tracked as payload offset + length with a per-span self-check; a replacement validated to the fixed-length invariant, 7-bit only, no terminator; spliced in place; length changes refused, since that is a gpl-asm detour job) | `TimQuester/DarkSunTools` `DarkSunRE/Models/GPLDocument.cs` | Apache-2.0 (2026-11-17, gpl-text 0.1.0) |
 
+## Community findings (Preserver Engine)
+
+| OpenDS feature | Source |
+|---|---|
+| DS1 SAVE table and corrections for the draw records, item pool, and indexed list | [Preserver Engine, issue #33](https://github.com/VirInvictus/opends/issues/33). Corroborated against the canonical DS1 executable and documented in [file formats §3](docs/reference/file-formats.md#3-save-files-ds1-specifics) and the save field catalogue. |
+| Exploration clock's third guard and timing observations | [Preserver Engine, issue #33](https://github.com/VirInvictus/opends/issues/33). Static guard checked in OpenDS and documented alongside the credited runtime measurements in [exploration flow](docs/reference/exploration-flow.md#8-viewport-and-frame-loop). |
+| DS1 shop offer, payout, and purchase arithmetic | [Preserver Engine, issue #33](https://github.com/VirInvictus/opends/issues/33). Static paths checked in OpenDS and documented with the reported arrow sale in [object formats §4.1](docs/reference/object-formats.md#41-ds1-item-instance-type-1-payload-21-bytes). |
+
 ## Influences (read but not yet ported)
 
 - **`dsoageofheroes/libsoloscuro`**: DS-specific rules engine

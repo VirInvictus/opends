@@ -345,18 +345,13 @@ abandoned; nothing here is scheduled.
       schedules with the DOSBox session calendar. Keep this box
       alive until a semantics discovery lands or the box is
       explicitly closed.)
-- [ ] **`save-inspect` DARKRUN SAVE chunk RE.** (Ratified
-      2026-09-12, partially absorbed: SAVE/1 and SAVE/7 are
-      decoded into the field catalogue as of 0.9.6; the
-      remaining ids stay deferred on the original trigger, a
-      fix that must READ a save field.) Still open: SAVE/2-/4,
-      /8, /9, the u16 scalar family at ids 10..17, and the
-      51-byte SAVE/18 boolean array. Bootstrap with the
-      v0.7.0 `save-diff` harness: snapshot, one in-game
-      action, snapshot, diff. Quest and world-state fixes
-      need this; promote when the first such fix is chosen
-      (the dead-trigger pick reads GPL chunks, not saves, so
-      it does not pull this forward).
+- [ ] **`save-inspect` DARKRUN SAVE field semantics.** The DS1
+      address and size map for all 60 chunks and the game-specific
+      SAVE/1, SAVE/7, and SAVE/8 corrections shipped with
+      save-inspect 0.9.9 ([#33](https://github.com/VirInvictus/opends/issues/33)). Field-level meanings
+      inside the remaining opaque records still need targeted
+      save pairs. Use the save-diff harness when a quest or
+      world-state fix first needs to read an unmapped field.
 - [ ] **`extract.sh`.** From-installer extraction wrapper.
       Deferred; `innoextract` is one command and
       `verify-install --repair` already shells out. Reinstate

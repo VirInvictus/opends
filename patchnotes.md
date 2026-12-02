@@ -4,6 +4,16 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## save-inspect v0.9.9 (2026-12-02)
+
+- Document all 60 DS1 SAVE chunks using the executable's pointer
+  and size tables. Correct DS1 semantic diff annotations for the
+  actor draw records, item pool, and indexed list. Give DS2 its
+  own SAVE/7 annotation.
+- Record the DS1 exploration clock's third guard and the shop
+  buy and sell arithmetic. Credit Preserver Engine for the
+  research and runtime observations (#33).
+
 ## xmi2mid v0.1.1 (2026-12-02)
 
 - Assign unique output names before converting a batch. Repeated
