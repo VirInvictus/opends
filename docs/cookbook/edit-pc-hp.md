@@ -1,29 +1,33 @@
 # Cookbook: Edit a PC's HP, max HP, and stats
 
-End-to-end walkthrough. Uses Brandon's GOG-Wine install paths;
-substitute your own. Three real commands, real before/after
-output, real backups taken.
+This example uses an extracted GOG DS2 save. Use the PC numbers
+and field values from your own listing when editing a different save.
 
 **Time**: 60 seconds.
 **Risk**: low. Backups are automatic. Roll back is one `cp`.
 
 ## Prerequisites
 
-- `save-inspect v0.9.0` or later. Build with `cargo build
-  --release` (Rust workspace): the Python script itself needs
-  no build step, but it shells to `gff-cat` for chunk-level
-  writes, which is a Rust binary.
-- Your game install. This walkthrough uses
-  `.games/ds2/CHARSAVE.GFF` (an active DS2 playthrough; on this
-  dev box installs live under `.games/`, so use your own
-  install's path). Any `CHARSAVE.GFF` works.
+- Python 3.11 or later and `save-inspect v0.9.8` or later.
+- A DS2 `CHARSAVE.GFF` from your own install or save overlay.
+
+From the repository root, copy the save into a temporary workspace.
+The source below is the extracted GOG DS2 factory save. Point
+`source_save` at your active DS2 save to work with your own party.
+
+```sh
+source_save=.games/ds2/__support/save/CHARSAVE.GFF
+work_dir=$(mktemp -d)
+save="$work_dir/CHARSAVE.GFF"
+cp "$source_save" "$save"
+```
 
 ## 1. See who's in the party
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py list-pcs \
-    .games/ds2/CHARSAVE.GFF
-19 PC(s) in .games/ds2/CHARSAVE.GFF:
+    "$save"
+19 PC(s) in /tmp/.../CHARSAVE.GFF:
 
   PC  CHAR  Name               HP/ Max   PSP/ Max        XP  Items
   ----------------------------------------------------------------------
@@ -45,7 +49,7 @@ Bring Ar'Anda (PC 15) back to full HP and bump her stats:
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py edit-pc \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" \
+    "$save" \
     --pc 15 --hp 57 --max-hp 60 --str 18 --con 18 --dry-run
 PC 15 'Ar'Anda' (CHAR 50):
   hp: 34 -> 57
@@ -69,7 +73,7 @@ Drop `--dry-run`:
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py edit-pc \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" \
+    "$save" \
     --pc 15 --hp 57 --max-hp 60 --str 18 --con 18
 PC 15 'Ar'Anda' (CHAR 50):
   hp: 34 -> 57
@@ -79,8 +83,8 @@ PC 15 'Ar'Anda' (CHAR 50):
   combat.stats.con: 14 -> 18
   character.stats.con: 14 -> 18
 
-wrote 10061 bytes to /home/bdkl/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF
-backup at /home/bdkl/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF.bak.1779134466
+wrote 10061 bytes to /tmp/.../CHARSAVE.GFF
+backup at /tmp/.../CHARSAVE.GFF.bak.1779134466
 ```
 
 A `.bak.<mtime>` backup is taken next to the original. Skip it
@@ -90,7 +94,7 @@ with `--no-backup` if you have a separate backup discipline.
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py list-pcs \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" | grep -E '^ +15 '
+    "$save" | grep -E '^ +15 '
    15    50 Ar'Anda            57/  60   162/ 202   1400000  11
 ```
 
@@ -98,7 +102,8 @@ HP went 34 → 57, max-HP 57 → 60, ready to load in DOSBox.
 
 ## 5. Load in DOSBox
 
-Boot the game normally; load this save slot. Open the character
+Stage the edited copy in a disposable DOSBox save overlay and
+load the corresponding save slot. Open the character
 sheet for Ar'Anda. The new HP / stats should be visible. If
 they aren't, the engine probably re-derived something from
 class / level (some fields are computed on load); see
@@ -106,15 +111,15 @@ class / level (some fields are computed on load); see
 
 ## Roll back
 
-If something looks wrong in-game and you want the original:
+Set `backup` to the full path shown after `backup at` in step 3,
+then restore it over the working copy:
 
 ```sh
-$ cp "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF.bak.1779134466" \
-     "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF"
+$ cp "$backup" "$save"
 ```
 
-The `.bak.<mtime>` filename uses the original file's mtime, so
-backups across multiple edits don't collide.
+If a backup name already exists, `save-inspect` adds a numeric
+suffix. Use the reported path for the edit you want to undo.
 
 ## Available `edit-pc` flags
 

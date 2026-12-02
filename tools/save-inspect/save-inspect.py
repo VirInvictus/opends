@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -1920,6 +1921,43 @@ def _build_save_edit_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _write_save(out_path: Path, new_bytes: bytes, take_backup: bool) -> Path | None:
+    """Write the save after preserving the destination, if requested."""
+    backup_path = _backup_save(out_path) if take_backup else None
+    out_path.write_bytes(new_bytes)
+    return backup_path
+
+
+def _backup_save(path: Path) -> Path | None:
+    try:
+        source = path.open("rb")
+    except FileNotFoundError:
+        return None
+
+    with source:
+        timestamp = os.fstat(source.fileno()).st_mtime_ns // 1_000_000_000
+        original = source.read()
+
+    base = f"{path.name}.bak.{timestamp}"
+    candidate = path.with_name(base)
+    suffix = 0
+    while True:
+        try:
+            backup = candidate.open("xb")
+        except FileExistsError:
+            suffix += 1
+            candidate = path.with_name(f"{base}.{suffix}")
+            continue
+
+        try:
+            with backup:
+                backup.write(original)
+        except OSError:
+            candidate.unlink()
+            raise
+        return candidate
+
+
 def save_edit(
     json_path: Path,
     original: Path,
@@ -1932,7 +1970,8 @@ def save_edit(
     Returns a JSON-friendly report. Validation errors raise
     `EncodeError` (caught by the caller and surfaced as exit-2).
     """
-    summary = summarise(parse_gff(original))
+    parsed = parse_gff(original)
+    summary = summarise(parsed)
     incoming = json.loads(json_path.read_text(encoding="utf-8"))
     if "chunks" not in incoming:
         raise EncodeError("input JSON has no top-level `chunks` array")
@@ -1947,7 +1986,9 @@ def save_edit(
     # write_gff packs.
     rebuilds: list[tuple[str, int, bytes]] = []
     per_chunk: list[dict[str, Any]] = []
-    for orig, edited in zip(summary["chunks"], incoming["chunks"]):
+    for orig, raw, edited in zip(
+        summary["chunks"], parsed["chunks"], incoming["chunks"], strict=True
+    ):
         if orig["kind"] != edited.get("kind") or orig["id"] != edited.get("id"):
             raise EncodeError(
                 f"chunk mismatch: original {orig['kind']}/{orig['id']} "
@@ -1960,24 +2001,14 @@ def save_edit(
                 "chunk": f"{orig['kind']}-{orig['id']}",
                 "original_len": orig["length"],
                 "encoded_len": len(body),
-                "changed": body
-                != parse_gff(original)["chunks"][len(per_chunk)]["bytes"]
-                if not dry_run
-                else None,
+                "changed": body != raw["bytes"] if not dry_run else None,
             }
         )
 
-    parsed_for_header = parse_gff(original)
-    new_bytes = write_gff(parsed_for_header, rebuilds)
+    new_bytes = write_gff(parsed, rebuilds)
 
     out_path = output if output is not None else original
-    backup_path: Path | None = None
-    if not dry_run:
-        if take_backup and out_path.exists():
-            ts = str(int(out_path.stat().st_mtime))
-            backup_path = out_path.with_name(out_path.name + f".bak.{ts}")
-            backup_path.write_bytes(out_path.read_bytes())
-        out_path.write_bytes(new_bytes)
+    backup_path = None if dry_run else _write_save(out_path, new_bytes, take_backup)
 
     return {
         "tool": "save-inspect",
@@ -1990,7 +2021,7 @@ def save_edit(
         "dry_run": dry_run,
         "summary": {
             "chunks_processed": len(rebuilds),
-            "original_size": parsed_for_header["file_size"],
+            "original_size": parsed["file_size"],
             "new_size": len(new_bytes),
         },
         "chunks": per_chunk,
@@ -2438,12 +2469,11 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
         return 2
 
     out_path = args.output if args.output is not None else args.file
-    backup_path: Path | None = None
-    if not args.no_backup and out_path.exists():
-        ts = str(int(out_path.stat().st_mtime))
-        backup_path = out_path.with_name(out_path.name + f".bak.{ts}")
-        backup_path.write_bytes(out_path.read_bytes())
-    out_path.write_bytes(new_bytes)
+    try:
+        backup_path = _write_save(out_path, new_bytes, not args.no_backup)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     print(f"\nwrote {len(new_bytes)} bytes to {out_path}")
     if backup_path is not None:
         print(f"backup at {backup_path}")
@@ -2571,12 +2601,11 @@ def cmd_edit_item(args: argparse.Namespace) -> int:
         return 2
 
     out_path = args.output if args.output is not None else args.file
-    backup_path: Path | None = None
-    if not args.no_backup and out_path.exists():
-        ts = str(int(out_path.stat().st_mtime))
-        backup_path = out_path.with_name(out_path.name + f".bak.{ts}")
-        backup_path.write_bytes(out_path.read_bytes())
-    out_path.write_bytes(new_bytes)
+    try:
+        backup_path = _write_save(out_path, new_bytes, not args.no_backup)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     print(f"\nwrote {len(new_bytes)} bytes to {out_path}")
     if backup_path is not None:
         print(f"backup at {backup_path}")
@@ -2830,12 +2859,11 @@ def cmd_give_item(args: argparse.Namespace) -> int:
         return 2
 
     out_path = args.output if args.output is not None else args.file
-    backup_path: Path | None = None
-    if not args.no_backup and out_path.exists():
-        ts = str(int(out_path.stat().st_mtime))
-        backup_path = out_path.with_name(out_path.name + f".bak.{ts}")
-        backup_path.write_bytes(out_path.read_bytes())
-    out_path.write_bytes(new_bytes)
+    try:
+        backup_path = _write_save(out_path, new_bytes, not args.no_backup)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     print(f"\nwrote {len(new_bytes)} bytes to {out_path}")
     if backup_path is not None:
         print(f"backup at {backup_path}")
@@ -3109,7 +3137,7 @@ def main(argv: list[str] | None = None) -> int:
                 take_backup=not se_args.no_backup,
                 dry_run=se_args.dry_run,
             )
-        except (FileNotFoundError, ValueError, EncodeError) as e:
+        except (OSError, ValueError, EncodeError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")

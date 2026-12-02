@@ -12,12 +12,20 @@ are automatic.
 
 ## Prerequisites
 
-- `save-inspect v0.9.2` or later.
-- A working DOSBox + DS1/DS2 install (so you can load a
-  modified save and look at it).
-- A copy of your `CHARSAVE.GFF` you don't mind editing
-  (`save-inspect` backs up before write, but starting from a
-  spare is a belt-and-suspenders move).
+- Python 3.11 or later and `save-inspect v0.9.8` or later.
+- A DS2 `CHARSAVE.GFF` and a DOSBox save overlay for checking
+  the edited inventory.
+
+From the repository root, copy the save into a temporary workspace.
+The source below is the extracted GOG DS2 factory save. Point
+`source_save` at your active DS2 save to work with your own party.
+
+```sh
+source_save=.games/ds2/__support/save/CHARSAVE.GFF
+work_dir=$(mktemp -d)
+save="$work_dir/CHARSAVE.GFF"
+cp "$source_save" "$save"
+```
 
 ## 1. Find a safe slot
 
@@ -26,7 +34,7 @@ them doesn't displace anything the player is carrying.
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py find-empty-slots \
-    .games/ds2/CHARSAVE.GFF
+    "$save"
 87 empty slot(s) in ...:
 
   PC  Slot Current-ID SlotKind   PC name
@@ -54,7 +62,7 @@ Anathea's slot 0):
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py list-items \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" --pc 1 | head
+    "$save" --pc 1 | head
 PC 1 'Anathea' (CHAR 30) inventory (27 item(s)):
 
   Slot     ID  Qty  Chg SlotKind   Name (from syms/items.toml)
@@ -68,14 +76,14 @@ PC 1 'Anathea' (CHAR 30) inventory (27 item(s)):
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py edit-item \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" \
+    "$save" \
     --pc 1 --slot 7 --item-id -746 --quantity 1
 PC 1 'Anathea' slot 7:
   id: -811 -> -746
   quantity: 0 -> 1
 
-wrote 10061 bytes to /home/bdkl/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF
-backup at /home/bdkl/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF.bak.1779134603
+wrote 10061 bytes to /tmp/.../CHARSAVE.GFF
+backup at /tmp/.../CHARSAVE.GFF.bak.1779134603
 ```
 
 Slot 7 was an empty placeholder (id -811, qty 0); now it holds
@@ -83,7 +91,8 @@ a quantity-1 instance of id -746.
 
 ## 4. Load and observe
 
-Boot DOSBox; load this save; open Anathea's inventory screen.
+Stage the edited copy in a disposable DOSBox save overlay,
+load the corresponding save, and open Anathea's inventory screen.
 Slot 7 (or whatever the engine labels as the 8th item slot)
 now shows... whatever id -746 is. Note the name, sprite, and
 any stats the inventory tooltip shows.
@@ -107,7 +116,7 @@ notes = "DS2; found in Anathea's slot 0 default loadout"
 
 ```sh
 $ python3 tools/save-inspect/save-inspect.py list-items \
-    "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF" --pc 1 | head -5
+    "$save" --pc 1 | head -5
 PC 1 'Anathea' (CHAR 30) inventory (27 item(s)):
 
   Slot     ID  Qty  Chg SlotKind   Name (from syms/items.toml)
@@ -119,12 +128,11 @@ The catalogue takes effect immediately.
 
 ## 7. Roll back the test edit
 
-You don't want to keep the test item in Anathea's slot 7
-forever:
+Set `backup` to the full path shown after `backup at` in step 3,
+then restore it over the working copy:
 
 ```sh
-$ cp "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF.bak.1779134603" \
-     "$HOME/.wine/drive_c/GOG Games/Dark Sun 2/CHARSAVE.GFF"
+$ cp "$backup" "$save"
 ```
 
 Or `edit-item --slot 7 --item-id -811 --quantity 0` to restore

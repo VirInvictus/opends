@@ -99,7 +99,7 @@ python3 save-inspect.py roundtrip <file>   # decode -> re-encode -> verify byte-
 ## Smoke test
 
 ```sh
-python3 save-inspect.py ~/.wine/drive_c/GOG\ Games/Dark\ Sun/CHARSAVE.GFF --pretty | head -40
+python3 save-inspect.py /path/to/CHARSAVE.GFF --pretty | head -40
 ```
 
 ## Implementation note

@@ -4,6 +4,17 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## save-inspect v0.9.8 (2026-12-02)
+
+- Preserve every previous save when edits share a modification
+  timestamp. All four editor commands create backups exclusively and
+  report the chosen path, with a numeric suffix when needed (#38).
+- Parse the original GFF once in `save-edit` and reuse the parsed
+  chunks and header for reporting and encoding (#44).
+- Walk through DS2 HP and item edits on one disposable save copy,
+  with Python-only prerequisites and rollback from the reported
+  backup path (#43).
+
 ## ovr-map v0.4.1 (2026-11-23)
 
 - **`ovr-map` v0.4.1**: the DS1 syms correction plus the DS2 rows
