@@ -55,7 +55,7 @@ Other subcommands are thin wrappers:
 | Subcommand                       | Wrapper for                                   |
 |----------------------------------|----------------------------------------------|
 | `opends render <gff> -o <png>`   | `region-render <gff> -o <png>`               |
-| `opends find <pattern> <gff>`    | `python3 dialog-extract.py --grep ...`       |
+| `opends find <pattern> <gff>`    | `dialog-extract.py` with a literal, case-sensitive query       |
 | `opends extract <gff> -o <dir>`  | `gff-cat extract <gff> --all -o <dir>`     |
 | `opends tools`                   | reads every `tools/*/VERSION` and prints     |
 
@@ -73,8 +73,10 @@ none is found (e.g. `opends` installed via a system package),
 only `$PATH` is consulted.
 
 Python tools (`*.py`) resolve to `<workspace-root>/tools/<crate>/<name>.py`
-directly and are invoked via `python3`. The dispatcher errors
-out clearly if a tool is missing.
+directly and are invoked via `python3`. For `opends find`, the
+dispatcher passes the `gpl-disasm` selected by the order above to
+`dialog-extract.py`. The dispatcher reports a missing tool before
+starting the search.
 
 ## What v0.1.0 does NOT ship
 

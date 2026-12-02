@@ -4,6 +4,15 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## opends v0.1.2 (2026-12-02)
+
+- Make `opends find` match literal, case-sensitive substrings,
+  including punctuation and backslashes. Direct
+  `dialog-extract --grep` searches still accept regular expressions (#41).
+- Pass the `gpl-disasm` path selected by `opends tools` to the dialog
+  extractor. A default debug build now works without adding its
+  target directory to PATH (#42).
+
 ## save-inspect v0.9.8 (2026-12-02)
 
 - Preserve every previous save when edits share a modification

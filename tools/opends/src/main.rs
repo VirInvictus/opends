@@ -53,8 +53,7 @@ enum Cmd {
         #[arg(short = 'o', long = "output", default_value = "region.png")]
         output: PathBuf,
     },
-    /// Search NPC dialog / GPL strings for a pattern. Thin wrapper
-    /// over `dialog-extract --grep`.
+    /// Search NPC dialog and GPL strings for a literal substring.
     Find {
         /// Substring to search for (case-sensitive).
         pattern: String,
@@ -187,10 +186,24 @@ fn cmd_render(file: &Path, output: &Path) -> Result<()> {
 }
 
 fn cmd_find(pattern: &str, gff: &Path) -> Result<()> {
+    let disasm = resolve_tool("gpl-disasm")?;
+    // dialog-extract uses Python's re syntax for --grep.
+    let mut grep = String::from("--grep=");
+    for ch in pattern.chars() {
+        if r"\.^$*+?()[]{}|".contains(ch) {
+            grep.push('\\');
+        }
+        grep.push(ch);
+    }
     run_python_tool(
         "dialog-extract",
         "dialog-extract.py",
-        &["--grep".as_ref(), pattern.as_ref(), gff.as_os_str()],
+        &[
+            grep.as_ref(),
+            "--gpl-disasm".as_ref(),
+            disasm.as_os_str(),
+            gff.as_os_str(),
+        ],
     )
 }
 
