@@ -45,7 +45,9 @@ import argparse
 import json
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 VERSION = (Path(__file__).resolve().parent / "VERSION").read_text().strip()
 
@@ -275,22 +277,24 @@ def write_smf(events: list[dict], name: str) -> bytes:
         return (e["tick"], rank)
 
     ordered = sorted(events, key=sort_key)
+    end_tick = ordered[-1]["tick"] if ordered else 0
     track = bytearray()
     last = 0
     for e in ordered:
+        status = e["status"]
+        payload = e["bytes"]
+        if status == 0xFF and payload.startswith(b"\x2f"):
+            continue
         _write_vlq(track, e["tick"] - last)
         last = e["tick"]
-        track.append(e["status"])
-        track += e["bytes"]
-    if not (
-        ordered
-        and ordered[-1]["status"] == 0xFF
-        and ordered[-1]["bytes"][:2] == b"\x2f\x00"
-    ):
-        # The source EVNT normally ends with its own EOT meta; add one
-        # only when it does not.
-        _write_vlq(track, 0)
-        track += bytes([0xFF, 0x2F, 0x00])
+        track.append(status)
+        if status in (0xF0, 0xF7):
+            _write_vlq(track, len(payload))
+        track += payload
+
+    # Preserve trailing time and let scheduled note-offs finish before EOT.
+    _write_vlq(track, end_tick - last)
+    track += b"\xff\x2f\x00"
     # Tempo meta first: rebuild with tempo at tick 0.
     tempo_event = {
         "tick": 0,
@@ -363,6 +367,16 @@ def selftest() -> int:
     def chunk(cid: bytes, body: bytes) -> bytes:
         return cid + struct.pack(">I", len(body)) + body
 
+    def fixture(events: bytes, timb: bytes = b"", rbrn: bytes = b"") -> bytes:
+        seq = chunk(b"TIMB", timb) if timb else b""
+        if rbrn:
+            seq += chunk(b"RBRN", rbrn)
+        seq += chunk(b"EVNT", events)
+        form_xmid = chunk(b"FORM", b"XMID" + seq)
+        info = chunk(b"INFO", struct.pack("<H", 1))
+        cat = chunk(b"CAT ", b"XMID" + form_xmid)
+        return chunk(b"FORM", b"XDIR" + info + cat)
+
     timb_body = struct.pack("<H", 2) + bytes([20, 0, 41, 0x7F])
     rbrn_body = (
         struct.pack("<H", 2) + struct.pack("<HI", 1, 10) + struct.pack("<HI", 2, 50)
@@ -375,12 +389,7 @@ def selftest() -> int:
     evnt += bytes([20])  # delta 20 -> tick 60
     evnt += bytes([0xB0, 0x75, 0])  # NEXT at tick 60
     evnt += bytes([0xFF, 0x2F, 0x00])  # end of track meta
-    seq = chunk(b"TIMB", timb_body) + chunk(b"RBRN", rbrn_body) + chunk(b"EVNT", evnt)
-    form_xmid = b"FORM" + struct.pack(">I", len(seq) + 4) + b"XMID" + seq
-    cat = chunk(b"CAT ", b"XMID" + form_xmid)
-    info = chunk(b"INFO", struct.pack("<H", 1))
-    xdir_body = info + cat
-    xmi = b"FORM" + struct.pack(">I", len(xdir_body) + 4) + b"XDIR" + xdir_body
+    xmi = fixture(evnt, timb_body, rbrn_body)
 
     midi, side = convert(xmi, "selftest")
 
@@ -391,14 +400,7 @@ def selftest() -> int:
     )
     m2, s2 = convert(padded, "selftest-pad")
     assert m2 == midi and s2["total_ticks"] == side["total_ticks"]
-    trimmed = evnt[:-3]  # drop the EOT meta entirely
-    seq_t = (
-        chunk(b"TIMB", timb_body) + chunk(b"RBRN", rbrn_body) + chunk(b"EVNT", trimmed)
-    )
-    form_t = b"FORM" + struct.pack(">I", len(seq_t) + 4) + b"XMID" + seq_t
-    cat_t = chunk(b"CAT ", b"XMID" + form_t)
-    xdir_t = info + cat_t
-    xmi_t = b"FORM" + struct.pack(">I", len(xdir_t) + 4) + b"XDIR" + xdir_t
+    xmi_t = fixture(evnt[:-3], timb_body, rbrn_body)
     m3, s3 = convert(xmi_t, "selftest-noeot")
     assert m3.endswith(b"\xff\x2f\x00")  # the writer appended the EOT
     assert s3["total_ticks"] == 30 and s3["loop_spans"] == side["loop_spans"]
@@ -447,8 +449,93 @@ def selftest() -> int:
     assert ticks == [0, 0, 30, 0], ticks
     assert statuses[1] == 0x90 and statuses[2] == 0x80, statuses
     assert 0xB0 not in statuses, statuses
+
+    def track_events(midi_bytes: bytes) -> bytes:
+        # Skip the generated tempo event and check the complete track framing.
+        assert midi_bytes[14:18] == b"MTrk"
+        assert struct.unpack_from(">I", midi_bytes, 18)[0] == len(midi_bytes) - 22
+        assert midi_bytes[22:29] == bytes.fromhex("00 ff 51 03 07 a1 20")
+        return midi_bytes[29:]
+
+    def check_smf(events: bytes, expected: bytes, total_ticks: int) -> None:
+        result, metadata = convert(fixture(events), "track-test")
+        assert track_events(result) == expected, track_events(result).hex(" ")
+        assert metadata["total_ticks"] == total_ticks
+
+    check_smf(
+        bytes.fromhex("f0 04 7e 7f 09 f7 f7 81 00") + b"\x01" * 128 + b"\xff\x2f\x00",
+        bytes.fromhex("00 f0 04 7e 7f 09 f7 00 f7 81 00")
+        + b"\x01" * 128
+        + b"\x00\xff\x2f\x00",
+        0,
+    )
+    # The note-off is scheduled after the early input end marker.
+    note = bytes.fromhex("90 3c 64 1e")
+    eot = bytes.fromhex("ff 2f 00")
+    note_events = bytes.fromhex("00 90 3c 64 1e 80 3c 00")
+    check_smf(note + eot, note_events + b"\x00" + eot, 30)
+    check_smf(note + b"\x28" + eot, note_events + b"\x0a" + eot, 40)
+    check_smf(note, note_events + b"\x00" + eot, 30)
+
+    with TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        inputs = [
+            "A/audio/theme.xmi",
+            "B/audio/theme.xmi",
+            "A/audio/theme.bin",
+            "theme-audio.xmi",
+            "theme-audio-2.xmi",
+        ]
+        for note_number, name in enumerate(inputs, 60):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(
+                fixture(bytes((0x90, note_number, 100, note_number)) + eot)
+            )
+        out = root / "out"
+        assert main(["--out", str(out), *(str(root / name) for name in inputs)]) == 0
+        tracks = list(out.glob("*.mid"))
+        assert len(tracks) == len(list(out.glob("*.xmi.json"))) == len(inputs)
+        notes = set()
+        for track_path in tracks:
+            result = track_events(track_path.read_bytes())
+            note_number = result[2]
+            metadata = json.loads(track_path.with_suffix(".xmi.json").read_text())
+            assert metadata["total_ticks"] == note_number
+            assert metadata["source"] == Path(inputs[note_number - 60]).name
+            notes.add(note_number)
+        assert notes == set(range(60, 65))
+        assert (out / "theme-audio.mid").is_file()
+        assert (out / "theme-audio-2.mid").is_file()
+
     print(f"xmi2mid {VERSION} selftest ok")
     return 0
+
+
+def _output_stems(files: list[Path]) -> list[str]:
+    counts = Counter(path.stem.casefold() for path in files)
+    preferred = [
+        path.stem
+        if counts[path.stem.casefold()] == 1
+        else f"{path.stem}-{path.parent.name}"
+        for path in files
+    ]
+    # Reserve natural names and preferred names before allocating suffixes.
+    reserved = {stem.casefold() for stem in preferred}
+    used = {stem for stem, count in counts.items() if count == 1}
+    stems = []
+    for path, base in zip(files, preferred, strict=True):
+        stem = base
+        if counts[path.stem.casefold()] > 1:
+            suffix = 2
+            if stem.casefold() in used:
+                stem = f"{base}-{suffix}"
+                while stem.casefold() in reserved or stem.casefold() in used:
+                    suffix += 1
+                    stem = f"{base}-{suffix}"
+            used.add(stem.casefold())
+        stems.append(stem)
+    return stems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -475,14 +562,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: not a file: {f}", file=sys.stderr)
             return 2
 
+    stems = _output_stems(args.files)
     args.out.mkdir(parents=True, exist_ok=True)
-    # Payloads in the wild share a stem (two CSEQ-1000.xmi, one per
-    # container); disambiguate output names so nothing overwrites.
-    from collections import Counter
-
-    stem_counts = Counter(f.stem for f in args.files)
     had_errors = False
-    for f in args.files:
+    for f, stem in zip(args.files, stems, strict=True):
         data = f.read_bytes()
         try:
             midi, sidecar = convert(data, f.name)
@@ -490,7 +573,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{f.name}: CONVERSION FAILED: {exc}", file=sys.stderr)
             had_errors = True
             continue
-        stem = f.stem if stem_counts[f.stem] == 1 else f"{f.stem}-{f.parent.name}"
         midi_path = args.out / f"{stem}.mid"
         json_path = args.out / f"{stem}.xmi.json"
         midi_path.write_bytes(midi)

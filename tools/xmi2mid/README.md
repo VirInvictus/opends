@@ -27,6 +27,10 @@ to real note-offs, XMIDI controllers removed) and `<stem>.xmi.json`
 spans, branch selects). Ticks map 1:1, so the sidecar coordinates are
 already in the MIDI's time base.
 
+Each input gets its own `.mid` and `.xmi.json` pair. Repeated
+stems gain the parent directory name, plus a numeric suffix if
+the batch still contains a collision.
+
 ## Conversion policy
 
 The classic public-domain xmi2mid (libgff bundles it) flattens these

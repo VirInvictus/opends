@@ -4,6 +4,15 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## xmi2mid v0.1.1 (2026-12-02)
+
+- Assign unique output names before converting a batch. Repeated
+  parent names or collisions with natural stems get a numeric
+  suffix, keeping each MIDI file paired with its own sidecar (#39).
+- Write the required payload length for SysEx events. Emit one final
+  End of Track after the last scheduled event while preserving any
+  trailing time from the source (#40).
+
 ## opends v0.1.2 (2026-12-02)
 
 - Make `opends find` match literal, case-sensitive substrings,
