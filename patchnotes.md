@@ -4,6 +4,13 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Reference corrections (2026-12-02)
+
+- Update the darksun-recompiled profile with its MIT license scope,
+  pinned status page, and reported early play in both games (#36).
+- Distinguish DSO function records from distinct names, and document
+  the DS1 and DS2 catalogue naming provenance (#37).
+
 ## save-inspect v0.9.9 (2026-12-02)
 
 - Document all 60 DS1 SAVE chunks using the executable's pointer

@@ -15,11 +15,23 @@ same functions in WotR's `DSUN.EXE`.
 
 Greg Kennedy's [`DarkSunOnline`](https://github.com/greg-kennedy/DarkSunOnline)
 repository extracted the symbol table from the v1.0 client and
-checks it into `tools/symbols.txt` (5,777 lines: 3,530 functions
-+ 2,247 globals / locals). The extraction toolchain is in the
-same directory: `dump2sym.pl` parses Watcom debug dumps,
-`unwatcom.pl` is a Watcom-format helper, `mdark.bin` is an
-artifact of the source binary.
+checks it into `tools/symbols.txt`. At commit `675aa86` there
+are 5,777 records, comprising 3,530 `f` function records and
+2,247 `l` label records. The function records contain 3,527
+distinct name strings. [Upstream symbol table](https://github.com/greg-kennedy/DarkSunOnline/blob/675aa86c694e1b9a673070b747c90040a8c24da7/tools/symbols.txt)
+
+Count the record types and deduplicate only the function names.
+
+```sh
+awk '$3 == "f" { functions++; names[$1] = 1 }
+     $3 == "l" { labels++ }
+     END { for (name in names) distinct++
+           print functions, distinct, labels }' .dso-online/tools/symbols.txt
+```
+
+The extraction tools are in the same directory. `dump2sym.pl`
+parses Watcom debug dumps, `unwatcom.pl` handles the debug format,
+and `mdark.bin` is an artifact of the source binary.
 
 Locally checked out at `.dso-online/` (shallow clone,
 gitignored). License: AGPL-3.0. This is research-only mirroring;
@@ -79,7 +91,7 @@ A coarse picture of what the symbol file covers, by name prefix:
 > **Corrected 2026-09-04.** The first published version of this
 > table overcounted several rows (Save 24, Combat 11, Region 4,
 > among others). The counts above are measured against the actual
-> table (3,530 functions; `propose-exe-symbols.py --strings`
+> table (3,530 function records, `propose-exe-symbols.py --strings`
 > reproduces them). The audit that caught this also noted the
 > census here originally used 3-char prefixes, which fragments on
 > Watcom's runtime prefixes; these rows use whole-word prefixes.
@@ -191,23 +203,31 @@ file previously suggested finds nothing. DGROUP is read from the
 entry point's `mov dx, imm16` (DS1 `0x4356`, DS2 `0x47e0`).
 `tools/ovr-map/scripts/xref-string.py` automates all of it.
 
-**Coverage snapshot (2026-10-07, mineout closure).** `symbols.txt`
-holds 3,527 `f` entries (3,530 sometimes quoted in older notes; the
-measured count is 3,527). Our side: `syms/ds2.toml` names 143 DS2
-locations (135 verified), of which 14 carry `dso_source`, all
-confirmed present in the DSO table; `syms/ds1.toml` names 142
-DS1 locations, none DSO-sourced (DSO inherits the Wake of the
-Ravager codebase, so its names do not transfer to Shattered Lands;
-the 2026-10-06 trigger-plumbing rows there are descriptive, grounded
-in port-digs-2026-10-06.md 3). The Mel-name adoption batch landed
-2026-10-07 (ovr-map 0.3.6): eleven verified rows (`MelError`,
-`MelRegisterGraphicShutDown`, `MelOpenAnimation`,
-`__melAnimationManager`, `MelBreakLoopAndBranchTo`, `MelBranchTo`,
-`MelMeasureWait`, `MelBeatWait`, `gMelIndirectControlArray`,
-`gMelCurrentBranch`, `gMelBranchTaken`), grounded in the DSO
-client's own intact Mel layer (mdark.bin disassembles at the
-symbols.txt offsets; only AIL proper is stubbed there). Full
-evidence in port-digs-2026-10-07.md 1.
+### Catalogue coverage
+
+The current counts below come from the checked-in TOML catalogues
+on December 2, 2026. The last column counts rows with a
+`dso_source` field.
+
+| Catalogue | Rows | Verified | DSO names |
+|---|---:|---:|---:|
+| [DS1](../../tools/ovr-map/syms/ds1.toml) | 142 | 134 | 3 |
+| [DS2](../../tools/ovr-map/syms/ds2.toml) | 149 | 136 | 14 |
+
+DS1 borrows the names `LoadGameFromDisk`, `GplDiskChangeRegion`,
+and `SaveGameToDisk`. The corresponding DS1 addresses come
+from evidence in the DS1 executable. Each row records the
+confidence of that identification. For example, the
+`LoadGameFromDisk` row cites the DS1 save-load path's own error
+message. DS2's 14 provenance rows include 11 function names and
+three Mel data labels: `gMelIndirectControlArray`, `gMelCurrentBranch`,
+and `gMelBranchTaken`.
+
+The October 7 mineout snapshot recorded 143 DS2 locations and
+135 verified rows. The Mel adoption landed that day in ovr-map
+0.3.6. The DSO client's intact Mel layer supplied eleven of the
+names, with addresses cross-checked in `mdark.bin`.
+[October 7 dig record](../reports/port-digs-2026-10-07.md)
 
 ## Process for adding a row
 

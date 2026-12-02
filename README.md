@@ -77,13 +77,12 @@ decades:
 - **Beamdog forums port**: a community attempt to recreate
   *Shattered Lands* inside the Infinity Engine. Inactive.
 - **[`darksun-recompiled`](https://github.com/daaki85/darksun-recompiled)**
-  (daaki85, 2026–present): a static recompilation of *Shattered
-  Lands*' `DSUN.EXE` to C, running on a small emulated PC instead
-  of DOSBox. In active development and already past the old
-  stopping point: the intro, the main menu, and the first arena
-  scene with its scripted fight run. It sidesteps the spec
-  problem by translating the original code instead of rewriting
-  the engine.
+  (daaki85, 2026–present) recompiles the GOG executables for
+  both games to C and runs them on a small emulated PC. The
+  upstream alpha documents the *Shattered Lands* arena and
+  *Wake of the Ravager*'s opening scene in Tyr, with later
+  play checkpoints in the Obsidian Edition variants.
+  [Upstream runtime status](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/docs/STATUS.md)
 
 Every rewrite attempt before this one stalled or was shut down
 before delivering a playable game. The blocker was the GPL

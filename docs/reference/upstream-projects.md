@@ -303,8 +303,8 @@ and the WPF project is Windows-bound; the portable surface is
 One author, two projects: the mod whose findings reached us
 through yuan-ti's relay, and the recompilation that is the
 community's live engine lane. The mod's README credits OpenDS by
-link (our notes and script fixes); both directions run on the
-facts-only discipline.
+link (our notes and script fixes). This section records the
+provenance and licensing scope of each project.
 
 ### `darksun-obsidian-edition`
 
@@ -334,38 +334,29 @@ repo is identified, future relays can go direct.
 
 ### `darksun-recompiled`
 
-- URL: https://github.com/daaki85/darksun-recompiled
-- Language: C (generated from the original binary) plus a Python
-  lifting toolchain (`build_image.py`, `find_funcs.py`, `lift.py`,
-  `lift_drivers.py`)
-- License: **none shipped** (no license file; treat as
-  all-rights-reserved: facts-only reference, the same rule as
-  `libsoloscuro` above, until upstream adds one)
-- Status: prototype in play as of 2026-11-23
-- Workspace clone at `.darksun-recompiled/` (read-only research;
-  facts-only while unlicensed)
+- Project: [daaki85/darksun-recompiled](https://github.com/daaki85/darksun-recompiled)
+- Language: C generated from the original executables, with a Python
+  lifting toolchain and a native runtime for Windows and Linux.
+- License: MIT for the project's own code, tools, and documentation.
+  Players generate the translated code and game-derived files from their
+  own GOG copies. Third-party components retain their existing licenses.
+  [LICENSE](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/LICENSE), [upstream licensing scope](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/README.md#license)
+- Workspace clone: `.darksun-recompiled/`, read-only for cross-reference.
 
-A static recompilation of DS1's `DSUN.EXE` (GOG 1.10) to C,
-compiled natively for Windows and Linux on a small emulated PC
-(DOS, BIOS, VGA, timer, mouse, XMS) instead of DOSBox. Per its
-STATUS.md: the intro, main menu, START GAME, the Draj arena with
-its scripted fight, and party walking all run; Borland's overlay
-manager is kept from starting (52 overlay modules loaded, 935
-stubs patched), ~2,370 functions lift with no unhandled
-instructions, and the 16 Miles AIL 2 drivers in RESOURCE.GFF are
-translated too (the FM driver runs against Nuked OPL3 at its
-120 Hz). DS2 is planned on the same program; the Obsidian Edition
-mod is to be carried over. The repo ships no game data; the build
-regenerates everything from the player's own GOG install.
+Upstream's November 30 alpha reports that both base games and both
+Obsidian Edition variants build, launch, and pass the documented
+smoke suite. The base game checkpoints include the arena and its
+scripted fight in *Shattered Lands*, and the opening cinematic and
+first conversation in Tyr in *Wake of the Ravager*. The modded
+playthrough checks extend to the Tari warren and Kalaobuta's fight,
+respectively. Verified December 2 against
+[`816ab9f` status](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/docs/STATUS.md).
 
-**Where the work meets ours:** this is the live engine lane in
-the Dark Sun community, and it takes the road around the
-GPL-spec blocker (translate the original code instead of
-rewriting the engine against a spec). Its STATUS facts sit on
-ground we have already mapped: the overlay stub table, the
-RESOURCE.GFF drivers, the DARKSAVE→DARKRUN boot copy. Unlicensed
-for now, so reference-only; the DarkSunTools adoption pattern
-(ask, verify, port, credit) applies the day a license lands.
+The executable translation uses a small emulated PC for DOS, BIOS,
+VGA, timer, mouse, and XMS behavior. The overlay loader, audio
+drivers, and save startup behavior are useful cross-checks for
+OpenDS. The [November 23 cross-read](../reports/daaki85-crossread-2026-11-23.md)
+records the earlier prototype and its licensing status at that date.
 
 ## 7. Other tools
 
