@@ -1,5 +1,10 @@
 # port-spike: the Draj demo — intro, main menu, Slave Pens, Arena, and the first fight
 
+> **Historical experiment (2026-12-11).** This spike is not in active
+> development. The notes and run instructions are retained for reference,
+> not as an engine roadmap. OpenDS now focuses on its
+> [tools](../tools/) and [reference documentation](../docs/).
+
 A working demo of Dark Sun: Shattered Lands' opening loop in Godot 4:
 the boot flow plays exactly like the original (SSI logo -> AD&D screen
 -> title tablet -> the full intro cinematic -> the main menu), and from

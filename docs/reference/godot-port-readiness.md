@@ -1,5 +1,9 @@
 # Godot port readiness: the layer-by-layer checklist
 
+> **Historical (2026-12-11).** The Godot spike is not in active
+> development. This checklist records the earlier experiment and is not
+> an OpenDS engine roadmap. See [current scope](../../spec.md).
+
 The capstone of the port-mining campaign (2026-09-19, waves 1-3 across
 twelve agents). It answers one question: what would a Godot port of Dark
 Sun consume, and is it mined? The answer after this campaign: the

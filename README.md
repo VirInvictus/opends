@@ -14,7 +14,7 @@ written down. Every utility we build gets published.
 
 ## What ships out of this repo
 
-In build order: **tools first, patches second**:
+**Tools and documentation are the priority.** The patches build on them:
 
 - **Tools**: every utility built to make the digging easier.
   Nineteen ship today, each independently with its own README
@@ -60,54 +60,25 @@ Anything that makes the digging easier is priority #1. Patches
 follow the toolkit. See [`roadmap.md`](roadmap.md) for the
 phased ordering.
 
-## What this is not (yet)
+## Project scope
 
-A full open-source engine reimplementation.
+OpenDS develops the tools and reference material for inspecting,
+modding, and understanding SSI's Dark Sun games. That means readable
+format notes, reproducible findings, and tools that work independently
+of any replacement engine. The darkfix patches remain a supported use
+of those tools, running under the original DOS engine.
 
-It has been tried, repeatedly. Public attempts going back two
-decades:
+The [Godot spike](port-spike/) was an experiment in reproducing the
+opening of *Shattered Lands*. It is preserved as a historical reference
+and is no longer in active development. An OpenDS engine is not on the
+roadmap.
 
-- **Dark Sun World** (2004–2008): DSO revival. Inactive.
-- **A 2010s DSO emulator**: shut down by Wizards of the Coast.
-- **paulofthewest's `soloscuro-archive`**: the most serious
-  attempt, ~567 commits, stalled in 2023.
-- **soloscuro (Zig rewrite)**, **soloscuro-orx**,
-  **soloscuro-oldgo**, **libsoloscuro**: half a dozen prototypes
-  inside the dsoageofheroes org alone, none playable end-to-end.
-- **Beamdog forums port**: a community attempt to recreate
-  *Shattered Lands* inside the Infinity Engine. Inactive.
-- **[`darksun-recompiled`](https://github.com/daaki85/darksun-recompiled)**
-  (daaki85, 2026–present) recompiles the GOG executables for
-  both games to C and runs them on a small emulated PC. The
-  upstream alpha documents the *Shattered Lands* arena and
-  *Wake of the Ravager*'s opening scene in Tyr, with later
-  play checkpoints in the Obsidian Edition variants.
-  [Upstream runtime status](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/docs/STATUS.md)
-
-Every rewrite attempt before this one stalled or was shut down
-before delivering a playable game. The blocker was the GPL
-bytecode VM: the engine's embedded scripting language, with no
-public spec, and most of the game's logic written in it. The
-recompilation goes around that blocker by lifting the original
-code instead of rewriting against a spec.
-
-That spec now exists, here.
-[`docs/reference/gpl-vm.md`](docs/reference/gpl-vm.md) documents the VM end to end
-(both games ship one engine; the interpreter loop, the variable
-model, and every opcode family, read out of the binaries), and
-the catalogues under [`docs/catalogues/`](docs/catalogues/) carry the complete game
-data it operates on. What still separates this repo from a
-playable engine is not knowledge of the data: it is the runtime
-behavior only a live engine can reveal (combat timing, the
-scheduler) and the work of building the thing.
-
-OpenDS goes at it sideways: ship the artifacts you build *on the
-way* to an engine (disassemblers, chunk editors, format docs, bug
-patches, data catalogues) as standalone, useful tools. Each one
-is valuable on its own. Each one teaches us more about the
-engine. The eventual full reimplementation lives in the project's
-name as an aspiration, not a roadmap commitment. We get there if
-we get there. The toolkit and patches matter even if we don't.
+If you want to follow the engine work happening elsewhere, start with the
+[related projects](docs/reference/upstream-projects.md) and the
+[community addendum to The Dig](https://virinvictus.github.io/2026/09/28/the-dig-five-months-of-opends.html#december-2026-addendum).
+If you are building one, the [format reference](docs/reference/),
+[GPL VM specification](docs/reference/gpl-vm.md), and
+[generated catalogues](docs/catalogues/) are there to use.
 
 ## Status
 
