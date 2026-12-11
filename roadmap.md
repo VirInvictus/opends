@@ -225,17 +225,20 @@ recommended to fellow Dark Sun players in good conscience.
       verify, how to report a bug.
 - [ ] Public announcement.
 
-## Phase 11+ — Engine plausibility (deferred)
+## Maintenance priorities
 
-If the toolkit accumulates enough, `gpl-disasm` with most
-opcodes documented, working `gpl-asm`, native GFF read/write,
-region viewer, save inspector, then **OpenDS the engine**
-becomes plumbing rather than reverse-engineering. At that
-point spinning it up makes sense.
+The [Godot spike](port-spike/) is historical. A replacement engine is not
+a later phase of this roadmap. Keep the existing patch and runtime QA
+gates, but spend new effort on the toolkit and the evidence behind it:
 
-We do not commit to a date. We commit to building the toolkit
-that makes it possible. If someone else picks up the toolkit
-and ships an engine first, that is a successful outcome.
+- Fix and test sprite output against the original game:
+  [span lengths #51](https://github.com/VirInvictus/opends/issues/51)
+  before [transparent gaps #52](https://github.com/VirInvictus/opends/issues/52).
+- Check [the DS1 region palette hypothesis #53](https://github.com/VirInvictus/opends/issues/53)
+  independently and record what matches, what does not, and who found it.
+- Keep the [documentation index](docs/README.md) useful as the reference
+  grows. Each new finding belongs in a canonical reference with its
+  source, verification status, and a reproducible check when possible.
 
 ## Backlog (deferred items with triggers)
   *(RATIFIED 2026-09-12 (Brandon): the 2026-09-10 disposition drafts stand as drafted: six keep-deferred with their triggers, the repro save-curation folds into the shipped bug pick, opcode-fuzz reframes to JSON recipes, and extract.sh stays deferred (its deletion declined).)*

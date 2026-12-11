@@ -147,7 +147,7 @@ repairs.
 | [`build-environment.md`](reference/build-environment.md) | Dev setup on Fedora: deps, game extraction, corpus layout. |
 | [`upstream-projects.md`](reference/upstream-projects.md) | Prior Dark Sun RE projects and attribution. |
 | [`symbol-backlog-ds2.md`](reference/symbol-backlog-ds2.md) | DS2 symbol-coverage backlog for gpl-disasm, built from dso-online. |
-| [`godot-port-readiness.md`](reference/godot-port-readiness.md) | Layer-by-layer checklist of what a Godot port consumes and its state. |
+| [`godot-port-readiness.md`](reference/godot-port-readiness.md) | Historical Godot spike checklist; not an active work plan. |
 
 ## catalogues/ — machine-generated data dumps
 

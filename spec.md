@@ -11,8 +11,8 @@ OpenDS is a **community toolkit** for SSI's Dark Sun CRPGs:
 - *Dark Sun: Shattered Lands* (1993, GOG-shipped 1.10)
 - *Dark Sun: Wake of the Ravager* (1994, GOG-shipped 1.10)
 
-Three product surfaces, each shippable on its own and ordered
-by priority:
+Three product surfaces, each shippable on its own. Tools and
+documentation have priority; darkfix patches build on them:
 
 1. **Modding toolkit (Goal 1)**: public, MIT-licensed tools
    under [`tools/`](tools/) that let anyone read, inspect,
@@ -33,11 +33,10 @@ by priority:
    have to redo the work. Cross-cutting; supports both Goal 1
    and Goal 2.
 
-What OpenDS is **not** (now):
+What OpenDS is **not**:
 
-- Not a from-scratch engine reimplementation. That is the
-  long-term aspiration the name encodes; it is not the v1
-  deliverable. See §12.
+- Not a from-scratch engine reimplementation. The historical
+  Godot experiment is out of scope for active development. See §12.
 - Not a content mod (no new quests, no new items, no new
   regions).
 - Not a re-balance.
@@ -402,8 +401,8 @@ The repo name `opends` is the umbrella project. The patches
 shipped from inside it are referred to as **darkfix patches**
 (`darkfix-ds1`, `darkfix-ds2`); that is the name players and
 release artifacts see. Tools are referred to by their own names
-(`gpl-disasm`, etc.). When the engine eventually exists, it
-inherits the umbrella name: OpenDS.
+(`gpl-disasm`, etc.). OpenDS names the toolkit, patches, and
+reference material.
 
 ## 9. Versioning
 
@@ -443,30 +442,19 @@ Three levels:
 
 CI runs unit tests only. In-game and manual run locally.
 
-## 12. Engine (deferred; the aspiration in the name)
+## 12. Engine scope and the historical spike
 
-A from-scratch engine remains the long-term goal the name
-*OpenDS* encodes. The project does not promise it. The toolkit
-and patches are the v1 deliverables; the engine is what becomes
-*possible* if the toolkit gets good enough.
+As of 2026-12-11, OpenDS has no engine or port on its roadmap.
+[`port-spike/`](port-spike/) preserves an early Godot experiment and its
+comparison artifacts for reference. Its old completion gates are not
+deliverables or instructions to resume the experiment.
 
-Concretely: when we have a working GPL disassembler, a
-GPL reassembler, a GFF reader/writer in our preferred language,
-a region renderer prototype, and enough documented opcodes to
-read the bulk of `GPLDATA.GFF`, *then* an engine project is no
-longer an act of single-handed reverse-engineering. It's
-plumbing. At that point, spinning it up makes sense.
-
-(Updated 2026-11-22: every precondition named above has since
-shipped: gpl-disasm, gpl-asm with byte-identical round-trips,
-gff-edit's writer, region-render, and the fully decoded opcode
-set, including the resolved dispatch tables and the GPL VM spec
-in `docs/reference/`. The gate this section describes is open;
-the "not before" framing stands: it remains a roadmap
-aspiration, not a commitment.)
-
-Not before. Not as a roadmap commitment. We get there if we get
-there. Every shipped tool and patch is independently valuable.
+The toolkit and reference material are the deliverables. Keep findings
+traceable to evidence, file-format readers and writers backed by
+regressions, and independently useful tools documented. Independent
+engine projects can use them without sharing an implementation or a
+roadmap with OpenDS. See [upstream projects](docs/reference/upstream-projects.md)
+and the [documentation index](docs/README.md).
 
 ## 13. Tool publication policy
 
