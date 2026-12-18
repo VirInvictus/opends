@@ -179,7 +179,7 @@ homework on what's safe to publish.
   2026-11-07; CI + release builds for Linux/Windows/macOS)
 - Came to us via opends issue #13 (2026-11-13). Workspace clone at
   `~/.gitrepos/yuan-ti/` (read-only reference; catalog row in
-  `~/.gitrepos/CLAUDE.md`).
+  `~/.gitrepos/AGENTS.md`).
 
 A DS1 engine rewrite plus the toolkit it grew out of, with DS2
 partial and Al-Qadim partial (the toolkit's stated support). The
