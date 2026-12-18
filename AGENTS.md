@@ -36,6 +36,8 @@ The full suite passes in debug mode. (The old "known-flaky debug_assert_eq in gp
 
 Many Rust tools have **corpus tests** that walk every shipped GFF in `.games/ds1/` and `.games/ds2/` and assert a round-trip / parse / decode invariant (e.g. `gff-edit/tests/corpus_roundtrip.rs`). These need the games extracted under `.games/` (see below); without them the corpus tests skip.
 
+House convention for real-file fixtures: when a verification needs actual user files (books, media, anything from the live library), copy them into an in-repo `testing_facility/` scratch directory and remove it when the work lands; never point a test or smoke check at live user data (codified 2026-12-17).
+
 Python tools run directly:
 
 ```sh
