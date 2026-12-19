@@ -5,8 +5,12 @@ these projects is preferable to duplicating their work.
 
 ## 1. dsoageofheroes (paulofthewest)
 
-The most active and serious public RE effort. The umbrella organization
-is on GitHub as [dsoageofheroes](https://github.com/dsoageofheroes).
+A major public RE effort -- now dormant: every one of the
+organization's seven repos is frozen at the commits our pins record
+(libgff's tip, 2026-05-04, IS our pin), verified repo-by-repo in the
+2026-12-19 mining audit ([../reports/upstream-mining-2026-12-19.md](../reports/upstream-mining-2026-12-19.md);
+the live engine lanes are Zenlor, daaki85 and Arkana). The umbrella
+organization is on GitHub as [dsoageofheroes](https://github.com/dsoageofheroes).
 Lead: **Paul West**. Discord: https://discord.gg/W942xHN72S.
 
 ### `libgff`
@@ -112,7 +116,8 @@ quote or absorb its contents.
 - URL: https://github.com/JohnGlassmyer/dsun_music
 - Language: Java (Maven)
 - License: MIT
-- Status: stable, niche
+- Status: stable, niche; frozen upstream (last push 2021-12; newest
+  push anywhere in the account 2023-05, checked 2026-12-19)
 
 An independent, earlier reverse-engineering effort. Four CLI tools:
 
@@ -136,7 +141,12 @@ the writer policy.
 - URL: https://github.com/greg-kennedy/DarkSunOnline
 - Language: Python + C + Perl
 - License: AGPL-3.0
-- Status: actively maintained as of February 2026
+- Status: last upstream push 2025-05-27; repo and wiki quiet since
+  (an earlier "actively maintained as of February 2026" line here
+  was publicly unverifiable and corrected 2026-12-19 in the mining
+  audit -- confirm by correspondence if it reflects private
+  contact). Greg's 2026 activity is upstream ScummVM work (MADE/KYRA,
+  PR #8008 merged 2026-11-20).
 
 DSO-specific (Crimson Sands). Ships:
 
@@ -175,8 +185,16 @@ homework on what's safe to publish.
 - Language: C# (Godot 4.7 / .NET 10 engine) + Python (toolkit and Flask viewer)
 - License: MIT (dual copyright: yuan-ti contributors 2026 + John
   Glassmyer 2018, reflecting the toolkit's descent from `dsun_music`)
-- Status: actively developed as of November 2026 (PR #162 merged
-  2026-11-07; CI + release builds for Linux/Windows/macOS)
+- Status: dormant since 2026-11-07 (pushed_at 2026-11-07, main
+  `f61c5bd`, all branches pre-freeze, no releases after v0.1.65;
+  checked 2026-12-19 in the mining audit). Calvin's last public
+  Dark Sun activity is the 2026-11-24 opends #13 comment. The
+  active public continuation is
+  [artnavsegda/darksunrus](https://github.com/artnavsegda/darksunrus)
+  (2026-11-28, MIT, C#): a yuan-ti derivative carrying the Godot 4
+  engine plus a Russian AI translation pipeline and a Region Node
+  Map viewer (static MAS analysis producing a party TELEPORT graph
+  -- RE value if mined).
 - Came to us via opends issue #13 (2026-11-13). Workspace clone at
   `~/.gitrepos/yuan-ti/` (read-only reference; catalog row in
   `~/.gitrepos/AGENTS.md`).
@@ -235,7 +253,15 @@ hoped for when darkfix published.
   is licensed and credited; the 2026-11-13 facts-only era (and its
   revert-on-failure plan) is closed.
 - Status: workspace clone at `~/.gitrepos/DarkSunTools/`, current
-  to master.
+  to master. 13 releases Nov 1..Dec 14 2026 (v1.10.0..v1.16.5: BMA +
+  PNG + text JSON export, WIND/BUTN editors, the DSUN.EXE strings
+  editor, CINE BMP stills, a DS2 project, GPL shortening, OJFF/RDFF
+  name import/export, project-wide JSON string search). Their NAME
+  parser now asserts the 25-byte stride -- our file-formats critique
+  was adopted upstream, closing that loop. Al-Quadim disassembly is
+  announced only (zero files at HEAD, checked 2026-12-19). No
+  kind-2 (uncompressed) string support: their codec rejects the
+  subtype outright.
 
 A Dark Sun resource-editing toolkit whose center of gravity is a
 Russian fan-translation workflow: FONT glyph replacement (a
@@ -304,7 +330,19 @@ One author, two projects: the mod whose findings reached us
 through yuan-ti's relay, and the recompilation that is the
 community's live engine lane. The mod's README credits OpenDS by
 link (our notes and script fixes). This section records the
-provenance and licensing scope of each project.
+provenance and licensing scope of each project. Both are
+actively released: Obsidian 2.21.6 (2026-12-18, 12 releases since
+our last cross-read, both base games playable from the Loader
+with a choice of GOG DOSBox / DOSBox-X / Recompiled as the
+engine) and Recompiled v0.2.6-alpha (2026-12-18, ten releases in
+the 2026-12-02..18 window audited in the 2026-12-19 mining pass,
+[../reports/upstream-mining-2026-12-19.md](../reports/upstream-mining-2026-12-19.md)).
+The Obsidian Edition also keeps `reports/community/` notes
+addressed to OpenDS (marked "not posted"): a Cure Critical /
+Alhena correction note and a static review of our darkfix-ds1
+0.2.0-beta.4 packet -- the latter caught the malformed tracking
+encoding we re-encoded in 0.2.0-beta.5 (credited in
+[`../../CREDITS.md`](../../CREDITS.md) and the fix doc).
 
 ### `darksun-obsidian-edition`
 
@@ -343,7 +381,16 @@ repo is identified, future relays can go direct.
   [LICENSE](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/LICENSE), [upstream licensing scope](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/README.md#license)
 - Workspace clone: `.darksun-recompiled/`, read-only for cross-reference.
 
-Upstream's November 30 alpha reports that both base games and both
+Pin note (2026-12-19 mining audit): OpenDS pins `816ab9f`, which
+is dated 2026-12-02 ("Honour the Loader's patch switches in both
+games"), not Nov 23 as earlier prose said. The audited window ran
+to `6df8690` (2026-12-18): 680 commits, ten releases
+v0.1.1-alpha..v0.2.6-alpha, docs restructured into
+`docs/releases/*` plus a `docs/research/` index. The research
+docs' widescreen/day-night work (DS2 redraw entry points, the SL
+520-entry combatant table, midnight-lighting DAC tables) is
+profiled in the mining report. Upstream's November 30 alpha
+reports that both base games and both
 Obsidian Edition variants build, launch, and pass the documented
 smoke suite. The base game checkpoints include the arena and its
 scripted fight in *Shattered Lands*, and the opening cinematic and
@@ -364,6 +411,8 @@ records the earlier prototype and its licensing status at that date.
 |---------------------------------|---------------------------------------------------------|
 | **FearLess Cheat Engine tables**| Memory editing tables for DS1 and DS2                   |
 | **DREAD +10 Trainer**           | Classic DOS-era trainer                                 |
+| **TarrasqueOfTyR/dark-sun-online-port** | HLE Windows/SDL2 port of the DSO Crimson Sands v2.8 client (2026-11-15, v0.6.4 same day; hooks on clib/Win16/DOS/VGA boundaries; experimental offline single-player). NO source published (binaries + a restrictive license prohibiting port decompilation): facts-only citation, nothing portable. https://github.com/TarrasqueOfTyR/dark-sun-online-port |
+| **Preserver Engine**            | Community DS1 research without a public repo (verified 2026-12-19); publishes through issues: the SAVE chunk map + clock guard + shop arithmetic credited in save-inspect 0.9.9 and object-formats 4.1, and the SCMD 0x20 sprite-swap reading on yuan-ti issue #164 (unresolved against Zenlor's sound-slot reading). Watch: added as a collaborator on BOTH daaki85 repos 2026-12-18, so first code may land upstream |
 
 URLs:
 
@@ -382,13 +431,23 @@ against the original binary.
   recreating DS1 inside BG2:EE. Not a reimplementation; a port.
   Useful as an asset-conversion reference if we want a sanity-check
   on how someone else extracted regions.
+- **Rex St. John's SSI RE lane** (watch, 2026-12-19): his
+  "Reverse Engineering Spelljammer at Claude for Games" writeup
+  (2026-10-12) names Shattered Lands as his next target -- an
+  AI-assisted Ghidra/DOSBox-Staging workflow much like ours. No
+  Dark Sun repo exists yet (checked rexsaurus); speculation
+  flag: not started as of the audit.
 
 ## 9. ScummVM
 
 **No support, no pending engine.** Dark Sun has not been adopted by
 ScummVM. The project broadened scope to RPGs (Xeen, EOB I/II are in)
 but no Dark Sun engine has been merged or proposed. This is the
-project's gap to fill.
+project's gap to fill. Re-verified 2026-12-19 (152 engines, zero
+Dark Sun commits or news mentions; nearest RPG precedents: Dungeon
+Master and Harvester in 2026.4.0) -- and a web-search claim that
+Dark Sun was "added to ScummVM support in 2023" is refuted by all
+primary evidence; do not let it into these docs.
 
 ## 10. Coordination strategy
 

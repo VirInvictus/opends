@@ -4,6 +4,28 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Reference corrections (2026-12-19)
+
+- Refresh the upstream project index from the 2026-12-19 mining
+  audit (#58): the dsoageofheroes/dsun_music/DarkSunOnline
+  statuses corrected to their frozen-or-stale reality (the
+  unverifiable "actively maintained February 2026" line included),
+  yuan-ti marked dormant since November 7 with
+  artnavsegda/darksunrus recorded as the active continuation, the
+  DarkSunTools release train (v1.10.0..v1.16.5, the NAME-stride
+  loop closed upstream, Al-Quadim announced only), the daaki85
+  section refreshed through 2.21.6 / v0.2.6-alpha with the
+  816ab9f pin-date correction and the Obsidian relay channel,
+  Arkana's census methodology, two new project rows
+  (darksunrus; the facts-only dark-sun-online-port), a Preserver
+  Engine row, the Rex St. John watch item, and the ScummVM
+  section re-verified with the "added in 2023" web claim
+  explicitly refuted.
+- Credit the Obsidian Edition's beta.4 packet review and cure
+  corrections in CREDITS.md: their static review caught the
+  malformed tracking encoding fixed in darkfix-ds1 0.2.0-beta.5,
+  and their notes settled Cure Critical's 3d8+3 and the Alhena
+  scope.
 ## gpl-disasm v0.10.0 (2026-12-19)
 
 - Correct the kind-2 (uncompressed) string decode to the engine's
