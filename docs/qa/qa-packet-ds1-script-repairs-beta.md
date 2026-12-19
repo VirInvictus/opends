@@ -83,7 +83,12 @@ Beta fixes (enable in the manifest, fresh install copy):
   grate opens." and the grate opens; (c) attacking the grate
   breaks the lock on a Strength-sized roll (sometimes fails),
   not always. Unpatched: (a) never offered, (b) never opens, (c)
-  always breaks.
+  always breaks. Known original-script text faults at this site
+  (Obsidian Edition runtime review, relayed 2026-12-19, check
+  during the QA run): the weapon-name search loop names the wrong
+  weapon, and string 0xB9B is missing a space. Both are faults in
+  the ORIGINAL script's text, not in the fix; text repairs are a
+  separate decision.
 - **W. Rebel Mindhome (fix.ds1.mindhome-award)**: complete the
   spider task, then talk to the leader twice more. Pass: the
   +5000 XP award appears exactly once. Unpatched: every re-talk
@@ -99,8 +104,11 @@ Beta fixes (enable in the manifest, fresh install copy):
   the obelisk gem is awarded once. Unpatched: he stays behind
   and a later re-talk can yield a second gem.
 - **H. Halfling party member (fix.ds1.halfling-race)**: with a
-  halfling in the party, talk to the slave pens' halfling
-  (GPL 31). Pass: the greeting addresses a halfling as one, and
+  halfling in the party, talk to the caravan's halfling at the
+  Elven Caravan (GPL 31; the trigger is region 26's -206 talk
+  object -- the old "slave pens" attribution was corrected
+  2026-12-19 against the world dump; the pens hold Legcrusher and
+  Trustee). Pass: the greeting addresses a halfling as one, and
   the insult names the race. Unpatched: generic greeting, the
   insult names nothing.
 

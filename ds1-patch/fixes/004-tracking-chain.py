@@ -10,6 +10,18 @@ roll). Beta: UNTESTED at runtime; disabled by default. Source:
 CalvinRodo/yuan-ti GplRepairs.cs (MIT);
 docs/reports/gate-review-yuan-ti-2026-11-13.md; field meanings per
 docs/reference/gplx-field-map.md.
+
+2026-12-19 (v0.2.0-beta.5): the three class-slot detours now use
+Calvin's exact expression bytes. The beta.4 encoding inserted a
+stray 8c 20 (RETVAL -> execute gpl bitsnoop) in front of the
+comparison chain, so the engine would have evaluated
+bitsnoop(code > 12, <garbage>) instead of the intended
+(code > 12) && (code < 17) — bitsnoop is a bitmask-inclusion
+test, not a logical AND. The correct bytes are the grammar's own
+shape: 0xD5 logical-and between two parenthesized comparisons
+(Obsidian Edition's static review caught it; their reports/
+community/2026-11-24-opends-darkfix-beta-qa.md; reproduced with
+our own gpl-disasm before the fix).
 """
 
 from darkfix.patcher import apply_gpl_repairs
@@ -33,21 +45,21 @@ REPAIRS = [
         "chunk_id": 210,
         "offset": 0x60C,
         "expect": "18e28c20b180260247230200e1",
-        "replace": "18e28c20b18026024723d98f0ce1d5e2b18026024723da8f11e1",
+        "replace": "18e2b18026024723d98f0ce1d5e2b18026024723da8f11e1",
     },
     {
         "kind": "GPL",
         "chunk_id": 210,
         "offset": 0x622,
         "expect": "18e28c20b180260247240200e1",
-        "replace": "18e28c20b18026024724d98f0ce1d5e2b18026024724da8f11e1",
+        "replace": "18e2b18026024724d98f0ce1d5e2b18026024724da8f11e1",
     },
     {
         "kind": "GPL",
         "chunk_id": 210,
         "offset": 0x638,
         "expect": "18e28c20b180260247250200e1",
-        "replace": "18e28c20b18026024725d98f0ce1d5e2b18026024725da8f11e1",
+        "replace": "18e2b18026024725d98f0ce1d5e2b18026024725da8f11e1",
     },
     {
         "kind": "GPL",

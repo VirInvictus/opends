@@ -4,11 +4,13 @@
 adoption gate's static steps 1-3 passed; step 4, the DOSBox QA
 in docs/reports/exchange-yuan-ti-2026-11-13.md, is pending).
 
-**Bug** (new discovery, Calvin Rodo / yuan-ti): the slave pens'
-halfling (GPL 31) reads the speaker's race from the combat
-record's field path, which carries none (byte 0), so a halfling
-in the party is never greeted as one and the insult names no
-race.
+**Bug** (new discovery, Calvin Rodo / yuan-ti): the caravan's
+halfling (GPL 31; the talk trigger is region 26's -206 object at
+the Elven Caravan -- the earlier "slave pens" attribution was
+corrected 2026-12-19 against the world dump) reads the speaker's
+race from the combat record's field path, which carries none
+(byte 0), so a halfling in the party is never greeted as one and
+the insult names no race.
 
 **Cause and fix**: both sites compare the race against 6; the fix
 swaps the depth-1 combat-record read for the depth-2 character

@@ -247,7 +247,13 @@ the game is unwinnable. Known trigger conditions and variants:
    materialized" across GOG playthroughs, corroborated by the 2009
    FAQ's "a great number of events which do not seem to trigger with
    any reliability". Surface guess: GPL event script with an
-   unreachable condition.
+   unreachable condition. Scope correction 2026-12-19 (Obsidian
+   Edition review): GF123 has exactly one write (GPL-21 @0x28A, sub
+   650) and it fires only from the caravan-hostility scripts
+   (GPL-21/24/28), so Alhena is NOT unreachable in normal play --
+   `fix.ds1.alhena-campfire` changes only the hostile-caravan case.
+   Verify-first (their suggested check: peaceful caravan + win the
+   war) before this row's reach changes again.
 3. **Semyon (Slave Pens) bugs out if freed before being given water.**
    Source: kibbitz 3.1. Surface: GPL dialog/flag order.
 4. **Rebel Mindhome quest state regresses**: NPCs re-ask the spider
@@ -437,12 +443,19 @@ needs the semantic review + runtime QA gate in
 darkfix-ds1 fix. Recorded here as catalog rows with credit; sources
 below are yuan-ti's `engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
 
-1. **Halfling greeting/insult race test (Slave Pens)**: GPL 31's
-   halfling reads the speaker's race from the combat record, which
-   carries none (byte 0), so a halfling in the party is never
-   greeted as one and the insult names no race. Calvin's fix reads
-   the character sheet's race field (`.71.20`) instead. Sites: GPL 31
-   @0x3B (greeting) and @0x254 (insult). NEW DISCOVERY (no kibbitz
+1. **Halfling greeting/insult race test (Elven Caravan, region 26;
+   listed as "Slave Pens" before the world-dump cross-check)**:
+   GPL 31's halfling reads the speaker's race from the combat
+   record, which carries none (byte 0), so a halfling in the party
+   is never greeted as one and the insult names no race. Calvin's
+   fix reads the character sheet's race field (`.71.20`) instead.
+   Sites: GPL 31 @0x3B (greeting) and @0x254 (insult); the -206
+   talk trigger for GPL 31 is registered in region 26/RGN1A (the
+   caravan -- Caravan Master and Guard live there, world-dump
+   ds1:7339/7965), with a second registration via GPL 28 @0x3B3;
+   the Slave Pens (region 41) hold Legcrusher and Trustee, not
+   this NPC. Attribution corrected 2026-12-19 from the Obsidian
+   Edition's review doubt plus our own dump. NEW DISCOVERY (no kibbitz
    or FAQ source covers it).
 2. **Ranger tracking chain (region 8 bodies)**: three stacked faults
    in GPL 210, per Calvin's analysis: the ranger test reads usable
@@ -653,9 +666,12 @@ each against multiple fingerprints from Calvin's reference).
    spells 21/43/78/132 at 0x42222+(spell-21)*0x20).
 8. **Cause Serious/Critical Wounds roll d9s — CONFIRMED (data).**
    SPIN 114 damage word 0xa0091100 = 2d9 and SPIN 129 0xa0091900 =
-   3d9, while the matching Cure handlers pay 2d8+1 / 3d8+1 (and the
-   Cure Critical game text promises 3d8+3, which the handler does
-   not pay either -- a small text-vs-code discrepancy of its own).
+   3d9, while the matching Cure handlers pay 2d8+1 / 3d8+3
+   (corrected 2026-12-19: the earlier "3d8+1 + a text-vs-code
+   discrepancy" read keyed the wrong handler -- SPIN 129's Cure
+   handler at file 0x7958F pays the promised 3d8+3, push 80003h /
+   dice 3d8 / add ax,3, so the game text is accurate; caught by
+   the Obsidian Edition's cure note, bytes verified by us).
    Numbering note from the primary source (read 2026-11-23): OE
    numbers spells 0-based, so OE 113/128 = SPIN 114/129 here;
    their dice-word decode is +0x1C steps' dice<<5|flat bonus,

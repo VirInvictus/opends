@@ -4,6 +4,41 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.5 (2026-12-19)
+
+- Re-encode fix.ds1.tracking's three class-slot detours with
+  Calvin Rodo's exact expression bytes. The beta.4 replace blocks
+  inserted a stray `8c 20` (RETVAL -> execute gpl bitsnoop) in
+  front of the intended `(code > 12) && (code < 17)` chain;
+  bitsnoop is a bitmask-inclusion test (gpl-opcodes.md), not a
+  logical AND, so the engine would have evaluated
+  bitsnoop(code > 12, <swallowed tail>). The corrected bodies are
+  the expression grammar's own shape -- 0xD5 logical-and between
+  two parenthesized comparisons -- assembles byte-identically
+  through gpl-asm, and disassembles as the clean range test.
+  Caught by the Obsidian Edition's static review of the beta.4
+  packet (#60); reproduced with our own gpl-disasm before the
+  fix; the expected patched chunk is now 1967 bytes,
+  sha256 161adc1d...a747eb. The beta.4 QA session enabled all ten
+  fixes, so its site-T result is invalid for this fix and the
+  site-T check re-runs under the beta.5 packet (#18).
+- Correct the Cure Critical Wounds record: SPIN 129's handler
+  (file 0x7958F) pays the promised 3d8+3, so the 2026-11-17
+  "data-vs-text gap" note keyed the wrong handler; the game text
+  is accurate (spell-effects.md + known-bugs 3.7 row 8).
+- Correct the halfling-greeting attribution: GPL 31's talk
+  trigger is region 26's -206 object at the Elven Caravan, not
+  the Slave Pens (region 41 holds Legcrusher and Trustee);
+  known-bugs, the QA packet, and the fix doc now agree with the
+  world dump, and GPL 28's second registration at 0x3B3 is on
+  record.
+- Record the Obsidian Edition's Alhena scope finding: GF123's
+  single write fires only from the caravan-hostility scripts, so
+  fix.ds1.alhena-campfire changes only the hostile-caravan case
+  (known-bugs 2; verify-first before the row moves again). Note
+  the two original-script text faults their site-G runtime pass
+  observed (wrong weapon from the search loop; missing space at
+  string 0xB9B) in the QA packet.
 ## image-extract v0.5.3 (2026-12-19)
 
 - Leave index-0 runs uncovered by emitted spans so they render
