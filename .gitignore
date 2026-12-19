@@ -15,6 +15,7 @@
 .dso-online/
 .darksun-recompiled/
 .darksun-obsidian-edition/
+.darksunrus/
 
 # Build artifacts
 /build/
