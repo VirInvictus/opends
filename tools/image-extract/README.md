@@ -84,6 +84,12 @@ let chunk_bytes: Vec<u8> = encode_bitmap_rle(&[frame])?;
   would silently corrupt animation timing. Slice the
   spritesheet back into per-frame PNGs first, then use
   `--frames-dir`.
+- **Index 0 is the transparency index.** The engine leaves
+  pixels no span covers transparent, and index 0 inside a span
+  is an ordinary solid colour, so `image-pack` keeps index-0
+  runs uncovered: a PNG whose transparent areas are index 0
+  packs back with its transparency intact (v0.5.3). Any other
+  palette index is always span-covered.
 - **`--kind` must match the insert.** Pass the same kind to
   `image-pack --kind` and `gff-cat replace`: UI chunk classes
   (`BMP `/`PORT`/`ICON`) store DS1-RLE rows top-down and world

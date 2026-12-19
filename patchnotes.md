@@ -4,6 +4,20 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## image-extract v0.5.3 (2026-12-19)
+
+- Leave index-0 runs uncovered by emitted spans so they render
+  transparent, matching the original engine's rule that pixels
+  no span touches stay background while index 0 inside a span
+  is an ordinary solid colour (transparency semantics per the
+  Arkana-Mechanika-Studios sprite report). The old packer
+  encoded mixed rows from column 0, so originally transparent
+  borders and gaps became opaque (#52). A sprite with a
+  transparent border and an interior gap round-trips
+  pixel-identically with spans starting at each opaque run's
+  own column, and the title-screen panel packed with the new
+  rule renders with transparent corner recesses in DOSBox,
+  matching the untouched asset.
 ## image-extract v0.5.2 (2026-12-19)
 
 - Write the DS1 RLE span header's decoded pixel count (byte 2 of

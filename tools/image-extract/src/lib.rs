@@ -600,41 +600,19 @@ fn encode_ds1_rle_payload(pixels: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Encode one row of pixels as one or more spans
-/// `(startx, flags, pixel_count, length, payload...)`. Returns
-/// `None` when every pixel is palette index 0 (the caller skips
-/// emitting the row; the decoder default-fills uninitialised
-/// pixels with 0).
-///
-/// The third header byte is the span's decoded pixel count: the
-/// engine's span loop (`DSUN.EXE` `sub_1FF2A`, around exe
-/// `0x154F7`) reads it to compute the span's last column when
-/// clipping (Arkana-Mechanika-Studios finding; opends issue #51).
-/// This byte used to be written as zero, which the original game
-/// renders as coloured noise. Spans therefore split before
-/// exceeding 255 decoded pixels as well as the 255-byte payload
-/// cap, so the count always fits.
-///
-/// Wide rows (e.g. 320-pixel DS sprite rows whose RLE payload
-/// exceeds 255 bytes) emit as multiple back-to-back spans with
-/// distinct `startx` values; only the final span has the
-/// `0x80` last-span flag set. The `flags & 0x01` bit handles
-/// `startx >= 256` (the engine stores startx as 9 bits split
-/// across the two bytes).
-fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
-    if row_pixels.iter().all(|&p| p == 0) {
-        return None;
-    }
-    let codes = rle_codes_for(row_pixels);
-
-    // Group codes into spans. A new span starts whenever adding the
-    // next code would push the current span past either limit: the
-    // 255-byte payload cap or the 255-decoded-pixel count cap (the
-    // header's one-byte pixel-count field). Each span gets its own
-    // startx (cumulative pixel count of all preceding spans on this
-    // row).
-    let mut spans: Vec<(usize, Vec<u8>, usize)> = Vec::new();
-    let mut current_startx: usize = 0;
+/// Group RLE codes into spans `(startx, payload, pixel_count)`,
+/// starting the first span at `base_startx`. A new span starts
+/// whenever adding the next code would push the current span past
+/// either limit: the 255-byte payload cap or the 255-decoded-pixel
+/// count cap (the header's one-byte pixel-count field). Within the
+/// group, each span's startx accumulates the pixel counts of the
+/// spans before it.
+fn group_codes_into_spans(
+    codes: &[RleCode],
+    base_startx: usize,
+    spans: &mut Vec<(usize, Vec<u8>, usize)>,
+) {
+    let mut current_startx: usize = base_startx;
     let mut current_payload: Vec<u8> = Vec::new();
     let mut current_pixels: usize = 0;
     for c in codes {
@@ -656,6 +634,61 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
     if !current_payload.is_empty() {
         spans.push((current_startx, current_payload, current_pixels));
     }
+}
+
+/// Encode one row of pixels as one or more spans
+/// `(startx, flags, pixel_count, length, payload...)`. Returns
+/// `None` when every pixel is palette index 0 (the caller skips
+/// emitting the row; the decoder default-fills uninitialised
+/// pixels with 0).
+///
+/// Transparency is the absence of span coverage (opends issue
+/// #52): the original engine leaves pixels no span touches at the
+/// background, while index 0 inside a span is an ordinary solid
+/// colour. Index-0 runs therefore stay uncovered, and each run of
+/// opaque pixels emits its own spans starting at that run's
+/// column; no span bridges a transparent gap.
+///
+/// The third header byte is the span's decoded pixel count: the
+/// engine's span loop (`DSUN.EXE` `sub_1FF2A`, around exe
+/// `0x154F7`) reads it to compute the span's last column when
+/// clipping (Arkana-Mechanika-Studios finding; opends issue #51).
+/// This byte used to be written as zero, which the original game
+/// renders as coloured noise. Spans therefore split before
+/// exceeding 255 decoded pixels as well as the 255-byte payload
+/// cap, so the count always fits.
+///
+/// Wide rows (e.g. 320-pixel DS sprite rows whose RLE payload
+/// exceeds 255 bytes) emit as multiple back-to-back spans with
+/// distinct `startx` values; only the final span has the
+/// `0x80` last-span flag set. The `flags & 0x01` bit handles
+/// `startx >= 256` (the engine stores startx as 9 bits split
+/// across the two bytes).
+fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
+    if row_pixels.iter().all(|&p| p == 0) {
+        return None;
+    }
+
+    // Encode each maximal run of non-zero pixels independently, so
+    // spans never cover a transparent gap.
+    let mut spans: Vec<(usize, Vec<u8>, usize)> = Vec::new();
+    let mut run_start = 0;
+    while run_start < row_pixels.len() {
+        while run_start < row_pixels.len() && row_pixels[run_start] == 0 {
+            run_start += 1;
+        }
+        if run_start >= row_pixels.len() {
+            break;
+        }
+        let mut run_end = run_start;
+        while run_end < row_pixels.len() && row_pixels[run_end] != 0 {
+            run_end += 1;
+        }
+        let codes = rle_codes_for(&row_pixels[run_start..run_end]);
+        group_codes_into_spans(&codes, run_start, &mut spans);
+        run_start = run_end;
+    }
+    debug_assert!(!spans.is_empty(), "a non-zero row emits at least one span");
 
     // Serialise: each span gets a 4-byte header. Only the final
     // span's flags include the `last-span` bit.
@@ -680,8 +713,10 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
 
 /// Encode a [`Frame`] as a DS1 RLE frame body: `width (u16) + height
 /// (u16) + RLE bytes (terminated by 0xFF row marker)`. Rows that are
-/// entirely palette index 0 are skipped (the decoder default-fills
-/// uninitialised pixels with 0, so skipping is lossless).
+/// entirely palette index 0 are skipped, and index-0 runs inside
+/// mixed rows stay uncovered by spans; the decoder default-fills
+/// uninitialised pixels with 0, so both skips are lossless and the
+/// gaps render transparent (opends issue #52).
 ///
 /// Row order: UI bitmap draws number stored rows from the top of
 /// the drawn image, world tile/map draws from the bottom (see

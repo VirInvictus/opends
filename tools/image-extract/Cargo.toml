@@ -1,6 +1,6 @@
 [package]
 name = "image-extract"
-version = "0.5.2"
+version = "0.5.3"
 description = "Extract and pack Dark Sun bitmap chunks (BMP / PORT / ICON) as PNG."
 readme = "README.md"
 edition.workspace = true

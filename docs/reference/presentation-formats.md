@@ -36,7 +36,12 @@ through the encoder):
   `BMAP`) read bottom-up, libgff-style (image-extract 0.5.2
   models both; the UI order is DOSBox-proven in the same
   session, corroborated by Zenlor's live-capture notes and the
-  Shattered Lands Enhanced decoder).
+  Shattered Lands Enhanced decoder). Transparency is the absence
+  of span coverage: the engine draws uncovered pixels
+  transparent, while index 0 inside a span is an ordinary solid
+  colour (opends issue #52, fixed in image-extract 0.5.3; the
+  packer used to cover index-0 runs, turning originally
+  transparent areas opaque).
 - PLNR: bit-packed dictionary symbols with a leading-0 RLE
   escape (855/855 corpus frames decode).
 - PLAN: plain dictionary bitmap (port of dsun_music's

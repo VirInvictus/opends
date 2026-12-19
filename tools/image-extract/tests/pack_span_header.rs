@@ -225,3 +225,68 @@ fn for_chunk_kind_splits_ui_and_world() {
         );
     }
 }
+
+// ---------- transparency (issue #52, v0.5.3) ----------
+
+#[test]
+fn transparent_gaps_stay_uncovered() {
+    // Index-0 runs must not be covered by spans: the engine treats
+    // uncovered pixels as transparent, and packing them as solid
+    // index 0 made originally transparent areas opaque. Three
+    // opaque runs at columns 2..5, 6..8 and 10..11 emit three
+    // spans starting at their own columns.
+    let mut f = frame(12, 1);
+    for (x, p) in f.indices.iter_mut().enumerate() {
+        *p = match x {
+            2..=4 => 5,
+            6..=7 => 8,
+            10 => 10,
+            _ => 0,
+        };
+    }
+    let chunk = encode_bitmap_rle(&[f]).expect("encode");
+    let rows = first_frame_rows(&chunk);
+    assert_eq!(rows.len(), 1);
+    let spans = &rows[0].1;
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans[0].startx, 2);
+    assert_eq!(spans[0].pixel_count, 3);
+    assert_eq!(spans[1].startx, 6);
+    assert_eq!(spans[1].pixel_count, 2);
+    assert_eq!(spans[2].startx, 10);
+    assert_eq!(spans[2].pixel_count, 1);
+    assert!(spans[2].last);
+}
+
+#[test]
+fn transparent_border_and_interior_gap_round_trip() {
+    // The issue's fixture shape: a sprite with a fully transparent
+    // border and a transparent gap inside the body. The packed
+    // chunk must decode back pixel-identically, with the gaps
+    // default-filled to index 0 instead of span-covered.
+    let mut f = frame(8, 4);
+    let art = [
+        [0u8, 0, 0, 0, 0, 0, 0, 0],
+        [0, 3, 3, 3, 0, 3, 3, 0],
+        [0, 3, 3, 0, 0, 3, 3, 0], // interior gap at cols 3-4
+        [0u8, 0, 0, 0, 0, 0, 0, 0],
+    ];
+    for (y, row) in art.iter().enumerate() {
+        f.indices[y * 8..(y + 1) * 8].copy_from_slice(row);
+    }
+    let chunk = encode_bitmap_rle(&[f.clone()]).expect("encode");
+    let decoded = Bitmap::from_bytes(&chunk)
+        .expect("parse own chunk")
+        .decode_frame(0)
+        .expect("decode own chunk");
+    assert_eq!(decoded.indices, f.indices);
+
+    // Only the two live rows are stored, and the middle row's
+    // spans start at the opaque runs (column 1 and column 5),
+    // never at the gap.
+    let rows = first_frame_rows(&chunk);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].1.len(), 2);
+    assert_eq!(rows[0].1[0].startx, 1);
+    assert_eq!(rows[0].1[1].startx, 5);
+}
