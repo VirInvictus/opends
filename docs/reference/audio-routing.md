@@ -124,6 +124,24 @@ re-pick after 1000 ticks, with field B as the variety gate and same-id
 caches preventing restarts); combat music = mode 3 + subclass argument.
 Fine looping lives inside MEL/AIL, invisible at this boundary.
 
+### 4.1 Relay rows (Arkana/OE, 2026-12-19, issue #62)
+
+- **Balance sent as controller 7 overwrites the volume just set**
+  (sub_42393 / exe 0x37793): the balance path uses 7 instead of
+  10, clobbering volume; balance itself never changes; the
+  default-balance path uses 10 correctly. (Arkana, native file
+  offset.)
+- **Voice/sequence start paths never run** (sub_41C93 / exe
+  0x37093 + sub_421F9, FmPathOpen companion): all three test
+  "slot idle AND device 0 AND device 3" -- no device satisfies
+  both -- so a voice sound does nothing and neither does a
+  sequence. Big claim, addressed, kept behind their FmPathOpen.
+  Verify-first until we read the tests.
+- **Music volume ratchet** (OE/Preserver via OE): +15 at fight
+  start clamps at 100, -15 at fight end unconditionally -- the
+  menu volume decays 15 per fight until reload. Verify-first.
+- **DS2 sound volume defaults to half** (OE). Verify-first.
+
 ## 5. Open items
 
 1. DJ song number -> CD track (inside MEL's CD module; one capture or a

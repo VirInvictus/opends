@@ -92,16 +92,20 @@ sprite/tile layering or culling defect.
 **Status**: deferred: the binary fix is more invasive than other
 candidates. May be addressed in DS2 v0.5 sweep.
 
-### 2.3. Charged-weapon disappearance
+### 2.3. Charged-weapon disappearance (ROOT RECORDED 2026-12-19)
 
 **Symptom**: weapons with charge counters (Beast Club, Life Stealer,
 others) vanish from inventory after their charges are spent rather
 than reverting to mundane state.
 
-**Surface**: GPL (item-use callback) or DSUN.EXE (inventory render).
-Try GPL first.
+**Root** (Obsidian Edition relay, mining audit #62; OE-sourced,
+untraced by us): the use-spending pass runs for a hit-carried spell
+too, so a weapon whose spell fires on hit loses charges per
+connected blow. OE's item list extends ours (their rows name more
+affected weapons).
 
-**Status**: candidate for DS2 v0.5 sweep.
+**Status**: root on record; our own trace + fix still rides the DS2
+v0.5 sweep candidate list.
 
 ### 2.4. "Saves but exits"
 
@@ -444,7 +448,10 @@ darkfix-ds1 fix. Recorded here as catalog rows with credit; sources
 below are yuan-ti's `engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
 
 1. **Halfling greeting/insult race test (Elven Caravan, region 26;
-   listed as "Slave Pens" before the world-dump cross-check)**:
+   listed as "Slave Pens" before the world-dump cross-check;
+   FAMILY BROADENED 2026-12-19: the OE relay shows the same
+   combat-record race read in DS2's race/sex lines at 17 places,
+   which fold into this row's fix shape)**:
    GPL 31's halfling reads the speaker's race from the combat
    record, which carries none (byte 0), so a halfling in the party
    is never greeted as one and the insult names no race. Calvin's
@@ -584,6 +591,8 @@ each against multiple fingerprints from Calvin's reference).
    notes decode "charges" as the effect record's +8 word /
    timed event kind 7 at DS:2FBEh.
 3. **Share Strength's end removes the wrong records — CONFIRMED
+   (Arkana corroborates: their ORIGINAL_BUGS names the remover
+   function sub_66F8D, exe 0x5CEBD = our file offset, independently)
    (re-traced 2026-11-23; OE's reading vindicated).** The ending
    loop (psionics module, file 0x5CEBD, loop at exactly
    0x5CEEC-0x5CF34) keys records to the caster argument (not
@@ -743,6 +752,188 @@ each against multiple fingerprints from Calvin's reference).
     the new-as-Okay jump-fix set, the equipment-penalty slot
     table at 0x44F70 (slots 6,1,10,3,13; never armour), and the
     skill formula base + race + 4/level.
+
+### 3.8. Arkana relay: engine rows (2026-12-19, issue #62)
+
+Arkana-Mechanika-Studios' ORIGINAL_BUGS ledger cross-checked row by
+row; these rows are NEW to our catalog and carry concrete
+coordinates in their oracle's systems (exe values = DSUN.EXE file
+offsets; their `sub_NNNNN` names are per-overlay-module
+load-relative). Sourced Arkana unless noted; byte re-verification
+is the standing verify-first gate.
+
+1. **Unarmed first pass uses a stale weapon template**
+   (sub_62639 / exe 0x58019): the unarmed branch reads the local
+   [bp-4], residue of a party attack. OE's notes name the
+   containing melee routine, not this defect.
+2. **Combat-music track read uses the ids' word index**
+   (3931:0263/0277/028B + sub_6CA7A): 2x stride, so every creature
+   but the first plays another's track or a byte past the list.
+   Our docs record the starter (0x62f2a) and mode-3 policy, not
+   this defect.
+3. **Archer pointer after a killing first shot** (sub_281AE /
+   exe 0x1D5AE): only a count of 0 passes the "can shoot" test,
+   so shots remain but the pointer says no. OE overlap (their
+   row 61 made-vs-left accounting).
+4. **Random-encounter count uses the next pair's weight**
+   (exe 0x80DC6): the scan index is one past the match.
+5. **Effect-handle rewrite overmatches** (exe 0x77336): the
+   rename loop takes the first record whose owner is not BELOW
+   the old handle without testing equality, renaming every later
+   owner too.
+6. **Order distance reads the target's Y twice** (DS:669F):
+   cached word +11 supplies both coordinates, measuring to tile
+   (Y,Y). Field documented at combat-flow.md:56; defect now here.
+7. **Ring test passes x for y** (DS:669D): same position table.
+8. **Area-rectangle corner-order swap** (sub_63F89 / exe
+   0x59969): x1 > x2 rectangles corrupt into a column plus
+   swapped edges. DORMANT per Arkana: no shipped area is handed
+   over that way.
+9. **Negative Plane Protection's save is made against descriptor
+   0x27 whose save bit is clear** -- it always fails, never
+   stops a draining blow. Consistent with OE's save-byte +1Fh
+   format finding. Verify-first (runtime seg:off cite).
+10. **Save adjustment sum kept in a byte compared unsigned**
+    -- a -100 adjustment wraps large and the target always
+    saves. Zenlor independently agrees (mining report
+    2026-12-19). No coordinate cited; verify-first.
+11. **Halfling to-hit race clause reads a junk weapon index**
+    (sub_6362A / DS:1669): the range clause takes its weapon
+    from list-6; a nonzero word there grants +1.
+12. **Move cost read below the local table on direction -1**
+    (sub_63726 / exe 0x59106 / DS:055C): a no-route direction
+    reads the saved handle's high byte as the cost.
+13. **Free-attack striker lookup confuses index and handle**
+    (sub_636D2): the routine takes a handle; callers pass
+    combat-record indexes, agreeing only where equal. OE
+    overlap (their "fight-list position != map number").
+14. **Multi-shot cancel never commits** (sub_25A37 / exe
+    0x1AE37): a power stopped after its first shot keeps the
+    memorised slot. OE overlap.
+15. **Game creatures defend without carried armour until their
+    first turn with a target** (base AC opening blows). OE
+    overlap ("stale creature AC in fight"); no coordinate.
+16. **Kind-69 effect removal indexes the list by the kind, not
+    the record** (sub_80BCF / exe 0x7872F/0x78963): may read
+    past the list end. OE overlap (their Extra-HP 7872Fh row --
+    same file offset, new to us).
+17. **The blocked-cell exception never applies**
+    (sub_2443B/sub_7DFBA): the test compares `cmp ax,1` against
+    a masked bit (0/0x20), so every occupied cell stops the
+    trail. OE overlap: likely the ROOT of their "area spells
+    leave gaps at creature squares" symptom phrasing.
+18. **Energy Containment blocks no-damage powers**: the test
+    only asks that no other mask bit is set, so heals and
+    blessings are stopped too. OE overlap.
+19. **The 300-picture cache is given back only on region entry**
+    (sub_30BA6 / exe 0x25FA6): once used up, no new picture is
+    drawn. Upgrades our 2.2 census row's mechanism (below).
+20. **Odd counterpart cells offer item 0 or a prior shop's
+    rows** (DS:9408 / sub_8AE3A): counterpart-cell rows name
+    entries of an empty owner graph.
+21. **The party skill check always rolls actor 0** (sub_87DFD /
+    exe 0x801BD): the best score starts at 0 and only a strictly
+    smaller unsigned score replaces it.
+
+### 3.9. OE relay part 2: rows new to the catalog (2026-12-19, issue #62)
+
+The Obsidian Edition GAME-BUGS pass's new rows, deduped against
+3.8 and our existing records. OE-word runtime claims are
+VERIFY-FIRST (played but untraced by us); data rows are static.
+
+**Engine, verify-first (OE word)**: Negative Plane Protection
+routes to the Vampiric Touch save type (never stops an undead
+touch; AD&D wants a death save + 2d6); the "can't save" compare is
+unsigned so -100 totals wrap high and always save (nat-20 fires
+first); Absorb Disease reuses the Strength grant (1d6, disease or
+not); Bless/Aid adjacency measures from the wrong square; AI wall
+placement writes both endpoints to one tile; multi-shot cancel
+re-arms after >= 1 shot (OE played both games); Extra Hit Points
+renewal re-reads state from another creature (SLE via OE; Arkana
+shape = row 16 above); berserk/confused side kept after it ends
+(note: spell-effects.md's undo table has an allegiance-restore
+case -- which end-path it covers is the open bit); quiver-dry:
+a last-arrow kill counts as a made attack and forfeits the turn;
+F10 ignores held/stuck state; sent-to distance takes x AND y from
+the target's y (>24 cells off skips); party thief roll always
+member 0 (the 0x7FFE pick compares inverted; cf. gpl-vm.md's
+Skillroll); NPC equipment worn only at first combat action
+(opening blows meet AC 10; feature/bug boundary to note); floor
+redraw skips a bottom-row-on-tile-boundary rectangle (dark seam);
+a person on a tile corner marks one square and party follow
+stops on the others; dwarf/halfling CON bonus double-added to the
+paral/poison/death save (extends rules-tables' row); rest order:
+the poisoned-look precedes the free Neutralize Poison.
+
+**Engine, corroborated by our own records**: the manual's +10%
+prime-requisite XP bonus is absent (AddXP has no PR step --
+rules-tables.md's own AddXP record corroborates; raised from
+verify-first to concrete).
+
+**Concrete data rows (static)**: Slay Living's SPIN text promises
+3-17 on a save; the record deals half of 4d8 = 2-16 (DS2 record
+reads 2-16 too) -- object-formats.md 6's text-vs-data list gains
+it; the Army Commander's Great Axe +3 carries material 0 (no
+name, no cleric may wield); Quicksilver Glove material 0 = wood
+(-3 hit, -2 damage -- pins a consumer for the IT1R +8 material
+semantics); DS1 leather chest weighs 750 (75 lb) vs DS2's 96; no
+DS1 dagger's IT1R +16 mask includes the air cleric; Alagorn's
+stories describe wrong items (Quicksilver Glove = Detonate-on-hit,
+Helm of Contemplation = Gaze Reflection); multiclass fails the
+haystack test (the scried/thought lines test the whole class
+word); Dagolar's slime book class list; cave guide "own size"
+always true; twelve DS2 icons never glow; 19 DS2 weapon class
+lists wrong (check ALL[4] masks); Double Spear range 2 (cf.
+object-formats +6 range in targeting predicates); club/bow/sling
+no material; Intellect devourers unharmed (check our DS2
+immunity table); Bloodletter no curse; five DS2 items no
+picture; Sorrows bags worthless; 32 DS1 + 75 DS2 typos (data
+batch, unitemized).
+
+**DS2 script bugs (PE/ElWardoLoco via OE, 20 rows, verify-first
+group)**: yuan-ti XP, Clearing rubble, ore car, magma, the
+switch, Alhena's strap, Sultan's guard, psurlon ambush, Kartang
+attack, chest-and-miner, talking bird, Deathraker's injury,
+parting company, three-bit state, the blind man's death, sick
+halflings, Ikibod, weapon rack, the Verini children, the fallen
+miner. First DS2 GPL script rows since our deadtrigger/elevator
+work (2.1/3.5).
+
+**DS2 other (OE word unless static)**: creation skips the max-HP
+recompute (7/7 fighter); new-char weapon lands left-handed and
+swings once/round (Terrannus ships hands-swapped); the message
+box is never shown; ore vouchers overflow 16-bit signed (460 ->
+-19,536); the Tyr inn never rests; Ptar's key repeatable; the
+resist Fire/Cold/PfF/PfL/Fire Shield predicate is REVERSED vs DS1
+(single-kind spells do full damage); nine DS2 spells deviate from
+their manuals (their ravager-spells report per spell); Detonate
+skipped at level-up; the ranger's warning flag mismatches;
+Xarax's potions; craft clocks share the mines-cart cell; volcano
+countdown runs on script passes (community: impossible at GOG
+speed); Kalaobuta view limits are per-save-slot; Sunstroke holds
+forever; Water of Life heals as Heal; DS2 item-off test compares
+unsigned so a worn item's spell never ends (DS1 fine); figures
+stick in attack pose (timer-dependent); opening party slots
+pre-spent.
+
+**Display/UI (screen-flow.md 8.8 carries the fuller set)**: VC DAM
+line omits material damage; DAM lines ignore Haste/Slow; scroll
+messages draw off-screen; the archer "can't shoot" text after a
+made shot; the effects screen's stray "(15 CHARGES)" byte; the
+CHOOSE A SPELL grid miscentres past 15; shop glow static;
+"EXP:1234" lost space (reconcile with screen-flow's 0x67CD9 image
+first); recent-spells panel arithmetic; talk-menu paging origin;
+the effects-click ends-a-spell row is already ours (3.7(5)).
+
+**Also**: the 300-slot graphics-vanish row (2.2) gains its
+mechanism from Arkana row 19 above (upgrades the census note);
+Hit-spell charge spending (2.3) gains its root (above); OE's
+Trustee framing (pause corners) sits beside our confirmed
+knopath trace in 3.6(8) -- fixes differ, both recorded; OE adds
+two Trustee-adjacent defects we lack (the key-pick "There it
+is!" loop; save-while-walking frozen on load); the Semyon loop
+mechanics extend 3.2(3); the fire-elemental resistance row
+extends 3.4's lesser-elemental half with the greater.
 
 ## 4. SSI patch lineage
 

@@ -491,3 +491,31 @@ MENU opcode 0x48 post-selection tail: the handler (0xCB5B) stores
 after the pick fetches the 1-based selection (0x5C8:0x34), bounds it,
 and PUSHES THE STORED ID BACK ONTO THE GPL OPERAND STACK (0x99D5) -
 that number is what the script then tests.
+
+### 8.8 Screen defects relayed (Arkana/OE ledgers, 2026-12-19, issue #62)
+
+- **Creation-sheet label terminator one byte early**
+  (3931:004B/004A): the label copy writes its terminator at
+  start+len-1, replacing the label's last character; a 1-char
+  label becomes empty. Their evidence: a 4,080-case differential
+  oracle. (Runtime seg:off cite -- map before reading.)
+- **Window-list rows** (sub_36F13 / exe 0x2C313): redraw-all
+  leaves the bottom-of-chain window active, not the previously
+  active one; (sub_36AF6 / exe 0x2BEF6): the null-window lookup
+  answers at once, so the original always returns 1 and the
+  other branches are dead as written. We have no window-manager
+  section; these are the seed.
+- **Action menu reopen ignores the requested position**
+  (DS:9CDC): nothing repositions an already-open window; the
+  tail only shows the cursor and clears the state word.
+- **Menu paging position never resets** (DS:1F0B / sub_85A5A /
+  DS:5502): the first paging of a menu starts where the previous
+  menu left it. OE overlap (talk-menu paging).
+- **Quick-spell permission asked for icon offset + power instead
+  of the power** (sub_5FFBC, two sites; their fix names
+  sub_6088F). OE overlap (recent-spells panel arithmetic).
+- Verify-first display set (OE word, listed in known-bugs 3.9):
+  VC DAM material omission, DAM vs Haste/Slow, scroll
+  off-screen, archer pointer text, stray charges byte, CHOOSE
+  grid centring, shop glow, the EXP: space (reconcile with
+  0x67CD9 first).

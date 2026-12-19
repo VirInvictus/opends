@@ -40,7 +40,10 @@ Consumers: level-up HP roll DS1 0x87296..0x8731b; THAC0 derivation DS1
 
 Ids 0-8 = priest family (0 = classless/generic), 9 = fighter-class warrior
 bucket. Ground truth: 9,10,13-16 -> warrior; 11,18 -> wizard (preserver /
-defiler); 12,17 -> rogue (thief / bard); 19,20 -> priest; 21-28 -> warrior
+defiler); 12,17 -> rogue (psionicist / thief -- label CORRECTED
+2026-12-19: chargen-flow's engine enum reads 12 = Psionicist,
+17 = Thief; the old "thief / bard" labels were ours, and the OE
+relay's psionicist-save row sides with the enum); 19,20 -> priest; 21-28 -> warrior
 (monster categories); 29,30 -> wizard (monster); 31 -> group 4. This map is
 HOW "monsters use the warrior group" works: a monster's real_class maps to
 group 1 and its level[0] (hit dice) becomes that group's level. Validated
@@ -129,9 +132,15 @@ via the +0x10 map), and the charrec's five stored bytes (DS1 +55..59, DS2
 +49..53) take the MINIMUM across groups (initialized to 99 first). The
 bases are exactly the 2E level-1 rows.
 
-Dwarf/mul racial bonus (both games, identical): when computing the warrior
-row and race (charrec race field) is 2 (dwarf) or 6 (mul), improvement +=
+Dwarf/halfling racial bonus (both games, identical; race 6 label
+CORRECTED to halfling per chargen-flow's enum -- the OE relay's
+"dwarf's or halfling's" row corroborates): when computing the
+warrior row and race (charrec race field) is 2 (dwarf) or 6
+(halfling), improvement +=
 `CON*2/7` (integer div), the 2E CON/3.5 rule, uncapped.
+VERIFY-FIRST extension (OE relay 2026-12-19): the bonus is added
+AGAIN to the paral/poison/death save for every dwarf/halfling
+(double-add).
 
 DIVERGENCE, important for a faithful port: the engine formula improves saves
 more slowly than the PHB tables (engine warrior paralyzation: L1 14, L4 12,

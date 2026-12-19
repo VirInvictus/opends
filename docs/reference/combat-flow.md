@@ -54,7 +54,11 @@ that walk it use the 48-slot range.)
   +0x22e) movement points. Death queue: [0x4] count (max 42), entries at
   [0x7 + 2n].
 - Position table (DGROUP, 32-byte stride): DS1 0x669d/0x669f pixel words
-  (>>4 = tile); DS2 0x67c5/0x67c7.
+  (>>4 = tile); DS2 0x67c5/0x67c7. DEFECTS (Arkana relay
+  2026-12-19, issue #62): the order-distance read takes the
+  target's Y word for BOTH coordinates (DS:669F), measuring to
+  tile (Y,Y); the nearby-others ring test passes the x word for
+  the y argument (reads DS:669D for both).
 - DGROUP far pointers (written by ovr22/ovr19 init entry 0): [0x165d]
   (DS1) / [0x19c1] (DS2) item-instance list (400 x 21/23 B), [0x1661]/
   [0x19c5] charrec array (stride 0x47/0x42), [0x1665]/[0x19c9] combat
@@ -76,6 +80,7 @@ fight_enter(x, y):
   GSTATE[0x19] = 1
   DS1: kick1(x, y)                       ; 0x4e0:0xe3 -> ovr5 stub 39 (0x59c79): first hostile with dist <= 24 AND line of sight
        kick2(slot)                       ; 0x530:0x9d -> ovr15 stub 25 (0x62f2a): the COMBAT MUSIC starter (per-slot bank byte off the active-music table)
+       DEFECT (Arkana relay 2026-12-19, issue #62): the fight-music TRACK bytes are read with the ids' word index (2x stride; 3931:0263/0277/028B + sub_6CA7A), so every creature but the first plays another's track or a byte past the list
 ```
 
 Out-of-combat scripted damage goes through the resolver directly: DS1 ovr5

@@ -67,6 +67,38 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
   grounds as gpl-asm 0.10.2: the engine's kind-2 form cannot
   terminate, so the rotate-right repack could not have produced
   bytes that decode back as the replacement (#59).
+## Reference corrections (2026-12-19, ledger cross-check)
+
+- Cross-check the two community bug ledgers row by row (issue
+  #62; the report is docs/reports/ledger-crosscheck-2026-12-19.md):
+  OE GAME-BUGS (170 rows: 46 covered, 88 new, 33 verify-first, 2
+  contradicts) and Arkana ORIGINAL_BUGS (71 rows: 19 covered, 42
+  new, 8 verify-first, 2 contradicts). known-bugs gains a 3.8
+  Arkana relay (21 concrete engine rows with coordinates), a 3.9
+  OE relay part 2 (verify-first engine set, concrete data rows,
+  the 20-row DS2 PE script group, DS2 other, display/UI), the
+  2.3 charged-weapon root, the 3.7(3) Arkana corroboration mark,
+  and the 3.6(1) family broadening to DS2's 17 sites.
+- Reference additions: audio-routing (balance-as-volume-7
+  clobber, the never-running voice/sequence paths, the music
+  ratchet, DS2 half volume), presentation-formats (frame-removal
+  sbb bug, single-byte move no-op, XOR read-map quirk,
+  wrapped-text overrun, the 300-picture cache freed only on
+  region entry), screen-flow 8.8 (label terminator, window-list
+  rows, action-menu reopen, paging never reset, quick-spell
+  index), gpl-opcodes (Give past-catalog junk kind), gpl-vm
+  (empty-menu infinite poll), exploration-flow (pool-full insert
+  overwrite, use-with head-node key), combat-flow (target-Y
+  twice, ring x-twice, fight-music 2x stride).
+- Fix two internal label conflicts the cross-check surfaced:
+  rules-tables' class ids 12/17 relabelled psionicist/thief per
+  chargen-flow's engine enum, and race 6 relabelled halfling
+  (OE's rows corroborate both corrections); the CON
+  double-add extension recorded verify-first.
+- Four contradictions recorded open with arbiters (Scare's save
+  bit; Acid Arrow per-round burn; ITEMS.BIN transfer census vs
+  our two-sample claim; half-blow display) -- none folded as
+  fact; each names the byte read that settles it.
 ## darkfix-ds1 v0.2.0-beta.5 (2026-12-19)
 
 - Re-encode fix.ds1.tracking's three class-slot detours with

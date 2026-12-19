@@ -215,6 +215,12 @@ bytes are identical in the pristine exe):
   also stores its result at `0x31b`, corroborating both the
   operand-slot and result-slot readings.
 
+**0x39 `gpl give` (2026-12-19, Arkana relay, issue #62).** Give to
+a handle past the item catalog reads the kind from whatever
+follows it in the stream; their recorded fatal stage cr16-gpl062-e5749
+gives to handle 32766 with no giver and the original's Give
+returns 0 there.
+
 **0x3A `gpl go` (2026-12-19, mining audit #59).** Zenlor commit
 931fe4e: param1 is the destination OBJECT id (all 21 shipped
 sites), not packed coordinates; the tile-coordinate form is 0x3C

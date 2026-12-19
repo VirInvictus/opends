@@ -143,7 +143,13 @@ triggers (Attack 0xb946 etc.) -> 0xcd25. One table (far ptr DGROUP
 [0x42cc]:[0x42ce]), 13-byte records: +0 handler entry offset, +2 gpl
 chunk id, +4 x, +6 y, +8 w (box) / spare (tile), +9 h (box), +0xa
 mode-gate byte, +0xb next index (word, -1 terminates). (x,y)-ordered
-insert with replace-on-match.
+insert with replace-on-match. DEFECTS (Arkana relay 2026-12-19,
+issue #62): with the pool full the insert links nothing and the
+packet overwrites the node the walk stopped at (exe 0xCD25); and
+the use-with second key is compared only on the list's HEAD node,
+so a later node's second-key match is missed (sub_14320 / exe
+0x9720 -- the walker address is already ours,
+port-digs-2026-09-21).
 
 FIRING RIDES THE PIXEL-STEP DRIVER: 0x39d:0x1d1 -> the GSTATE-installed
 twins (files 0x9247/0x938e) set the trigger context (seg 0x377b: +1

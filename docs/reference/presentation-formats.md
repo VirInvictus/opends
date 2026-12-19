@@ -46,6 +46,29 @@ through the encoder):
   colour (opends issue #52, fixed in image-extract 0.5.3; the
   packer used to cover index-0 runs, turning originally
   transparent areas opaque).
+
+### Sprite-defect relays (Arkana ledger, 2026-12-19, issue #62;
+coordinates in their oracle's systems, verify-first until read)
+
+- **Frame-removal size subtract borrows the wrong word**
+  (sub_5E2AD): the final size subtract uses `sbb` against the LOW
+  word instead of the high word, so sizes with low word < 4
+  (resources >= 64 KiB) lose one extra byte and keep the stale
+  high word.
+- **Single-byte move is a no-op** (sub_20B8F / exe 0x15F8F /
+  0980:738F): removing the last frame when exactly one byte
+  follows its slot leaves that byte.
+- **XOR line/pixel reads the group's first pixel**
+  (sub_212B5 / exe 0x166B5; sub_21758 / exe 0x16B58): the read
+  map is left at plane 0 with only the map mask set, so a second
+  draw does not erase columns 1-3 of each 4-pixel group.
+- **Wrapped-text justify draws past the text end**
+  (sub_1FB9B / exe 0x14F9B/0x1519B/0x151DA): a last word too
+  wide breaks at the terminator and the justify routine then
+  draws through whatever memory follows.
+- **The 300-picture cache is given back only on region entry**
+  (sub_30BA6 / exe 0x25FA6): once used up, no new picture is
+  drawn (also folded into known-bugs 2.2's mechanism).
 - PLNR: bit-packed dictionary symbols with a leading-0 RLE
   escape (855/855 corpus frames decode).
 - PLAN: plain dictionary bitmap (port of dsun_music's
