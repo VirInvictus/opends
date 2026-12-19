@@ -26,6 +26,15 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
   malformed tracking encoding fixed in darkfix-ds1 0.2.0-beta.5,
   and their notes settled Cure Critical's 3d8+3 and the Alhena
   scope.
+- Complete CREDITS.md for the rest of the day's evidence
+  adoptions: Arkana-Mechanika-Studios rows for the sprite
+  span-header/transparency findings (image-extract 0.5.2/0.5.3),
+  Zenlor rows for the setrecord/0x3A corrections, the row-order
+  live-capture claim, and the region-palette byte decode, a Dark
+  Sun Recompiled relay row for the kind-2 fork and the codec-tag
+  corroboration, and the TimQuester report credit on the kind-2
+  row. Facts-only relays carry their sources' license cells
+  (GPL-3.0 / MIT / undeclared-research-only as applicable).
 ## gpl-disasm v0.10.0 (2026-12-19)
 
 - Correct the kind-2 (uncompressed) string decode to the engine's
