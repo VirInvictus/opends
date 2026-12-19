@@ -430,6 +430,52 @@ the import screen.
 - No object names are hardcoded in either EXE beyond the
   chunk FOURCCs and the 9999 sentinel.
 
+## 7. SCMD script records: the flags byte (2026-12-19, issue #63)
+
+The SCMD animation-script layout is on record from the yuan-ti
+batch-2 relay: a 0x48-byte header of 32 u16 slot offsets, then
+8-byte records `{frame, delay, flags, dx, dy, hotx, hoty, sound}`
+with the FLAGS byte at record +2. This section starts the flags
+table -- the byte pass behind it resolved a live conflict:
+
+**Flag 0x20 = sprite swap (byte-confirmed 2026-12-19, DS1
+DSUN.EXE).** The engine's draw loop tests the record's +2 flags
+byte against 0x20 (`testb $0x20, es:0x2(%bx)` at file 0x24f42)
+and, when the record's byte-0 bit 2 (0x04) is not already set,
+calls the swap handler at file 0x25EFF with the record handle
+read from the `DGROUP:0x6690` slot table (slot +6, indexed by
+record +1 x 8) and stamp=1, alt=1, then marks record byte 0 with
+0x04 (already-swapped). The handler (0x25EFF; the same address
+Preserver cites as `1DF3:2BCF`) bounds-checks the handle against
+0x140, indexes the 32-byte draw records at `DGROUP:0x6694`,
+resolves the BMP id from record +0x18 (plus 1 when alt != 0)
+through the picture lookup, stores the handle at +0x0F, and on
+stamp != 0 clears +0x11/+0x14 and stamps the 96 Hz tick dword at
+DGROUP:0x11D6 into +0x1C. Overlays test the same flag (file
+0x7a291). An un-swapped record therefore swaps the object's
+sprite when its animation step fires, and the byte-0 0x04 mark
+keeps it one-shot per pass.
+
+**Conflict resolved**: Preserver Engine's reading (yuan-ti
+issue #164: sprite swap, table DS:0x6694, +0x18/+1, +0x0F,
++0x11/+0x14 clears, tick DS:0x11D6, the (h,1,1) caller) is
+byte-confirmed at every point. Zenlor's competing sound-slot
+reading (commit 95a9a4c: "sound-slot trigger", table DS:0x6690,
+target 0x10aff) does not survive at our bytes: the 0x6690 use and
+the object-flag-bit-2 set are real but sit in the swap path
+itself, and the called handler is the picture swap, not a sound
+service -- their cite came from their private code.bin rebuild
+(provenance-limited) and mislabeled the handler. Credit:
+Preserver Engine (their issue #164 was the correct read; also
+the source credited for the shop-stack and save-map work).
+
+Verify-first residue: the two overlay calls inside the handler
+(`lcall $0x980,$0x76c2` / `$0x771c`, storing single bytes to
+draw-record +0x12/+0x13) are sprite-side per shape but not
+individually identified; and whether any OTHER flags byte in the
+0x20-bit position exists for a sound path is open (Zenlor's
+"0x41 appears on SCMD 3" was not checked).
+
 ## 6. Spells
 
 Spell text: `SPIN` chunks in each game's RESOURCE.GFF
