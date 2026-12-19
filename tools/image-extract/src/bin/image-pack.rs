@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use image_extract::{Frame, FrameType, encode_bitmap_rle};
+use image_extract::{Frame, FrameType, RowOrder, encode_bitmap_rle_in};
 
 /// Encode palette-indexed PNGs as a Dark Sun bitmap chunk
 /// (`BMP `, `PORT`, `ICON`, `BMAP`, `OMAP`, or `TILE` shape; the
@@ -12,6 +12,12 @@ use image_extract::{Frame, FrameType, encode_bitmap_rle};
 /// encoder serves all six). Pipe the output into
 /// `gff-cat replace <gff> <kind> <id> -` to slot the new bitmap
 /// into a real game file.
+///
+/// The `--kind` you pass here must match the `<kind>` you pass to
+/// `gff-cat replace`: the engine reads DS1-RLE row numbers top-down
+/// for UI chunk classes (`BMP `/`PORT`/`ICON`) and bottom-up for
+/// world chunk classes (`TILE`/`OMAP`/`BMAP`), so the kind picks
+/// the stored row order.
 ///
 /// v0.4.0 emits DS1 RLE for every frame. The game engine reads
 /// PLNR and PLAN too, so RLE output is universally compatible.
@@ -35,6 +41,13 @@ struct Cli {
     /// result can be piped directly into `gff-cat replace`.
     #[arg(short = 'o', long = "output", default_value = "-")]
     output: PathBuf,
+    /// Bitmap chunk kind the output is destined for (`BMP `,
+    /// `PORT`, `ICON`, `BMAP`, `OMAP`, `TILE`; 3- or 4-character
+    /// forms). Defaults to `BMP `. Must match the `<kind>` passed
+    /// to `gff-cat replace`: UI chunk classes store rows top-down,
+    /// world chunk classes bottom-up.
+    #[arg(short = 'k', long = "kind", default_value = "BMP")]
+    kind: String,
 }
 
 fn main() -> Result<()> {
@@ -49,14 +62,20 @@ fn main() -> Result<()> {
         ));
     };
 
-    let chunk = encode_bitmap_rle(&frames)
+    let row_order = RowOrder::for_chunk_kind(cli.kind.as_bytes());
+    let chunk = encode_bitmap_rle_in(&frames, row_order)
         .with_context(|| format!("encoding {} frame(s) as DS1 RLE", frames.len()))?;
 
     write_output(&cli.output, &chunk)?;
     eprintln!(
-        "packed {} frame(s) into {} bytes",
+        "packed {} frame(s) into {} bytes (kind {}, {} rows)",
         frames.len(),
         chunk.len(),
+        cli.kind,
+        match row_order {
+            RowOrder::TopDown => "top-down",
+            RowOrder::BottomUp => "bottom-up",
+        },
     );
     Ok(())
 }

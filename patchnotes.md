@@ -4,6 +4,38 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## image-extract v0.5.2 (2026-12-19)
+
+- Write the DS1 RLE span header's decoded pixel count (byte 2 of
+  each span header, previously zero) and split spans before they
+  exceed 255 decoded pixels as well as 255 encoded bytes, so the
+  one-byte count always fits. The engine's span loop
+  (`sub_1FF2A`, around exe 0x154F7) reads the count to compute
+  each span's last column when clipping: a zero renders the
+  packed image as coloured noise in the original game. Reported
+  by Arkana-Mechanika-Studios against the title-screen stone
+  panel (#51); regression tests assert the emitted header
+  counts under both split limits, and a repacked edited panel
+  renders correctly in DOSBox.
+- Number DS1 RLE rows per engine draw context: UI bitmap draws
+  (`BMP `/`PORT`/`ICON`) read `row_num` as a top-down screen
+  offset, world tile/map draws (`TILE`/`OMAP`/`BMAP`) keep the
+  libgff bottom-up convention. The single bottom-up ordering
+  rendered repacked UI bitmaps vertically flipped in the
+  original engine; the same DOSBox session found it (a marker
+  packed at the source's top-left rendered at the panel's
+  bottom-left) and verified the fix (marker upright afterwards).
+  `image-pack` gains `--kind` (default `BMP `; must match the
+  `gff-cat replace` kind), and the library gains `RowOrder` with
+  `encode_bitmap_rle_in` and `Bitmap::decode_frame_in`; the old
+  entry points keep the world behavior. Corroborated by Zenlor's
+  live-capture notes and the Shattered Lands Enhanced decoder.
+- Known scope limit, recorded rather than guessed: the world
+  class ordering is the one prior DOSBox QC of region renders
+  confirmed, not a fresh runtime proof of this session; and
+  PORT/ICON inherit the UI ordering from the proven BMP case by
+  draw context, not from a direct marker test.
+
 ## Reference corrections (2026-12-02)
 
 - Update the darksun-recompiled profile with its MIT license scope,

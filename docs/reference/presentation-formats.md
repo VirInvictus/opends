@@ -21,8 +21,22 @@ then frames of `u16 width, u16 height` + codec tag (`PLNR`/
 round-trip proven (883/883 DS1 RLE frames pixel-identical
 through the encoder):
 
-- DS1 RLE: bottom-up rows, per-row spans, even-code literals /
-  odd-code repeats (length code/2 + 1, cap 128).
+- DS1 RLE: per-row spans, even-code literals / odd-code repeats
+  (length code/2 + 1, cap 128). Span header per span: startx low
+  byte + flags byte (bit 0: startx >= 256; bit 7: last span of
+  the row), then the span's decoded pixel count and its encoded
+  byte count. The pixel count is a real field, not padding: the
+  engine's span loop (`sub_1FF2A`, around exe 0x154F7) reads it
+  to compute the span's last column when clipping, and a zero
+  there renders the image as coloured noise (2026-12-19, report
+  from Arkana-Mechanika-Studios; opends issue #51, fixed in
+  image-extract 0.5.2). Rows are numbered per draw context: UI
+  bitmap draws (`BMP `/`PORT`/`ICON`) read `row_num` as a
+  top-down screen offset, world tile/map draws (`TILE`/`OMAP`/
+  `BMAP`) read bottom-up, libgff-style (image-extract 0.5.2
+  models both; the UI order is DOSBox-proven in the same
+  session, corroborated by Zenlor's live-capture notes and the
+  Shattered Lands Enhanced decoder).
 - PLNR: bit-packed dictionary symbols with a leading-0 RLE
   escape (855/855 corpus frames decode).
 - PLAN: plain dictionary bitmap (port of dsun_music's

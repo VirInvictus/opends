@@ -152,6 +152,70 @@ impl fmt::Display for FrameType {
     }
 }
 
+/// Row order for DS1-RLE frame rows, per engine draw context.
+///
+/// The engine places a stored `row_num` at different screen
+/// offsets by chunk class: UI bitmap draws (`BMP `/`PORT`/`ICON`)
+/// read `row_num` as a top-down screen offset, and world tile/map
+/// draws (`TILE`/`OMAP`/`BMAP`) read it bottom-up, libgff-style.
+/// The UI order is runtime-proven (2026-12-19: a DOSBox marker
+/// test on the DS1 main-menu panel, `RESOURCE.GFF` `BMP 20029`,
+/// rendered a marker packed at the source's top-left at the
+/// panel's bottom-left under the old bottom-up numbering; opends
+/// issue #51). The world order is the convention libgff's
+/// `create_ds1_rgba` models and that prior DOSBox QC of region
+/// renders confirmed. `PLNR`/`PLAN` frames are unaffected (no row
+/// flip in either class).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowOrder {
+    /// `row_num` counts rows from the top of the drawn image (UI
+    /// bitmap draws).
+    TopDown,
+    /// `row_num` counts rows from the bottom (world tile/map
+    /// draws).
+    BottomUp,
+}
+
+impl RowOrder {
+    /// Pick the engine's row order for a bitmap chunk kind
+    /// (fourcc bytes; 3-character forms are padded with a trailing
+    /// space, DOS convention). Unknown kinds get the world
+    /// convention, the decoder's historical behavior.
+    pub fn for_chunk_kind(kind: &[u8]) -> Self {
+        let padded;
+        let fourcc: &[u8] = match kind.len() {
+            4 => kind,
+            3 => {
+                let mut buf = [b' '; 4];
+                buf[..3].copy_from_slice(kind);
+                padded = buf;
+                &padded
+            }
+            _ => return RowOrder::BottomUp,
+        };
+        match fourcc {
+            b"BMP " | b"PORT" | b"ICON" => RowOrder::TopDown,
+            _ => RowOrder::BottomUp,
+        }
+    }
+
+    /// Image row for a stored `row_num`.
+    fn image_row(self, row_num: usize, height: u16) -> usize {
+        match self {
+            RowOrder::TopDown => row_num,
+            RowOrder::BottomUp => height as usize - row_num - 1,
+        }
+    }
+
+    /// Stored `row_num` for an image row (the encode-side mirror).
+    fn row_num(self, image_row: usize, height: u16) -> usize {
+        match self {
+            RowOrder::TopDown => image_row,
+            RowOrder::BottomUp => height as usize - image_row - 1,
+        }
+    }
+}
+
 /// Top-level bitmap chunk header: frame count + offsets into the
 /// chunk bytes.
 #[derive(Debug, Clone)]
@@ -195,7 +259,20 @@ impl<'a> Bitmap<'a> {
     /// Decode a single frame into palette indices. Returns
     /// `(Frame, used_palette_or_none)`. Frames whose type is
     /// `PLAN` or otherwise unknown return `UnsupportedFrameType`.
+    /// Decode a single frame with the world-class row order (the
+    /// libgff historical behavior). UI chunk classes (`BMP `,
+    /// `PORT`, `ICON`) must instead use [`Bitmap::decode_frame_in`]
+    /// with [`RowOrder::TopDown`] to match the engine's on-screen
+    /// orientation; see [`RowOrder`].
     pub fn decode_frame(&self, frame_id: usize) -> Result<Frame> {
+        self.decode_frame_in(frame_id, RowOrder::BottomUp)
+    }
+
+    /// Decode a single frame into palette indices with an explicit
+    /// DS1-RLE row order. Returns `(Frame, used_palette_or_none)`.
+    /// Frames whose type is `PLAN` or otherwise unknown return
+    /// `UnsupportedFrameType`.
+    pub fn decode_frame_in(&self, frame_id: usize, row_order: RowOrder) -> Result<Frame> {
         if frame_id >= self.frame_count as usize {
             return Err(ImageError::FrameOutOfRange {
                 frame: frame_id,
@@ -233,7 +310,8 @@ impl<'a> Bitmap<'a> {
 
         match frame_type {
             FrameType::Ds1Rle => {
-                let indices = decode_ds1_rle(self.bytes, frame_offset + 4, width, height)?;
+                let indices =
+                    decode_ds1_rle_in(self.bytes, frame_offset + 4, width, height, row_order)?;
                 Ok(Frame {
                     width,
                     height,
@@ -331,10 +409,17 @@ pub fn composite_horizontal_strip(frames: &[Frame]) -> Option<Frame> {
 /// Decode a DS1-RLE-encoded frame body into palette indices.
 ///
 /// Ported from `dsoageofheroes/libgff` `src/gpl/image.c`
-/// `create_ds1_rgba` (MIT). The image is stored bottom-up; we
-/// reverse rows to match PNG top-down convention. Pixels not
-/// touched by RLE spans default to 0 (palette index 0).
-fn decode_ds1_rle(bytes: &[u8], start: usize, width: u16, height: u16) -> Result<Vec<u8>> {
+/// `create_ds1_rgba` (MIT). Row order is per draw context: UI
+/// bitmap draws number rows from the top of the drawn image,
+/// world tile/map draws from the bottom (see [`RowOrder`]).
+/// Pixels not touched by RLE spans default to 0 (palette index 0).
+fn decode_ds1_rle_in(
+    bytes: &[u8],
+    start: usize,
+    width: u16,
+    height: u16,
+    row_order: RowOrder,
+) -> Result<Vec<u8>> {
     let w = width as usize;
     let h = height as usize;
     let mut img = vec![0u8; w * h];
@@ -353,8 +438,8 @@ fn decode_ds1_rle(bytes: &[u8], start: usize, width: u16, height: u16) -> Result
         if row_num >= h {
             return Err(ImageError::Ds1RleError { row_offset: cpos });
         }
-        // Flip vertically: PNG top-down vs. libgff's bottom-up.
-        let img_row_idx = h - row_num - 1;
+        // Place the stored row per the draw context's row order.
+        let img_row_idx = row_order.image_row(row_num, h as u16);
         let row_base = img_row_idx * w;
         rows_decoded += 1;
 
@@ -364,8 +449,10 @@ fn decode_ds1_rle(bytes: &[u8], start: usize, width: u16, height: u16) -> Result
             }
             let mut startx = bytes[cpos] as usize;
             let flags = bytes[cpos + 1];
-            // One unknown byte; libgff reads but doesn't use it.
-            let _unknown = bytes[cpos + 2];
+            // Decoded pixel count (the engine clips on it; issue
+            // #51). Positions are recomputed from the payload, so
+            // this byte is read and skipped here.
+            let _pixel_count = bytes[cpos + 2];
             let compressed_length = bytes[cpos + 3] as usize;
             cpos += 4;
             if flags & 0x01 != 0 {
@@ -440,6 +527,10 @@ const RLE_MAX_RUN: usize = 128;
 /// field caps it). Wide rows are emitted as multiple spans.
 const RLE_MAX_SPAN_PAYLOAD: usize = 0xFF;
 
+/// Maximum decoded pixel count per span (one-byte header field
+/// caps it).
+const RLE_MAX_SPAN_PIXELS: usize = 0xFF;
+
 /// One RLE code with metadata about how many input pixels it covers.
 /// Used during multi-span emission so the encoder can compute each
 /// span's `startx` precisely.
@@ -510,9 +601,19 @@ fn encode_ds1_rle_payload(pixels: &[u8]) -> Vec<u8> {
 }
 
 /// Encode one row of pixels as one or more spans
-/// `(startx, flags, unknown, length, payload...)`. Returns `None`
-/// when every pixel is palette index 0 (the caller skips emitting
-/// the row; the decoder default-fills uninitialised pixels with 0).
+/// `(startx, flags, pixel_count, length, payload...)`. Returns
+/// `None` when every pixel is palette index 0 (the caller skips
+/// emitting the row; the decoder default-fills uninitialised
+/// pixels with 0).
+///
+/// The third header byte is the span's decoded pixel count: the
+/// engine's span loop (`DSUN.EXE` `sub_1FF2A`, around exe
+/// `0x154F7`) reads it to compute the span's last column when
+/// clipping (Arkana-Mechanika-Studios finding; opends issue #51).
+/// This byte used to be written as zero, which the original game
+/// renders as coloured noise. Spans therefore split before
+/// exceeding 255 decoded pixels as well as the 255-byte payload
+/// cap, so the count always fits.
 ///
 /// Wide rows (e.g. 320-pixel DS sprite rows whose RLE payload
 /// exceeds 255 bytes) emit as multiple back-to-back spans with
@@ -527,18 +628,25 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
     let codes = rle_codes_for(row_pixels);
 
     // Group codes into spans. A new span starts whenever adding the
-    // next code would push the current span's payload past 255
-    // bytes. Each span gets its own startx (cumulative pixel
-    // count of all preceding spans on this row).
-    let mut spans: Vec<(usize, Vec<u8>)> = Vec::new();
+    // next code would push the current span past either limit: the
+    // 255-byte payload cap or the 255-decoded-pixel count cap (the
+    // header's one-byte pixel-count field). Each span gets its own
+    // startx (cumulative pixel count of all preceding spans on this
+    // row).
+    let mut spans: Vec<(usize, Vec<u8>, usize)> = Vec::new();
     let mut current_startx: usize = 0;
     let mut current_payload: Vec<u8> = Vec::new();
     let mut current_pixels: usize = 0;
     for c in codes {
         if !current_payload.is_empty()
-            && current_payload.len() + c.bytes.len() > RLE_MAX_SPAN_PAYLOAD
+            && (current_payload.len() + c.bytes.len() > RLE_MAX_SPAN_PAYLOAD
+                || current_pixels + c.pixels > RLE_MAX_SPAN_PIXELS)
         {
-            spans.push((current_startx, std::mem::take(&mut current_payload)));
+            spans.push((
+                current_startx,
+                std::mem::take(&mut current_payload),
+                current_pixels,
+            ));
             current_startx += current_pixels;
             current_pixels = 0;
         }
@@ -546,14 +654,14 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
         current_pixels += c.pixels;
     }
     if !current_payload.is_empty() {
-        spans.push((current_startx, current_payload));
+        spans.push((current_startx, current_payload, current_pixels));
     }
 
     // Serialise: each span gets a 4-byte header. Only the final
     // span's flags include the `last-span` bit.
     let mut out = Vec::new();
     let last_idx = spans.len() - 1;
-    for (i, (startx, payload)) in spans.iter().enumerate() {
+    for (i, (startx, payload, pixel_count)) in spans.iter().enumerate() {
         let mut flags: u8 = 0;
         if *startx >= 256 {
             flags |= 0x01;
@@ -563,7 +671,7 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
         }
         out.push((*startx & 0xFF) as u8);
         out.push(flags);
-        out.push(0u8); // unknown (libgff doesn't read)
+        out.push(*pixel_count as u8);
         out.push(payload.len() as u8);
         out.extend_from_slice(payload);
     }
@@ -575,10 +683,11 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
 /// entirely palette index 0 are skipped (the decoder default-fills
 /// uninitialised pixels with 0, so skipping is lossless).
 ///
-/// Row order: the original engine stores rows bottom-up. We re-flip
-/// from PNG top-down here so that decoded output matches the input
+/// Row order: UI bitmap draws number stored rows from the top of
+/// the drawn image, world tile/map draws from the bottom (see
+/// [`RowOrder`]). Either way decoded output matches the input
 /// pixel-for-pixel.
-fn encode_ds1_rle_frame(frame: &Frame) -> Vec<u8> {
+fn encode_ds1_rle_frame_in(frame: &Frame, row_order: RowOrder) -> Vec<u8> {
     let w = frame.width as usize;
     let h = frame.height as usize;
     debug_assert_eq!(frame.indices.len(), w * h);
@@ -587,16 +696,13 @@ fn encode_ds1_rle_frame(frame: &Frame) -> Vec<u8> {
     body.extend_from_slice(&frame.width.to_le_bytes());
     body.extend_from_slice(&frame.height.to_le_bytes());
 
-    // For each stored row (bottom-up), check if the corresponding
-    // PNG row (top-down) has any non-zero pixel and emit. row_num
-    // here is the storage-side row number; the decoder maps it back
-    // via `img_row_idx = h - row_num - 1`.
-    for row_num in 0..h {
-        let png_row = h - row_num - 1;
+    // For each PNG row (top-down), emit it only if it has any
+    // non-zero pixel, numbered per the draw context's row order.
+    for png_row in 0..h {
         let row_start = png_row * w;
         let row_slice = &frame.indices[row_start..row_start + w];
         if let Some(span) = encode_ds1_rle_row(row_slice) {
-            body.push(row_num as u8);
+            body.push(row_order.row_num(png_row, frame.height) as u8);
             body.extend_from_slice(&span);
         }
     }
@@ -624,7 +730,18 @@ fn encode_ds1_rle_frame(frame: &Frame) -> Vec<u8> {
 /// Frames whose `frame_type` is the composited `STRP` marker are
 /// rejected (those aren't real game frames; the caller asked for the
 /// wrong thing).
+/// Encode frames as a bitmap chunk with the world-class row order
+/// (the libgff historical behavior). UI chunk classes (`BMP `,
+/// `PORT`, `ICON`) must instead use [`encode_bitmap_rle_in`] with
+/// [`RowOrder::TopDown`] so the packed rows render upright in the
+/// engine; see [`RowOrder`].
 pub fn encode_bitmap_rle(frames: &[Frame]) -> Result<Vec<u8>> {
+    encode_bitmap_rle_in(frames, RowOrder::BottomUp)
+}
+
+/// Like [`encode_bitmap_rle`], with an explicit DS1-RLE row order
+/// per [`RowOrder`].
+pub fn encode_bitmap_rle_in(frames: &[Frame], row_order: RowOrder) -> Result<Vec<u8>> {
     if frames.is_empty() {
         return Err(ImageError::UnsupportedFrameType {
             frame: 0,
@@ -662,7 +779,7 @@ pub fn encode_bitmap_rle(frames: &[Frame]) -> Result<Vec<u8>> {
     let header_size = 4 + 2 + 4 * frames.len(); // chunk_size + frame_count + offsets
     let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(frames.len());
     for f in frames {
-        bodies.push(encode_ds1_rle_frame(f));
+        bodies.push(encode_ds1_rle_frame_in(f, row_order));
     }
 
     // Compute per-frame offset into the chunk.
@@ -976,7 +1093,7 @@ mod tests {
             0, 42,   // RLE: code=0 (run_len=1, direct), palette index 42
             0xFF, // row terminator
         ];
-        let indices = decode_ds1_rle(&body, 0, 1, 1).unwrap();
+        let indices = decode_ds1_rle_in(&body, 0, 1, 1, RowOrder::BottomUp).unwrap();
         assert_eq!(indices, vec![42]);
     }
 
@@ -990,7 +1107,7 @@ mod tests {
             7, 7, // odd code=7 (run_len=4), repeated palette index 7
             0xFF,
         ];
-        let indices = decode_ds1_rle(&body, 0, 4, 1).unwrap();
+        let indices = decode_ds1_rle_in(&body, 0, 4, 1, RowOrder::BottomUp).unwrap();
         assert_eq!(indices, vec![7, 7, 7, 7]);
     }
 

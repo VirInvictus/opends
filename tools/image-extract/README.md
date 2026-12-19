@@ -39,7 +39,9 @@ image-extract RESOURCE.GFF --kind ICON --id 2000 --frame 0 \
 #       PNG8:sprite-edited.png
 
 # Pack the edited PNG and pipe straight into gff-cat replace.
-image-pack sprite-edited.png \
+# --kind must match the replace kind (it picks the DS1-RLE row
+# order: top-down for BMP/PORT/ICON, bottom-up for TILE/OMAP/BMAP).
+image-pack --kind ICON sprite-edited.png \
     | gff-cat replace RESOURCE.GFF ICON 2000 - -o patched.gff
 ```
 
@@ -82,15 +84,21 @@ let chunk_bytes: Vec<u8> = encode_bitmap_rle(&[frame])?;
   would silently corrupt animation timing. Slice the
   spritesheet back into per-frame PNGs first, then use
   `--frames-dir`.
-- **Wide rows split into multiple spans.** Rows whose RLE
+- **`--kind` must match the insert.** Pass the same kind to
+  `image-pack --kind` and `gff-cat replace`: UI chunk classes
+  (`BMP `/`PORT`/`ICON`) store DS1-RLE rows top-down and world
+  chunk classes (`TILE`/`OMAP`/`BMAP`) bottom-up, so the kind
+  picks the row order (see the v0.5.2 patchnotes entry).
 
 ## Limitations
 
-- **Wide rows split into multiple spans.** Rows whose RLE
-  payload exceeds 255 bytes (the single-span
-  `compressed_length` cap) are split on code boundaries; the
-  engine's decoder reads them transparently. Mentioned only
-  for completeness; not something a modder ever sees.
+- **Wide rows split into multiple spans.** Rows are split on
+  code boundaries before a span would exceed either of the two
+  one-byte span-header limits, 255 encoded payload bytes or 255
+  decoded pixels; each span header carries its decoded pixel
+  count, which the engine's clipping loop reads. The engine's
+  decoder reads the multi-span rows transparently. Mentioned
+  only for completeness; not something a modder ever sees.
 
 ## Empirical results
 

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
-use image_extract::{Bitmap, Frame, Palette, composite_horizontal_strip, write_png};
+use image_extract::{Bitmap, Frame, Palette, RowOrder, composite_horizontal_strip, write_png};
 
 #[derive(Parser)]
 #[command(
@@ -132,7 +132,8 @@ fn main() -> Result<()> {
                 continue;
             }
             for frame_id in 0..bmp.frame_count as usize {
-                match bmp.decode_frame(frame_id) {
+                let order = RowOrder::for_chunk_kind(c.kind.as_bytes());
+                match bmp.decode_frame_in(frame_id, order) {
                     Ok(frame) => {
                         let name = format!(
                             "{}-{}-{}.png",
@@ -221,7 +222,11 @@ fn main() -> Result<()> {
             .with_context(|| format!("creating {}", out_dir.display()))?;
         let mut written = 0usize;
         let mut skipped = 0usize;
-        for (frame_id, result) in bmp.decode_all_frames().into_iter().enumerate() {
+        let order = RowOrder::for_chunk_kind(kind.as_bytes());
+        for (frame_id, result) in (0..bmp.frame_count as usize)
+            .map(|i| bmp.decode_frame_in(i, order))
+            .enumerate()
+        {
             match result {
                 Ok(frame) => {
                     let name = format!(
@@ -267,7 +272,7 @@ fn main() -> Result<()> {
     }
 
     let frame = bmp
-        .decode_frame(cli.frame)
+        .decode_frame_in(cli.frame, RowOrder::for_chunk_kind(kind.as_bytes()))
         .with_context(|| format!("decoding frame {} of {} {}", cli.frame, kind, id))?;
     let out = cli.output.unwrap_or_else(|| {
         PathBuf::from(format!(
@@ -371,13 +376,18 @@ mod which {
     }
 }
 
-/// Decode every frame; emit a warn line for any per-frame
-/// decode failure and return the successfully-decoded ones
-/// plus a skipped count. Used by both `--spritesheet` paths.
+/// Decode every frame with the chunk kind's row order; emit a warn
+/// line for any per-frame decode failure and return the
+/// successfully-decoded ones plus a skipped count. Used by both
+/// `--spritesheet` paths.
 fn decode_all_or_warn(bmp: &Bitmap<'_>, kind: FourCC, id: i32) -> (Vec<Frame>, usize) {
+    let order = RowOrder::for_chunk_kind(kind.as_bytes());
     let mut frames = Vec::with_capacity(bmp.frame_count as usize);
     let mut skipped = 0usize;
-    for (frame_id, result) in bmp.decode_all_frames().into_iter().enumerate() {
+    for (frame_id, result) in (0..bmp.frame_count as usize)
+        .map(|i| bmp.decode_frame_in(i, order))
+        .enumerate()
+    {
         match result {
             Ok(f) => frames.push(f),
             Err(e) => {
