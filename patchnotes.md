@@ -4,6 +4,38 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## gpl-disasm v0.10.0 (2026-12-19)
+
+- Correct the kind-2 (uncompressed) string decode to the engine's
+  actual semantics: the reader computes `(stored << 2) & 0xFF` -- a
+  shift that drops the carried bits, not the rotate the 2026-09-19
+  interpreter read recorded -- so no stored byte can decode to the
+  0x03 terminator and the form cannot terminate (it runs to the
+  299-char cap). Verified against the reader pattern in both
+  binaries (DS1 file 0xD14D, DS2 0xF726); Arkana's ORIGINAL_BUGS
+  entry is byte-correct on all of this (#59).
+- Add `--raw-chunk`, which disassembles a bare GPL/MAS payload from
+  a file or stdin instead of a chunk inside a GFF file, so a
+  darkfix repair's emitted bytes can be checked without building a
+  container (#61). `--kind` selects GPL (default) or MAS; the same
+  `--json`/`--cfg`/`--entries`/`--output` options apply.
+
+## gpl-asm v0.10.2 (2026-12-19)
+
+- Refuse to encode uncompressed (0x02) strings. The original
+  engine's kind-2 reader cannot terminate (it shifts instead of
+  rotating; gpl-vm.md), so the rotate-right encoding this tool
+  emitted -- wrong on the same count as gpl-disasm's pre-0.10.0
+  decoder -- would read as garbage under the game. Whether to ship
+  a Recompiled-dialect encoder is the open #54 decision. No
+  shipped chunk carries the form.
+
+## gpl-text v0.1.1 (2026-12-19)
+
+- Refuse edits to uncompressed (0x02) string spans on the same
+  grounds as gpl-asm 0.10.2: the engine's kind-2 form cannot
+  terminate, so the rotate-right repack could not have produced
+  bytes that decode back as the replacement (#59).
 ## darkfix-ds1 v0.2.0-beta.5 (2026-12-19)
 
 - Re-encode fix.ds1.tracking's three class-slot detours with

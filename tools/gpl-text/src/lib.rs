@@ -40,6 +40,10 @@ pub enum TextEditError {
     },
     #[error("chunk is not aligned ({unaligned_reason}); string spans need aligned instructions")]
     Unaligned { unaligned_reason: String },
+    #[error(
+        "string {index}: the uncompressed (0x02) form is not editable -- the original engine's kind-2 reader cannot terminate (it shifts instead of rotating; gpl-vm.md), so no repacked payload could decode back as the replacement text. Support decision is opends #54"
+    )]
+    UncompressedUnsupported { index: usize },
 }
 
 /// One editable string operand and its exact location in the chunk.
@@ -86,7 +90,15 @@ pub fn validate_replacement(
     span: &StringSpan,
     replacement: &str,
 ) -> Result<Vec<u8>, TextEditError> {
-    if span.sub_type != StringSubType::Compressed && span.sub_type != StringSubType::Uncompressed {
+    if span.sub_type == StringSubType::Uncompressed {
+        // Refused since 0.1.1 (opends #59): the engine's kind-2 form
+        // cannot terminate (it shifts instead of rotating), so the
+        // old rotate-right repack emitted bytes the game would read
+        // as garbage. Whether to support a Recompiled-dialect form
+        // is the open #54 decision.
+        return Err(TextEditError::UncompressedUnsupported { index: span.index });
+    }
+    if span.sub_type != StringSubType::Compressed {
         return Err(TextEditError::NotEditable {
             index: span.index,
             sub_type: span.sub_type,
@@ -117,17 +129,17 @@ pub fn validate_replacement(
 }
 
 /// Repack the replacement payload. The compressed form packs chars
-/// plus the 0x03 terminator into exactly `packed_len` bytes; the
-/// uncompressed form stores each char rotated right 2 plus the 0xC0
-/// terminator.
+/// plus the 0x03 terminator into exactly `packed_len` bytes. (The
+/// uncompressed form was repacked with a rotate-right encoding
+/// until 0.1.1; it is refused now -- the engine's kind-2 form
+/// cannot terminate, opends #59.)
 fn repack(span: &StringSpan, replacement: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(span.packed_len);
     match span.sub_type {
         StringSubType::Uncompressed => {
-            for c in replacement.chars() {
-                out.push((c as u8).rotate_right(2));
-            }
-            out.push(gpl_disasm::STRING_UNCOMPRESSED_TERMINATOR);
+            // Unreachable: validate_replacement refuses the form
+            // before repack runs (opends #59).
+            unreachable!("uncompressed spans are refused by validate_replacement")
         }
         _ => {
             // The same packer gpl-asm uses for corpus round trips.

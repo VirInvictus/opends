@@ -95,9 +95,17 @@ pub const GPL_PASSIVE_FLAG_TAG: u8 = 0x33;
 pub const STRING_INTRODUCE: u8 = 0x01;
 pub const STRING_UNCOMPRESSED: u8 = 0x02;
 pub const STRING_COMPRESSED: u8 = 0x05;
-/// Stored terminator byte of the uncompressed (0x02) string form:
-/// the game's 0x03 rotated right 2.
-pub const STRING_UNCOMPRESSED_TERMINATOR: u8 = 0xC0;
+/// Decoded terminator value of the uncompressed (0x02) string form:
+/// the engine's kind-2 reader compares each DECODED byte against
+/// 0x03. Corrected 2026-12-19 (opends #59; gpl-vm.md): the reader
+/// computes `(stored << 2) & 0xFF` -- a shift, not the rotate our
+/// pre-0.10.0 decode assumed -- so the low two bits of every decoded
+/// byte are zero and NO stored byte can ever decode to 0x03. The
+/// form cannot terminate; reads run to the 299-char cap (kept here
+/// for engine fidelity, not because it is reachable). Stored 0xC0
+/// (the old "rotate" terminator) decodes to 0x00 like any other
+/// byte.
+pub const STRING_UNCOMPRESSED_TERMINATOR: u8 = 0x03;
 /// Terminator byte inside a 7-bit packed string stream.
 pub const STRING_TERMINATOR: u8 = 0x03;
 
@@ -2113,24 +2121,42 @@ fn decode_compressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
     None
 }
 
-/// The uncompressed GPL string form (sub-type 0x02). Documented in
-/// `gpl-vm.md` from the 2026-09-19 interpreter read: each payload
-/// byte stores the character ROTATED RIGHT 2 bits, the terminator
-/// is the stored byte 0xC0 (= 0x03 ror 2), and the next instruction
-/// starts right after it. Decode walks the payload rotating each
-/// byte left 2 until the terminator; fails soft past the cap or the
-/// chunk end. No shipped chunk carries one (verified 2026-11-17,
-/// both games), so this path is unit-test-covered only.
+/// The uncompressed GPL string form (sub-type 0x02). Engine
+/// semantics corrected 2026-12-19 (opends #59; gpl-vm.md): the
+/// reader routine (pattern `8ADA80E303C0E202C0EB060AD3`, DS1
+/// DSUN.EXE file 0xD14D, DS2 0xF726 -- verified against both
+/// binaries) computes `(stored << 2) & 0xFF` per byte and compares
+/// the DECODED byte against 0x03 with a 299-char cap. Because the
+/// shift zeroes the low two bits, no stored byte can decode to
+/// 0x03: the form cannot terminate, and the compare loop runs to
+/// the cap (Arkana's ORIGINAL_BUGS ReadBytes entry says the same;
+/// the earlier rotate reading -- ours and DarkSunTools' codec
+/// comment -- was wrong). Dark Sun Recompiled NOPs the `shl dl,2`
+/// to redefine the kind as plain 8-bit text with a real 0x03
+/// terminator; that dialect is a separate decision (opends #54).
+/// Decode mirrors the engine: shift each stored byte, test the
+/// decoded value, run to the cap or the chunk end, and fail soft
+/// (the unreachable terminator means a payload always exhausts the
+/// cap in practice). No shipped chunk carries one (verified
+/// 2026-11-17, both games), so this path is unit-test-covered
+/// only.
 fn decode_uncompressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
     let mut chars: Vec<u8> = Vec::with_capacity(64);
     let mut i = cursor;
-    while chars.len() < MAX_PACKED_STRING_LEN && i < bytes.len() {
+    while i < bytes.len() {
         let stored = bytes[i];
         i += 1;
-        if stored == STRING_UNCOMPRESSED_TERMINATOR {
+        let decoded = stored << 2; // u8 shift drops the carried bits
+        if decoded == STRING_UNCOMPRESSED_TERMINATOR {
             return Some((string_from_lossy(&chars), i - cursor));
         }
-        chars.push(stored.rotate_left(2));
+        chars.push(decoded);
+        if chars.len() >= MAX_PACKED_STRING_LEN {
+            // The engine's compare loop tops out here and uses what
+            // it decoded (terminator unreachable); return the
+            // 299-char string instead of failing soft.
+            return Some((string_from_lossy(&chars), i - cursor));
+        }
     }
     None
 }
@@ -3579,19 +3605,34 @@ mod tests {
     }
 
     #[test]
-    fn read_text_uncompressed_decodes_ror2_payload() {
-        // gpl-vm.md: stored = char ror 2, terminator = stored 0xC0.
-        // "Hi": H=0x48 -> 0x12, i=0x69 -> 0x5A, then 0xC0.
-        let buf = vec![STRING_UNCOMPRESSED, 0x12, 0x5A, 0xC0];
-        let (sub, s, consumed) = read_text(&buf, 0).unwrap();
+    fn read_text_uncompressed_decodes_shift_payload() {
+        // Engine semantics (opends #59): decoded = (stored << 2) &
+        // 0xFF. Only chars divisible by 4 are representable: 'H'
+        // (0x48) stores as 0x12, 'P' (0x50) stores as 0x14. The
+        // terminator is unreachable, so the string only completes at
+        // the 299-char cap (engine-faithful) or fails soft at the
+        // chunk end.
+        let stored = vec![STRING_UNCOMPRESSED, 0x12, 0x14];
+        assert!(read_text(&stored, 0).is_none(), "chunk end fails soft");
+        let mut long = stored.clone();
+        long.extend(std::iter::repeat_n(0x12, MAX_PACKED_STRING_LEN));
+        let (sub, s, consumed) = read_text(&long, 0).unwrap();
         assert_eq!(sub, StringSubType::Uncompressed);
-        assert_eq!(s, "Hi");
-        assert_eq!(consumed, 4);
+        assert_eq!(s.len(), MAX_PACKED_STRING_LEN);
+        assert!(
+            s.starts_with("HP"),
+            "first two decoded chars lead the string"
+        );
+        assert_eq!(consumed, 1 + MAX_PACKED_STRING_LEN);
     }
 
     #[test]
-    fn read_text_uncompressed_fails_without_terminator() {
-        let buf = vec![STRING_UNCOMPRESSED, 0x12, 0x5A];
+    fn read_text_uncompressed_terminator_is_unreachable() {
+        // No stored byte decodes to 0x03 (the shift zeroes the low
+        // bits), so no early stop ever happens. Stored 0xC0 -- the
+        // old "rotate" terminator -- decodes to 0x00 like any other
+        // byte.
+        let buf = vec![STRING_UNCOMPRESSED, 0xC0, 0xC0, 0xC0];
         assert!(read_text(&buf, 0).is_none());
     }
 

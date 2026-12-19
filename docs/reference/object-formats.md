@@ -184,6 +184,13 @@ byte, and matches `file-formats.md` 3.4 (SAVE/6).
 | 68..69 | u16 | attack_sound | LA |
 | 70 | u8 | psi_group | LA |
 
+In-memory sheet map (Obsidian Edition, relayed 2026-12-19,
+mining audit #59; their byte offsets, verify-first): the live
+per-creature sheet is 47h bytes at DS:1661h + (creature+4) x
+47h, with race +18h, classes +21h, levels +24h, saves +37h-3Bh,
+kit +43h, XP +0 dword. The DS2 sheet is 31h bytes with status at
++14h (dying 4 / dead 7 / gone 8) vs SL's +1Ch.
+
 ### 2.4 DS2 charrec block (type 3, 66 bytes)
 
 The DS1 layout with 6 bytes removed before the stats (the 2-byte
@@ -392,6 +399,15 @@ port-digs-2026-10-07.md 7). Layout:
 | 12..13 | u16 | legal_class bitmask | VB |
 | 14 | i8 | base AC | VB+XC |
 
+### 4.3b Item-type record: the +0x0A range byte (2026-12-19)
+
+The Obsidian Edition's item work (relayed, mining audit #59)
+reads the item-TYPE record's +0x0A as the weapon RANGE in tiles:
+darts 4, javelin 6, chatkcha 9, sling 16, bow 17. Thrown
+weapons fly only inside that range; melee reach is a different
+mechanism, not this byte. Verify-first against our own base-stat
+tables before anything consumes it.
+
 ### 4.4 DS1-to-DS2 import table
 
 `.games/ds2/ITEMS.BIN` (936 bytes) is 234 (u16, u16) pairs
@@ -432,7 +448,19 @@ scripts (casting is engine-native; the DSO symbol inventory
 names CastSpell/DoMagicAndPsi). Both tables share a 32-byte
 record; the per-record field order is soloscuro-archive's
 `extract.c`, with the offsets measured here and the damage
-semantics corrected against the full description corpus (see
+semantics corrected against the full description corpus.
+
+Record facts from the Obsidian Edition's GAME-BUGS work
+(relayed 2026-12-19, mining audit #59, credited to them): the
+save descriptor lives at record +0x1F, bit 0 = "save allowed"
+(their Scare trace: SPIN record A0h has it clear, and the save
+routine answers not-saved at 79A71h/79A89h before any
+modifier applies); the +0x11 flags word's bit 0x100 is the
+fear tag consumed by Cloak of Bravery (7B140h) -- no shipped
+spell carries it, extending 3.7 row 7's flags word. Their
+elf/half-elf save test at 79FEAh/7A011h refines the 2026-11-17
+relay row (it reads "race is 3 AND is 4"). Verify-first until
+we re-trace: the offsets come from their overlay addresses (see
 the damage-word note below the layout).
 
 ```

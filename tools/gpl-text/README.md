@@ -16,6 +16,10 @@ a `gpl-asm` detour job (see
 [`../../docs/reference/detour-repairs.md`](../../docs/reference/detour-repairs.md)),
 not a string edit.
 
+
+Uncompressed (0x02) string spans are refused since 0.1.1: the
+engine's kind-2 form cannot terminate (gpl-vm.md; opends #54/#59).
+
 ## Usage
 
 List the strings of a chunk:

@@ -166,8 +166,13 @@ blocks and the corrected `gpl else` edge model (v0.3.x, 600/600
 corpus chunks; the branch-semantics spike is §5a), curated symbol
 catalogues and the inter-chunk `--global-cfg` callgraph (v0.4.x),
 per-chunk locals overlays and the DSO importer (v0.5.0+), and
-`render_text` round-tripping (v0.4.6+). `tools/gpl-disasm/README.md`
-is the tool's own reference.
+`render_text` round-tripping (v0.4.6+). v0.10.0 (2026-12-19)
+corrects the kind-2 (uncompressed) string decode to the engine's
+actual shift semantics -- the pre-0.10.0 rotate/0xC0 reading was
+wrong (gpl-vm.md 0x2C row has the full story) -- and adds
+`--raw-chunk`, which disassembles a bare GPL/MAS payload from a
+file or stdin for darkfix repair verification (opends #61).
+`tools/gpl-disasm/README.md` is the tool's own reference.
 
 ### §5a: Branch opcode semantics spike
 

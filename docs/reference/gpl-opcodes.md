@@ -48,7 +48,16 @@ the per-handler bodies in the same file; see
     reading optional `0x53` (SEARCH_QUAL), field byte, type byte,
     and a conditional expression when type is in `0x04..=0x06`.
   - **setrecord**: `gpl_setrecord` (0x40): an `access_complex`
-    block + one expression.
+    block + one expression. Chain grammar CORRECTED 2026-12-19
+    (Zenlor commit 931fe4e, decoded at their file 0xc79c/0xc84d):
+    the chain is `{u16 object, u8 depth, depth x field-id bytes}`
+    where EVERY byte after the depth is a field id -- there is NO
+    type byte at any depth (the prior reading that took fields[0]
+    of a depth>=2 chain as a type mis-wrote 66 shipped blocks).
+    Corrected counts: 36 blocks depth 1, 7 depth 2, none deeper;
+    the LAST field in the chain is the one written, and the record
+    type is always the target's own. Our gpl-asm/gpl-disasm
+    operand decoding follows the same grammar.
   - **custom**: libgff handler is `gpl_unknown`. The
     disassembler consumes only the opcode byte and marks the
     instruction `best_effort`; later instructions may misalign.
@@ -116,7 +125,7 @@ the per-handler bodies in the same file; see
 | 0x37 | gpl follow              | 2      |       |
 | 0x38 | gpl getyn               | 0      | safe in RETVAL context (yes/no prompt) |
 | 0x39 | gpl give                | 4      | safe in RETVAL context |
-| 0x3A | gpl go                  | 2      |       |
+| 0x3A | gpl go                  | 2      |       | (see Verified semantics: param1 is a destination object id, not packed coords)
 | 0x3B | gpl input bignum        | custom | libgff handler is `gpl_unknown` |
 | 0x3C | gpl goxy                | 3      |       |
 | 0x3D | gpl readorders          | 1      | safe in RETVAL context |
@@ -205,6 +214,11 @@ bytes are identical in the pristine exe):
   three operands from the same slots (`0xbc` holding a third) and
   also stores its result at `0x31b`, corroborating both the
   operand-slot and result-slot readings.
+
+**0x3A `gpl go` (2026-12-19, mining audit #59).** Zenlor commit
+931fe4e: param1 is the destination OBJECT id (all 21 shipped
+sites), not packed coordinates; the tile-coordinate form is 0x3C
+goxy. Our table row said only "2".
 
 So `gpl bitsnoop a, b` is a bitmask-inclusion test, not a general
 arithmetic AND: it answers "does `a` carry all of `b`'s bits". The

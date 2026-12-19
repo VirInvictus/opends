@@ -83,6 +83,17 @@ struct Cli {
     /// (`--kind`/`--id`) path.
     #[arg(long = "global-cfg")]
     global_cfg: Option<PathBuf>,
+    /// Disassemble a bare GPL/MAS payload instead of a chunk inside
+    /// a GFF file: pass a file path, or `-` for stdin. Built for
+    /// darkfix repair verification (opends #61) -- pipe a repair's
+    /// emitted chunk bytes straight in. `--kind` selects GPL (the
+    /// default) or MAS; `--id` labels output (default 0). The same
+    /// `--json` / `--cfg` / `--entries` / `--output` options apply.
+    #[arg(
+        long = "raw-chunk",
+        conflicts_with_all = ["file", "all", "global_cfg"]
+    )]
+    raw_chunk: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -96,8 +107,33 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Some(ref raw) = cli.raw_chunk {
+        let bytes = read_raw_chunk(raw)?;
+        let kind = cli.kind.clone().unwrap_or_else(|| "GPL".to_string());
+        let fourcc = parse_kind_padded(&kind)?;
+        if fourcc != FourCC(*b"GPL ") && fourcc != FourCC(*b"MAS ") {
+            return Err(anyhow!(
+                "--raw-chunk needs a GPL or MAS chunk kind (got {})",
+                kind
+            ));
+        }
+        let id = cli.id.unwrap_or(0);
+        let basename = if raw == "-" {
+            "<stdin>".to_string()
+        } else {
+            PathBuf::from(raw)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(raw)
+                .to_string()
+        };
+        let symbols = load_symbols(cli.syms.as_deref(), cli.no_syms)?;
+        return render_single_chunk(&bytes, &fourcc, id, &basename, symbols.as_ref(), &cli);
+    }
+
     let file = cli
         .file
+        .clone()
         .ok_or_else(|| anyhow!("file path is required (or pass --opcodes)"))?;
     let gff = Gff::open(&file).with_context(|| format!("opening {}", file.display()))?;
     let file_basename = file
@@ -242,21 +278,35 @@ fn main() -> Result<()> {
 
     let kind = cli
         .kind
+        .clone()
         .ok_or_else(|| anyhow!("--kind is required (or pass --all / --opcodes)"))?;
     let id = cli.id.ok_or_else(|| anyhow!("--id is required"))?;
     let fourcc = parse_kind_padded(&kind)?;
     let bytes = gff
         .read(fourcc, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", fourcc, id, file.display()))?;
+    render_single_chunk(bytes, &fourcc, id, &file_basename, symbols.as_ref(), &cli)
+}
+
+/// The single-chunk rendering tail shared by the GFF path and
+/// `--raw-chunk`: symbols decoration, then entries / DOT / listing.
+fn render_single_chunk(
+    bytes: &[u8],
+    fourcc: &FourCC,
+    id: i32,
+    basename: &str,
+    symbols: Option<&Symbols>,
+    cli: &Cli,
+) -> Result<()> {
     let mut result = disassemble(bytes);
-    if let Some(syms) = symbols.as_ref() {
+    if let Some(syms) = symbols {
         let kind_str_padded = String::from_utf8_lossy(fourcc.as_bytes()).into_owned();
         if let Some(cfg) = result.cfg.as_mut() {
-            syms.apply_to_labels(cfg, &file_basename, &kind_str_padded, id);
+            syms.apply_to_labels(cfg, basename, &kind_str_padded, id);
         }
         syms.apply_to_mnemonics(&mut result);
         syms.apply_to_variables(&mut result);
-        syms.apply_to_locals(&mut result, &file_basename, &kind_str_padded, id);
+        syms.apply_to_locals(&mut result, basename, &kind_str_padded, id);
     }
 
     if cli.entries {
@@ -300,6 +350,18 @@ fn main() -> Result<()> {
 
     write_or_stdout(cli.output.as_deref(), body.as_bytes(), "listing")?;
     Ok(())
+}
+
+/// Read a `--raw-chunk` source: `-` is stdin, anything else a path.
+fn read_raw_chunk(raw: &str) -> Result<Vec<u8>> {
+    if raw == "-" {
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut buf)
+            .context("reading raw chunk from stdin")?;
+        Ok(buf)
+    } else {
+        std::fs::read(raw).with_context(|| format!("reading raw chunk from {raw}"))
+    }
 }
 
 fn write_or_stdout(target: Option<&std::path::Path>, body: &[u8], label: &str) -> Result<()> {

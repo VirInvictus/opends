@@ -213,6 +213,26 @@ guard (`[0x117c] == 42`) is not yet identified, so *what* that one
 invocation is for remains open; it is plainly not "load the
 palette for region N".
 
+Update 2026-12-19 (mining audit #59, opends #53): the two
+independent upstream reads agree the SEPARATE `PAL ` lookup the
+caveat above does not cover is real and table-free -- the region
+loader fn_31ADB (file 0x26EDB) reads `PAL `/region from
+GPLDATA.GFF (ids 1..45) and writes all 256 DAC entries, with the
+region number itself as the id and no indirection anywhere
+(Zenlor commit fcd457c byte decode; Arkana capture-verified for
+regions 2 and 0x2A). Corrections vs older capture-derived
+mappings: 0x1A -> PAL 26, 0x1C -> PAL 28, 0x2A -> PAL 42;
+regions 2..8 -> PAL 2..8. The dead 46-byte table at file 0x4CA20
+is unreferenced by this loader (note: Zenlor's commit frames it
+as sitting in an "all-zero block" using load-module-relative
+bounds -- at its actual file offset the bytes are not in an
+all-zero stretch; dead-ness rests on the loader not referencing
+it, which the byte-confirmed rule supports). opends #53 keeps
+our own DOSBox runtime verification as the gate before
+region-render grows the tested lookup; provenance caveat: DS1
+GPLDATA has no GMAP/RMAP chunks, and code.bin-offset citations
+from Zenlor's private rebuild are provenance-limited.
+
 ### 3.5 How overlaid code is actually called (the method)
 
 The previous pass searched for `9A` far calls to `0x568be` and for

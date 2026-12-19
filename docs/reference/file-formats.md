@@ -123,6 +123,12 @@ records inline. Instead, the type's TOC entry carries:
 - A list of **segment runs**, each `(first_id, num_chunks)`,
   describing the resource ids the type owns.
 
+GFFI is not mandatory in a shipped file: it exists only to back
+segmented chunk lists, and `CINE.GFF` carries none (one `GFFI`
+hit at byte 0, the file magic, vs GPLDATA.GFF's two -- checked
+2026-12-19 from the DarkSunRE note in the mining audit
+#59; CINE.GFF's 108 chunks are all indexed).
+
 The chunk indexed by `seg_loc_id` in the GFFI type points at a
 **secondary table** sitting inside the GFFI chunk's data. Its
 layout:

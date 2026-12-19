@@ -170,6 +170,11 @@ Operators, left-to-right, NO precedence beyond parentheses, all
 | 0xD7 | == (0/1) | 0xDF | & ~ (and-not) |
 | 0xD8 | != (0/1) | | |
 
+Residual-text fact (Arkana TEXT_WINDOW.md, 2026-12-19 mining, verify
+at the next GPL walk): "text printed but never shown survives a
+script's return" -- vm_run_gpl clears nothing, so a Log/print whose
+output was suppressed still holds its buffer for the next caller.
+
 ## 4. Opcode semantics (the decoded families)
 
 `P[i]` = param i value; `&P[i]` = its result-sink address; A =
@@ -322,7 +327,7 @@ UI and strings:
 | 0x38 Getyn | yes/no prompt; accum = answer |
 | 0x42 InputString | up to 40 chars into the variable's result sink (no-op when the sink is the accum) |
 | 0x43/0x44 InputNumber/Money | numeric inputs into the sink |
-| 0x2C Log | decode packed string, display via stub 0x89 (sub-types RESOLVED 2026-09-19: 5 = the 16-bit-window codec with output sanitized to 0x20..0x7e (control codes render as spaces) and the 0x03 terminator replaced by NUL, cap 299 bytes; 2 = uncompressed with each payload byte ROTATED LEFT 2 bits, terminator = stored 0xC0 (independently corroborated 2026-11-17 by DarkSunTools' codec comment: "a 2-bit rotation and a 0xC0 terminator"); 1 = INTRODUCE: appends the current combatant's name (combat_array[idx]+0x28 of VM:0x369) into the sink) |
+| 0x2C Log | decode packed string, display via stub 0x89 (sub-types RESOLVED 2026-09-19: 5 = the 16-bit-window codec with output sanitized to 0x20..0x7e (control codes render as spaces) and the 0x03 terminator replaced by NUL, cap 299 bytes; 2 = uncompressed, CORRECTED 2026-12-19 (opends #59): the reader routine (pattern 8ADA80E303C0E202C0EB060AD3, DS1 DSUN.EXE file 0xD14D, DS2 0xF726 -- verified against both binaries) computes each character as (stored << 2) & 0xFF -- a SHIFT that drops the carried bits, NOT the rotate the 2026-09-19 read recorded (the and bl,3 before shr bl,6 zeroes the carry-or, and the 2026-11-17 DarkSunTools "corroboration" repeated the same misread). Because the shift zeroes the low two bits, no stored byte can decode to the 0x03 terminator the compare loop tests for: the original kind-2 form cannot terminate and runs to the 299 cap (presumably why no shipped script uses it; Arkana's ORIGINAL_BUGS ReadBytes entry is byte-correct on all of this). gpl-disasm 0.10.0 decodes the shift semantics; gpl-asm 0.10.2 refuses to encode the form (an encoder for bytes the game reads as garbage is a trap). Dark Sun Recompiled commit 2a92a11 NOPs the shl dl,2, redefining the unused kind as plain 8-bit text with a real 0x03 terminator -- a dialect fork of the original form (opends #54 tracks the support decision); 1 = INTRODUCE: appends the current combatant's name (combat_array[idx]+0x28 of VM:0x369) into the sink) |
 | 0x4F/0x50/0x51 prints | style + text (0x4F passes the SINK pointer, not the value); 0x51 newline |
 | 0x2A/0x54 Clearpic/Showpic | picture slot management; id space overlay-side |
 | 0x5D/0x5F Sound/Music | one word argument to the audio services (DS1 0x1a0a:0x663/0x672, DS2 0x1d40:0xb00/0xb0f) |

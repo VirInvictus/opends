@@ -124,6 +124,17 @@ gpl-disasm .games/ds1/GPLDATA.GFF --global-cfg - | dot -Tpng -o ds1-callgraph.pn
 gpl-disasm .games/ds1/GPLDATA.GFF --global-cfg gcfg.json --json
 ```
 
+## Raw chunk mode (`--raw-chunk`, v0.10.0)
+
+Disassemble a bare GPL/MAS payload without a GFF container: pass a
+file path or `-` for stdin (`--kind` selects GPL, the default, or
+MAS; `--id` labels output). Built for darkfix repair verification
+-- pipe a repair's emitted chunk bytes straight in and read the
+listing or `--json` (opends #61). The kind-2 (uncompressed) string
+decode also changed in v0.10.0: the engine's kind-2 reader shifts
+instead of rotating and cannot terminate, so decode mirrors that
+and runs soft-fail to the cap (gpl-vm.md has the full story).
+
 ## Build
 
 ```sh

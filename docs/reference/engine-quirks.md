@@ -441,6 +441,32 @@ that indexes the actor in `SAVE/1`. The region-change sweep's
 Use `save-semantic-diff.py --game ds1` or `--game ds2` to
 select the matching annotations.
 
+## 13. Patch and doc-address cautions (2026-12-19 mining)
+
+Two cautions the Obsidian Edition's freeze lesson and our own
+docs' address conventions need on the record:
+
+- **Overlay segment immediates are fixed up at load -- a patch
+  may never move a segment word.** Their 883A0h freeze: the
+  loader relocates `mov seg, imm`-style segment immediates
+  against the load address, so a repair that relocates such an
+  instruction (or changes its encoded segment value) breaks the
+  module at boot. Keep segment words byte-identical across any
+  detour; this belongs in every darkfix authoring review
+  checklist (see also [`detour-repairs.md`](detour-repairs.md)).
+- **DSUN.EXE addresses in our docs are FILE offsets, not
+  linear/segmented addresses**, and much engine code lives in
+  the Borland overlays (the fight code among it). Any address
+  cited from another project needs its coordinate system
+  identified first: Zenlor's commit 36b6a34-era notes and the
+  Obsidian Edition's GAME-BUGS rows mix file offsets with
+  load-module-relative and seg:off forms (one confirmed example:
+  Zenlor's fcd457c gives the 0x4CA20 table as a file offset but
+  its "all-zero block" bounds load-relative -- at the table's
+  actual file offset the bytes are not in an all-zero stretch).
+  The conversion for Calvin's segments: file = para x 16 +
+  0x5400; Obsidian's overlay segments calibrate by content.
+
 ## See also
 
 - [`file-formats.md`](file-formats.md) §3: save-file layout

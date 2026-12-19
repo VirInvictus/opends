@@ -16,8 +16,12 @@ codec deep-dive lives in
 
 Universal bitmap container (BMP/CBMP/ICON/PORT/TILE/WALL and BMA
 segments): `u32 size, u16 frame_count, u32 frame_offsets[]`,
-then frames of `u16 width, u16 height` + codec tag (`PLNR`/
-`PLAN`) or a DS1 RLE stream. Three codecs, all implemented and
+then frames of `u16 width, u16 height`, one unnamed byte, then the
+codec tag (`PLNR`/`PLAN`) at +5 -- the +5 placement is engine-
+corroborated by Dark Sun Recompiled's ravager_blit.c (2026-12-19
+mining: their decode reads the tag at +5 with the unnamed byte at
++4; our earlier phrasing implied the tag sat at +4) -- or a DS1
+RLE stream. Three codecs, all implemented and
 round-trip proven (883/883 DS1 RLE frames pixel-identical
 through the encoder):
 

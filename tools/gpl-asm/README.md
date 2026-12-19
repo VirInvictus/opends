@@ -133,7 +133,10 @@ Per `Expression` token:
   (`h = (-value) as u16`).
 - `ImmediateString`: `0x92` (bit 7 already set) marker + sub-type marker
   (`0x01` / `0x02` / `0x05`) + optional payload (the 7-bit
-  packed bitstream terminated by `0x03`).
+  packed bitstream terminated by `0x03`). Since 0.10.2 the `0x02`
+  (uncompressed) sub-type is REFUSED: the engine's kind-2 reader
+  cannot terminate (gpl-vm.md; opends #54/#59), so no encoding we
+  could emit would read back as the intended text.
 - `Variable`: `0x80 | extended_bit | var_kind_tag` dispatch byte
   + 1 or 2 bytes for the id.
 - `BinaryOp`: 1 byte `0xD1..=0xDF`.

@@ -32,7 +32,7 @@ use gpl_disasm::{
     DisasmResult, EXTENDED_VAR, Expression, GPL_ACCM, GPL_COMPLEX_LOW, GPL_HI_CLOSE_PAREN,
     GPL_HI_OPEN_PAREN, GPL_IMMED_BIGNUM, GPL_IMMED_BYTE, GPL_IMMED_NAME, GPL_IMMED_STRING,
     GPL_IMMED_WORD, GPL_RETVAL, Instruction, MAX_KNOWN_OPCODE, PARAM_COUNTS, ParamSpec,
-    STRING_COMPRESSED, STRING_INTRODUCE, STRING_TERMINATOR, STRING_UNCOMPRESSED, StringSubType,
+    STRING_COMPRESSED, STRING_INTRODUCE, STRING_TERMINATOR, StringSubType,
 };
 use thiserror::Error;
 
@@ -76,6 +76,10 @@ pub enum EncodeError {
     NonAsciiString { offset: usize, value: String },
     #[error("encoded output is {actual} bytes but DisasmResult reported {expected}")]
     LengthMismatch { expected: usize, actual: usize },
+    #[error(
+        "uncompressed (0x02) string at offset {offset}: the original engine's kind-2 reader cannot terminate (its helper shifts instead of rotating, so no byte decodes to the 0x03 terminator; gpl-vm.md, opends #59), so any payload this encoder emitted would read as garbage under the game. Support for a Recompiled-dialect encoder is the open #54 decision; refuse for now"
+    )]
+    UncompressedUnsupported { offset: usize },
     #[error(
         "Immediate14 value {value} ({value:#06x}) exceeds the 15-bit range (max 32767 / 0x7FFF): a bare GPL immediate whose high byte has bit 7 set decodes as an opcode, corrupting the instruction stream"
     )]
@@ -523,22 +527,16 @@ fn encode_string_payload(
             out.push(STRING_INTRODUCE);
         }
         StringSubType::Uncompressed => {
-            // Inverse of gpl-disasm's decode_uncompressed (gpl-vm.md:
-            // stored = char rotated right 2, 0xC0 terminator). No
-            // shipped chunk carries the form; the round trip is
-            // unit-test-covered on both sides.
-            out.push(STRING_UNCOMPRESSED);
-            for c in value.chars() {
-                let b = c as u32;
-                if b > 0x7F || b == UNCOMPRESSED_TERMINATOR as u32 {
-                    return Err(EncodeError::NonAsciiString {
-                        offset,
-                        value: value.to_string(),
-                    });
-                }
-                out.push((b as u8).rotate_right(2));
-            }
-            out.push(UNCOMPRESSED_TERMINATOR);
+            // Refused since 0.10.2 (opends #59): the original engine's
+            // kind-2 reader shifts instead of rotating and can never
+            // reach its 0x03 terminator, so no byte sequence this
+            // encoder could emit would decode back as the intended
+            // text under the game. The old rotate encoding here was
+            // wrong on the same count as gpl-disasm's decoder (fixed
+            // in gpl-disasm 0.10.0). Whether to ship a
+            // Recompiled-dialect encoder is the open #54 decision.
+            let _ = value;
+            return Err(EncodeError::UncompressedUnsupported { offset });
         }
         StringSubType::Compressed => {
             out.push(STRING_COMPRESSED);
@@ -562,10 +560,6 @@ fn encode_string_payload(
 /// bytes < 0x80 (the decoder can never produce one), so packing
 /// `value.bytes() & 0x7F` would emit wrong symbols with no error.
 /// The corpus is pure ASCII; hand-authored strings must be too.
-/// Stored terminator byte of the uncompressed (0x02) string form
-/// (the game's 0x03 rotated right 2; mirrors gpl-disasm's constant).
-const UNCOMPRESSED_TERMINATOR: u8 = 0xC0;
-
 pub fn pack_compressed_string(out: &mut Vec<u8>, offset: usize, value: &str) -> Result<()> {
     if !value.is_ascii() {
         return Err(EncodeError::NonAsciiString {
@@ -769,26 +763,35 @@ mod tests {
     }
 
     #[test]
-    fn uncompressed_string_pack_matches_disasm_decode() {
-        // The 0x02 form: marker + char ror 2 + 0xC0 terminator, then
-        // decoded back by gpl-disasm's read_string_at.
+    fn uncompressed_string_pack_refused() {
+        // Since 0.10.2 (opends #59): the engine's kind-2 form cannot
+        // terminate, so the encoder refuses instead of emitting bytes
+        // the game would read as garbage. The old rotate encoding was
+        // wrong on the same count as gpl-disasm's pre-0.10.0 decoder.
         use gpl_disasm::{StringSubType, read_string_at};
         let mut out = Vec::new();
-        encode_expression(
+        let err = encode_expression(
             &mut out,
-            0,
+            0x1234,
             &Expression::ImmediateString {
                 sub_type: StringSubType::Uncompressed,
                 value: "Hi".to_string(),
             },
         )
-        .unwrap();
-        // The operand carries the 0x92 string dispatch byte first.
-        assert_eq!(out, vec![0x92, STRING_UNCOMPRESSED, 0x12, 0x5A, 0xC0]);
-        let (sub, s, consumed) = read_string_at(&out, 1).unwrap();
-        assert_eq!(sub, StringSubType::Uncompressed);
-        assert_eq!(s, "Hi");
-        assert_eq!(consumed, 4);
+        .expect_err("uncompressed pack must refuse");
+        // The caller wrote the 0x92 string dispatch byte; the refused
+        // arm itself must have added nothing after it.
+        assert_eq!(out, vec![GPL_IMMED_STRING | 0x80]);
+        match err {
+            EncodeError::UncompressedUnsupported { offset } => {
+                assert_eq!(offset, 0x1234);
+            }
+            other => panic!("expected UncompressedUnsupported, got {other:?}"),
+        }
+        // And gpl-disasm agrees the form cannot terminate: decoding
+        // any payload runs soft-fail to the cap or the chunk end.
+        let buf = vec![gpl_disasm::STRING_UNCOMPRESSED, 0x12, 0x5A, 0xC0];
+        assert!(read_string_at(&buf, 1).is_none());
     }
 
     #[test]
