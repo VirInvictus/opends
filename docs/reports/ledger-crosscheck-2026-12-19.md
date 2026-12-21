@@ -196,3 +196,27 @@ agents' full matrices, including every covered-row citation) live
 in the session ledger /tmp/zcode-research/opends-depth-ledgers.md
 -- /tmp is ephemeral, so the durable record is this report plus the
 folded catalog rows themselves.
+
+## Resolutions (2026-12-21 addendum)
+
+Preserver Engine opened issue #66 the day after this report,
+offering byte facts keyed to the open contradictions; every offset
+re-verified against our own binaries before folding (details in
+known-bugs.md §3.10). Two of the four contradictions are settled:
+
+- **Contradiction 2 (acid) -- our side.** The acid tick's damage
+  branch (gate at 0x78999, apply_damage call at our recorded
+  0x789C7, dword id 0x12 + kind 0x40) confirms Melf's Acid Arrow
+  burns every turn; OE's "never burned again" row is refuted for
+  DS1. The arbiter read Preserver's relay enabled happened at the
+  byte level; the dice word pair (2, 8) vs their "2d4" stays the
+  one open detail (callee signature).
+- **Contradiction 4 (half-blow) -- both sides.** Overlay 25's
+  gated display at 0x72AB1 (compares 0x72AC0/0x72AC3) is real and
+  so is screen-flow's 0x64DB9 assembler: two sites, not a mislabel.
+  Arkana's cite and our formula note were describing different
+  routines.
+
+Contradictions 1 (Scare save bit) and 3 (ITEMS.BIN transfer
+census) remain open; §3.10 notes Preserver holds byte verdicts for
+several Arkana rows, which may bear on 1.

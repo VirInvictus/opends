@@ -147,3 +147,16 @@ existing write-watchpoint on `DGROUP:0x6874+(id-5)*37+0x16`:
 
 Artifacts (scratch, gitignored): `ovr35-disasm.txt`,
 `gpl287.txt`, `callgraph-ds2.txt`, `decomp-ds2*/`.
+
+## Correction (2026-12-21, Preserver issue #66)
+
+Preserver Engine pointed out that this report's §1 bound the wrong
+request to the state query. The full 53-word jump table read at
+file 0x8C487 settles it their way: **arm 38 = cs:0x63D** (pushes 1
+plus its two dword args <<4 to service 0xb8:0x1f3 -- the shape of
+gpl-bytecode.md's "Move entity (speed/distance)" row) and **arm 50
+= cs:0x6A0** (the 0x14E4/0x14E3 elevator-state query, di = 0/1/2,
+described above under "arm 38"). Arms 37 and 39 were right. The
+dispatcher bytes themselves (dec bx; cmp bx,0x34; jbe; shl bx,1;
+jmp cs:[bx+0x6C7], jump at 0x8BF49) byte-confirm exactly as this
+report recorded. Details: known-bugs.md §3.10(3).

@@ -204,7 +204,13 @@ ticks the clock at `VM:0x35b` advances by one if `[0x11B8] == 1`,
 file `0x25D56`. In [Preserver Engine's runtime check](https://github.com/VirInvictus/opends/issues/33),
 the clock advanced 11 units over 700 ticks with the walk cursor
 active. It stayed fixed with the attack or look cursor, on the
-inventory or character sheet, and in combat.
+inventory or character sheet, and in combat. Their [issue #66
+follow-up](https://github.com/VirInvictus/opends/issues/66) adds:
+the [0x11d6] increment is the ONLY one in the EXE (byte scan
+confirmed 2026-12-21), the tick rate measures 96.000/s at 7,000
+cycles with no sound (2,880 ticks / 30 s, every gap 10.41-10.42
+ms), and with the sound driver loaded its timer runs PIT 0 at
+120 Hz (their runtime measurements).
 
 Main loop (0x1a5f0..
 0x1a960): cursor latch, dialog service, cycle pump, exploration tick,

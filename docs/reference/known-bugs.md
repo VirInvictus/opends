@@ -833,7 +833,18 @@ is the standing verify-first gate.
     entries of an empty owner graph.
 21. **The party skill check always rolls actor 0** (sub_87DFD /
     exe 0x801BD): the best score starts at 0 and only a strictly
-    smaller unsigned score replaces it.
+    smaller unsigned score replaces it. BYTE-CONFIRMED 2026-12-21
+    (issue #66, Preserver relay + our read): chosen member and best
+    both init to 0 (0x801CC/0x801D0), the update guard at ovl38
+    (their ovl_05e8) +0x2CE = 0x801FE is `cmp [bp-2],dx / jbe`, so
+    the update runs only when best > score unsigned -- never true
+    from 0 -- and the chosen handle stays DI = 0; the roll function
+    at +0x488 = 0x803B8 is `rand() % 100 < rating` (idiv 100 at
+    0x803DF, success on the unsigned-less fallthrough). Note: the
+    routine's `push bp` prologue sits at 0x801BE; the 0x45 at
+    0x801BD is the previous instruction's tail (same routine either
+    way). Also confirms OE's §3.9 "party thief roll always member
+    0" wording below.
 
 ### 3.9. OE relay part 2: rows new to the catalog (2026-12-19, issue #62)
 
@@ -857,7 +868,10 @@ a last-arrow kill counts as a made attack and forfeits the turn;
 F10 ignores held/stuck state; sent-to distance takes x AND y from
 the target's y (>24 cells off skips); party thief roll always
 member 0 (the 0x7FFE pick compares inverted; cf. gpl-vm.md's
-Skillroll); NPC equipment worn only at first combat action
+Skillroll; byte-confirmed 2026-12-21, issue #66 -- same routine as
+§3.8 row 21: who = 0x7FFE is the trap request's pick, the update
+guard runs only when best > score unsigned and so never fires);
+NPC equipment worn only at first combat action
 (opening blows meet AC 10; feature/bug boundary to note); floor
 redraw skips a bottom-row-on-tile-boundary rectangle (dark seam);
 a person on a tile corner marks one square and party follow
@@ -934,6 +948,93 @@ two Trustee-adjacent defects we lack (the key-pick "There it
 is!" loop; save-while-walking frozen on load); the Semyon loop
 mechanics extend 3.2(3); the fire-elemental resistance row
 extends 3.4's lesser-elemental half with the greater.
+
+### 3.10. Preserver relay: byte-confirmed facts (2026-12-21, issue #66)
+
+Preserver Engine (ElWardoLoco; the clean-room reimplementation
+whose DS2 script rows reached §3.9 via OE and whose SAVE-chunk map
+we carry from issue #33) opened issue #66 offering byte facts
+against our 19 Dec open questions. Every offset below was
+re-verified against our own trees before folding; the hashes they
+cite are our exact installs (DS1 DSUN.EXE 611,408 bytes,
+7bbd84f1…; Wake DSUN.EXE 634,416 bytes, ce02ee1f…). Their
+conventions: `ovl_NNNN` names an overlay by its load segment
+(ovl_0580 = ovr-map index 25, ovl_05e8 = index 38) and overlay
+entries are counted 0-based.
+
+1. **Acid Arrow burns every turn** (settles ledger
+   contradiction 2, their item 1). The tick's damage branch gates
+   on effect kind 1 (`cmp [bp+8],1` at 0x78999) and calls the
+   damage service 5b8:0x20 at exactly our recorded 0x789C7 with
+   one dword carrying id 0x12 AND damage kind 0x40 (0x00040012).
+   OE's "its acid never burned again" row is refuted for DS1; our
+   tick record is vindicated, and their engine additionally
+   matches the original's dice draws in seeded side-by-side runs
+   (their DATA). Still open: which arg-block words are the dice --
+   our static read shows the adjacent word pair (2, 8) where they
+   read 2d4; the 5b8:0x20 callee's signature decides (asked).
+2. **Half-blow display gate** (settles ledger contradiction 4,
+   their item 2). Overlay 25 (their ovl_0580) entry 34 (0-based
+   33) at 0x72AB1 prints the attacks figure only when the count is
+   above 2 -- the compares at 0x72AC0 (`cmp $2,%dx`) and 0x72AC3
+   (`jle`), then count/2 with the odd-string pair DS:0x1D54/0x1A89.
+   Not a mislabel: screen-flow 8.5's 0x64DB9 is a second, ungated
+   assembler (the sheet's DAM line), so both addresses stand.
+3. **The Wake request dispatcher, arm 38 corrected** (their item
+   3). Our elevator dig bound cs:0x6a0 to arm 38; the full 53-word
+   table read at file 0x8C487 proves Preserver right: arm 37 =
+   cs:0x657, arm 38 = cs:0x63D, arm 39 = cs:0x3E3, arm 50 =
+   cs:0x6A0 (the dig's 0x14E4/0x14E3 state query, di = 0/1/2, is
+   arm 50). The dispatcher bytes match their dec/cmp/jbe/shl/jmp
+   sequence with the jump at 0x8BF49. The corrected arm 38's shape
+   (pushes 1 plus its two dword args <<4 to service 0xb8:0x1f3)
+   fits our own DS2 request table's "Move entity (speed/distance)"
+   row (gpl-bytecode.md). Correction folded into
+   elevator-digs-2026-11-02.md.
+4. **The party skill pick** (their item 5; folded into §3.8 row 21
+   and §3.9's party-thief-roll row above).
+5. **Opcode 0x70 operand order** (their item 6; settles the
+   darksunrus mining §3 delta 1). The handler at 143D:31E5 (file
+   0xC9B5; the 0x97D0 mirror convention holds) copies P0 to obj
+   slot F8, P1 to obj slot FA, P2 to entry slot F4, P3 to chunk
+   slot F6, then clears the flag byte at 0x3781:FC -- objects
+   first, as darksunrus and Preserver both read.
+6. **The game clock** (their item 7). The count is the dword at
+   DS:0x11D6, incremented at exactly one site (0x25D21 =
+   2DF3:29F1; a byte scan of the whole EXE finds no second
+   increment). Their rates are measurements (DATA): 96.000
+   ticks/s at 7,000 cycles with no sound (2,880 ticks per 30 s),
+   and the sound driver's timer runs PIT 0 at 120 Hz.
+7. **Script evaluator semantics** (their item 8). 0xD5/0xD6 are
+   logical AND/OR with NO short-circuit; the bitwise forms are
+   0xDD-0xDF (their CODE, corroborating our operator table's
+   logical/bitwise split). A division by zero or 0x80000000/-1
+   reaches the RTL's divide handler, which prints and exits with
+   code 3 (their CODE; the Borland strings "Divide error" /
+   "Abnormal program termination" are in the EXE at 0x489A8).
+8. **Draw-y: OPEN conflict** (their item 6 tail). Preserver's
+   formula (draw y = ETAB y − OJFF+4 word − OJFF+0x0A signed
+   byte; ETAB z arrives only after an animation step, a move or a
+   restore) conflicts with darksunrus's (OJFF+4 + OJFF 0x0A; "ETAB
+   byte 4 not used"; cite 1DF3:1073). Our probe at that cite
+   (file 0xA843) shows the ETAB byte-4 word IS read there
+   (sign-extended, then an index/gate before the draw call), so
+   darksunrus's "not used" is doubtful but neither formula is
+   confirmed; both stay verify-first pending Preserver's offset
+   for their draw-y site (asked).
+9. **Region exits** (their item 9): offer accepted. Their count:
+   52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
+   every one a party teleport with its destination region -- the
+   cross-check for the darksunrus graph adoption candidate
+   (darksunrus mining §2); table of trigger ids, regions, boxes
+   and destination tiles requested.
+10. **Arkana row verdicts** (their item 4): offer accepted, byte
+    verdicts by file offset for several §3.8 rows, plus a
+    placement differing from the claim for "kept-bug entries 16 to
+    18". Our two candidate counts of Arkana's page: global order
+    16 = ReadBytes / 17 = Format / 18 = Pad, or Core/World order
+    16 = Open / 17 = ShowsBlowCount / 18 = ShownBlows; asked which
+    numbering they mean.
 
 ## 4. SSI patch lineage
 
