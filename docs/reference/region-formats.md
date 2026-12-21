@@ -64,18 +64,22 @@ xoffset, yoffset, zpos, bmp_id@12, script_id@14) -> BMP sprite
 and SCMD animation script (DS1 uses SCMD on 703 objects; DS2's
 OJFF script_ids are all 0 with 538 SCMD chunks unused). Draw
 position = `(x - ojff.xoffset, y - ojff.yoffset - zpos)`,
-horizontally flipped when bit 7. Draw-y is a THREE-READING
-conflict since 2026-12-21 (issue #66): ours above (terms per the
-libgff-named OJFF layout, possibly conflated per the darksunrus
-mining report), Preserver's (draw y = ETAB ypos − OJFF word at +4
-− OJFF signed byte at +0x0A, with the ETAB byte-4 zpos nudge
-joining only after an animation step, a move or a restore), and
-darksunrus's (OJFF+4 + OJFF 0x0A added, "ETAB byte 4 not used",
-cite 1DF3:1073). Our probe at that cite shows the ETAB byte-4
-word IS read there (sign-extended, then an index/gate before the
-draw call), so darksunrus's "not used" is doubtful, but neither
-third-party formula is confirmed; the draw-site offset is asked
-in issue #66. Data-quality notes: DS1 RGN02
+horizontally flipped when bit 7. The y terms are field-exact
+(object-formats 3: yoffset = the OJFF i16 at +4, zpos = the OJFF
+i8 at +0x0A), and Preserver's issue #66 formula -- ETAB y minus
+the OJFF word at +4 minus the OJFF signed byte at +0x0A -- is the
+SAME reading in offsets rather than names, so ours and theirs
+agree. The open bits since 2026-12-21: their timing claim that
+the ETAB placement's own byte-4 zpos nudge joins the draw y only
+after an animation step, a move or a restore (verify-first;
+region-render applies it unconditionally, so a live divergence
+would show in our composites), and darksunrus's note (OJFF+4
+plus OJFF 0x0A, "ETAB byte 4 not used", cite 1DF3:1073) whose
+sign/anchor phrasing does not parse as an absolute draw-y; our
+probe at that cite shows the ETAB byte-4 word IS read there
+(sign-extended, then an index/gate before the draw call). The
+draw-site offset is asked in issue #66 to pin all of it.
+Data-quality notes: DS1 RGN02
 carries 93 off-grid staging placements (y up to 2016, the -90xx
 band); a few DS2 records exceed x = 2047. Keep and flag them.
 

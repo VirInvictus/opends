@@ -4,6 +4,56 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## The Preserver relay and the settled contradictions (2026-12-21)
+
+- Preserver Engine (ElWardoLoco) opened issue #66 offering byte
+  facts against the 19 Dec open questions; every offset was
+  re-verified against our own GOG 1.10 installs first (their
+  hashes are our exact builds), then folded with per-row
+  verification marks as known-bugs §3.10. CREDITS.md gains the
+  #66 row.
+- Ledger contradictions settled: **acid** -- Melf's Acid Arrow
+  burns every turn (the tick gates on effect kind 1 at 0x78999;
+  the 0x789C7 damage call carries id 0x12 and kind 0x40 in one
+  dword), refuting the Obsidian Edition's "its acid never burned
+  again" for DS1 (contradiction 2, our side vindicated);
+  **half-blow** -- the gated display at 0x72AB1 (compares at
+  0x72AC0/0x72AC3, prints only above 2) and screen-flow's 0x64DB9
+  sheet assembler are two real sites, not a mislabel
+  (contradiction 4, both sides).
+- One correction accepted: the Wake request dispatcher's arm 38
+  is cs:0x63D (move/scroll to tile coordinates, matching
+  engine-quirks 11 and our request table's "Move entity" row) and
+  the 0x14E4/0x14E3 elevator-state query is arm 50, not arm 38 as
+  the 2026-11-02 elevator dig recorded. The dig carries a dated
+  correction; gpl-vm.md's 0x22 row gains both arms.
+- The party skill pick's mechanism is byte-confirmed at all three
+  cited sites (best and chosen init to 0; the unsigned
+  best > score guard never fires; the roll is rand() % 100 <
+  rating), upgrading §3.8 row 21 and §3.9's party-thief-roll row.
+- Opcode 0x70's operand positions are confirmed: objects first,
+  then the handler entry and chunk (handler 143D:31E5 = file
+  0xC9B5; slots F8/FA/F4/F6 plus the FC flag byte), settling the
+  darksunrus mining delta; region-formats records them.
+- The clock's [0x11D6] increment is the sole one in the EXE (byte
+  scan), and Preserver's rates are recorded as measurements
+  (96.000 ticks/s at 7,000 cycles with no sound; the sound
+  driver's PIT 0 at 120 Hz). gpl-vm.md records the evaluator's
+  no-short-circuit logical AND/OR (bitwise at 0xDD-0xDF) and the
+  divide-fault exit (RTL handler, exit code 3, strings at
+  0x489A8).
+- Draw-y reconciled: Preserver's formula is ours expressed in
+  offsets rather than field names (OJFF +4 = yoffset,
+  +0x0A = zpos); the open bits are their ETAB-nudge timing claim
+  (verify-first; region-render applies the nudge unconditionally)
+  and darksunrus's 1DF3:1073 note, with the draw-site offset
+  asked in the issue.
+- Still asked of Preserver: the acid dice words (our static pair
+  reads (2, 8) where they read 2d4), the region-exit table (52
+  conditional exits from 39 handlers, all party teleports), byte
+  verdicts on the Arkana rows, and the numbering behind "kept-bug
+  entries 16 to 18".
+
 ## Reference corrections (2026-12-19)
 
 - Refresh the upstream project index from the 2026-12-19 mining

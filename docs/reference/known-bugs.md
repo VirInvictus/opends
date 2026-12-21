@@ -1014,16 +1014,20 @@ entries are counted 0-based.
    prints and exits with code 3 (their CODE; the Borland strings
    "Divide error" / "Abnormal program termination" are in the EXE
    at 0x489A8).
-8. **Draw-y: OPEN conflict** (their item 6 tail). Preserver's
-   formula (draw y = ETAB y − OJFF+4 word − OJFF+0x0A signed
-   byte; ETAB z arrives only after an animation step, a move or a
-   restore) conflicts with darksunrus's (OJFF+4 + OJFF 0x0A; "ETAB
-   byte 4 not used"; cite 1DF3:1073). Our probe at that cite
-   (file 0xA843) shows the ETAB byte-4 word IS read there
-   (sign-extended, then an index/gate before the draw call), so
-   darksunrus's "not used" is doubtful but neither formula is
-   confirmed; both stay verify-first pending Preserver's offset
-   for their draw-y site (asked).
+8. **Draw-y: terms reconciled, two open bits** (their item 6
+   tail). Preserver's formula -- draw y = ETAB y − OJFF word at
+   +4 − OJFF signed byte at +0x0A -- is OUR recorded draw-y
+   (region-formats: `y - ojff.yoffset - zpos`) in offsets rather
+   than field names: object-formats 3 maps +4 = yoffset and
+   +0x0A = zpos. Their NEW claim is the timing: the ETAB
+   placement's own byte-4 zpos nudge joins the draw y only after
+   an animation step, a move or a restore (verify-first;
+   region-render applies it unconditionally). darksunrus's note
+   (OJFF+4 + OJFF 0x0A, "ETAB byte 4 not used", cite 1DF3:1073)
+   does not parse as an absolute draw-y under either reading; our
+   probe at that cite (file 0xA843) shows the ETAB byte-4 word IS
+   read there (sign-extended, then an index/gate before the draw
+   call). The draw-site offset is asked in issue #66.
 9. **Region exits** (their item 9): offer accepted. Their count:
    52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
    every one a party teleport with its destination region -- the
