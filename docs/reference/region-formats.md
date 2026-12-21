@@ -64,7 +64,18 @@ xoffset, yoffset, zpos, bmp_id@12, script_id@14) -> BMP sprite
 and SCMD animation script (DS1 uses SCMD on 703 objects; DS2's
 OJFF script_ids are all 0 with 538 SCMD chunks unused). Draw
 position = `(x - ojff.xoffset, y - ojff.yoffset - zpos)`,
-horizontally flipped when bit 7. Data-quality notes: DS1 RGN02
+horizontally flipped when bit 7. Draw-y is a THREE-READING
+conflict since 2026-12-21 (issue #66): ours above (terms per the
+libgff-named OJFF layout, possibly conflated per the darksunrus
+mining report), Preserver's (draw y = ETAB ypos − OJFF word at +4
+− OJFF signed byte at +0x0A, with the ETAB byte-4 zpos nudge
+joining only after an animation step, a move or a restore), and
+darksunrus's (OJFF+4 + OJFF 0x0A added, "ETAB byte 4 not used",
+cite 1DF3:1073). Our probe at that cite shows the ETAB byte-4
+word IS read there (sign-extended, then an index/gate before the
+draw call), so darksunrus's "not used" is doubtful, but neither
+third-party formula is confirmed; the draw-site offset is asked
+in issue #66. Data-quality notes: DS1 RGN02
 carries 93 off-grid staging placements (y up to 2016, the -90xx
 band); a few DS2 records exceed x = 2047. Keep and flag them.
 
@@ -80,8 +91,13 @@ verified against handler code and instruction boundaries):
   NAME(-object_id) [, extra])`: 0x65 attacktrigger, 0x66
   looktrigger, 0x6C pickup itemtrigger, 0x6D usetrigger, 0x6E
   talktotrigger, 0x6F noorderstrigger; 0x70 usewithtrigger
-  carries TWO object operands; 0x1B/0x1C (not)inlostrigger
-  carry a radius.
+  carries TWO object operands FIRST, then the handler and chunk
+  ids (P0 = obj1, P1 = obj2, P2 = handler entry, P3 = chunk; the
+  DS1 handler at 143D:31E5 = file 0xC9B5 copies them to the obj
+  slots F8/FA and entry/chunk slots F4/F6 of 0x3781 and clears
+  the flag byte at FC; positions confirmed 2026-12-21, issue #66
+  + darksunrus convergence + our handler read);
+  0x1B/0x1C (not)inlostrigger carry a radius.
 - Area triggers on the 128 x 98 tile grid: 0x68/0x69
   move/door tiletrigger = `(x, y, handler_offset, gpl_chunk_id,
   flag)`; 0x6A/0x6B move/door boxtrigger = `(x, y, w, h,

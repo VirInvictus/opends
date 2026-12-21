@@ -1007,11 +1007,13 @@ entries are counted 0-based.
    and the sound driver's timer runs PIT 0 at 120 Hz.
 7. **Script evaluator semantics** (their item 8). 0xD5/0xD6 are
    logical AND/OR with NO short-circuit; the bitwise forms are
-   0xDD-0xDF (their CODE, corroborating our operator table's
-   logical/bitwise split). A division by zero or 0x80000000/-1
-   reaches the RTL's divide handler, which prints and exits with
-   code 3 (their CODE; the Borland strings "Divide error" /
-   "Abnormal program termination" are in the EXE at 0x489A8).
+   0xDD-0xDF (their CODE; corroborated by our own eval mechanics,
+   which always evaluate the operand before the pending operator
+   applies -- gpl-vm.md now says so explicitly). A division by
+   zero or 0x80000000/-1 reaches the RTL's divide handler, which
+   prints and exits with code 3 (their CODE; the Borland strings
+   "Divide error" / "Abnormal program termination" are in the EXE
+   at 0x489A8).
 8. **Draw-y: OPEN conflict** (their item 6 tail). Preserver's
    formula (draw y = ETAB y − OJFF+4 word − OJFF+0x0A signed
    byte; ETAB z arrives only after an animation step, a move or a

@@ -156,8 +156,18 @@ with depth > 0
 result = accums[0], 32-bit
 ```
 
-Operators, left-to-right, NO precedence beyond parentheses, all
-32-bit signed (VB; identical to gpl-disasm's `Op::from_byte`):
+Operators, left-to-right, NO precedence beyond parentheses, and NO
+short-circuit: the apply loop above always evaluates the next
+operand before the pending operator applies, so 0xD5/0xD6 logical
+AND/OR evaluate both sides every time (byte-checked reading 2026-12-21
+via the Preserver relay, issue #66; consistent with these
+mechanics as previously documented), all
+32-bit signed (VB; identical to gpl-disasm's `Op::from_byte`).
+A division by zero or 0x80000000/-1 in any idiv ends the program
+through the RTL's divide handler ("Divide error" /
+"Abnormal program termination", strings at file 0x489A8) with
+exit code 3 (issue #66 relay, their CODE read; the fault itself
+is the row above).
 
 | byte | op | byte | op |
 |---|---|---|---|
