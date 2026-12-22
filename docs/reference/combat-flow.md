@@ -37,7 +37,14 @@ constants; see overlay-formats.md 6. Records: GSTATE = rec87 (DS1) / 92
 correction: STATE holds 320 stride-3 entries, not 48; the combat loops
 that walk it use the 48-slot range.)
 
-- GSTATE = 0x2b8 (DS1) / 0x2e0 (DS2): +0x19 word = combat-active flag.
+- GSTATE = 0x2b8 (DS1) / 0x2e0 (DS2): +0x19 word = combat-active flag,
+  FIVE VALUES (Preserver issue #66 round 4, 2026-12-22, CODE +
+  their emulator DATA): 0 = no fight (the exploration clock's
+  second guard and GPL 80's exit-preamble guard both require 0),
+  1 = a round starts (all three set writers recorded below store
+  this), 2 = a combatant's turn, 3 = a creature is still walking,
+  4 = a guard's strike ended the mover's walk. Writers for 2-4
+  are not yet individually ours; their runs have seen all five.
 - MISC = 0x2c0 (DS1) / 0x2e8 (DS2): +0x35b dword = round counter (+60 per
   round), +0x357 treasure tally, +0x369 current leader (DS1).
 - STATE = 0x360 (DS1) / 0x388 (DS2): slot table at +0xc36 (DS1) / +0xc33

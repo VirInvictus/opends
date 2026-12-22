@@ -1242,13 +1242,40 @@ entries are counted 0-based.
       holds for every row (the only conditional party bounce in
       GPL-80 is reachable solely from conditional-table
       handlers); zero (region, registration) overlaps between the
-      two tables. Informational caveat: every exit entry in both
-      tables first calls a shared preamble whose guard aborts
-      unless GNAME[32] reads a particular way -- gpl-vm.md maps
-      GNAME[32] to the GSTATE mode cell, so the open bit is which
-      mode values these exit scripts treat as blocking, not the
-      cell's identity. "Unconditional" reads as "no earlier
-      conditional exit", not "no preamble guard".
+      two tables. Informational caveat RESOLVED 2026-12-22
+      (Preserver round 4, row 14 below): the guard reads the
+      combat word and only 0 passes. "Unconditional" reads as
+      "no earlier conditional exit", not "no preamble guard".
+14. **Preserver round 4 (2026-12-22): the exit-preamble guards,
+    every claim verified by our own sweep.** The shared preamble
+    is GPL 80 @0x053C with two guards: (1) the combat guard --
+    `load accum GNAME[32] != 0; if` jumps past the exit at 0x0545
+    when the word is 0, so 0 (no fight) is the only passing
+    value; GNAME[32] IS the combat word at GSTATE:0x19 (their
+    477E:0019), consistent with the exploration clock's second
+    guard (GSTATE:0x19 == 0) and combat-flow's writer list (our
+    three recorded setters all store 1 = "a round starts"; the
+    values 2 = a combatant's turn, 3 = a creature is still
+    walking, 4 = a guard's strike ended the mover's walk fold as
+    their relay, CODE + emulator DATA). (2) the facing guard --
+    LNUM[1] loads the party's view direction (COMPLEX(0x31, POV,
+    depth 1, [95])), the `compare/ifcompare` chain tests it
+    against the caller's LNUM[0] side (1 = north, 2 = east,
+    3 = south, 4 = west) with four per-side facing bands, then
+    clearpic + GSTR[6] + the getyn at exactly 0x05C4. Their side
+    tally REPRODUCED EXACTLY by our independent sweep over both
+    tables: 13 of 13 north, 8 of 8 east, 12 of 13 south, 10 of
+    10 west -- the odd one is region 4's row whose box
+    (1, 115, 1, 8) sits below the map's 98 rows on handler
+    80@0x006E, whose LNUM[0] = 3 (south) is correct for its
+    other two boxes at y = 97. The four combat-guard-only
+    handlers verified: 0x04FB sets LF[0] only, 0x050F/0x051E/
+    0x052D set nothing (locals are zeroed per run, gpl-vm.md's
+    fresh-allocation record), so only the combat guard applies.
+    Their caveat kept: the combat word's five values are seen in
+    their emulator runs, and the facing guard is untested in
+    play -- our #18 runtime QA exercises every exit handler in
+    normal play and can watch both.
 
 ## 4. SSI patch lineage
 

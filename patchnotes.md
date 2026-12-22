@@ -4,6 +4,37 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Preserver round 4: the exit-preamble guards pinned (2026-12-22)
+
+- Preserver answered the last open point (the exit-preamble's
+  GNAME[32] guard) from their script listings; every claim was
+  re-verified by an independent sweep of our own before folding.
+- The shared preamble is GPL 80 @0x053C with two guards: the
+  combat guard exits at 0x0545 unless the combat word (GNAME[32]
+  = GSTATE:0x19, their 477E:0019) is 0, and the facing guard
+  reads the party's view direction (COMPLEX(0x31, POV, [95]) into
+  LNUM[1]) and tests it against the caller's LNUM[0] side
+  (1/2/3/4 = north/east/south/west) across four per-side facing
+  bands; clearpic + GSTR[6] + the getyn sit at 0x05C4.
+- Their side tally reproduced exactly by our sweep over both
+  exit tables: 13 of 13 north, 8 of 8 east, 12 of 13 south, 10
+  of 10 west. The odd one is region 4's row whose box (1, 115,
+  1, 8) sits below the map's 98 rows on handler 80@0x006E, whose
+  LNUM[0] = 3 (south) is correct for its other two boxes.
+- The four combat-guard-only handlers verified (0x04FB sets
+  LF[0] only; 0x050F/0x051E/0x052D set nothing -- locals are
+  zeroed per run). The combat word's five-value enumeration (0
+  no fight, 1 a round starts, 2 a combatant's turn, 3 a creature
+  walking, 4 a guard's strike ended the mover's walk) folds as
+  their relay: our writer list covers the value-1 setters, and
+  their emulator runs have seen all five. The facing guard is
+  untested in play per their caveat; the #18 QA pass exercises
+  every exit handler and can watch it.
+- With this, every open point across all four rounds of issue
+  #66 is settled except the two parked on our side: the ITEMS.BIN
+  transfer census (ledger contradiction 3) and the Melf's count
+  watch in the runtime QA pass.
+
 ## Preserver round 3: the record verdicts and the settled statics (2026-12-22)
 
 - Preserver answered every open point from our second reply; all
