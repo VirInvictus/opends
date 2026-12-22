@@ -1160,7 +1160,11 @@ entries are counted 0-based.
     all three byte-confirmed by us same day. Arkana's three
     Format/Pad entries are therefore refuted at the bytes (they
     were verify-first in the ledger report and never folded; now
-    settled the other way). Row 14 (multi-shot cancel, 0x1AE37 a
+    settled the other way) -- NARROWED 2026-12-22: 0x5E09 is the
+    script-print path; the custom sprintf at 0x22932 (screen-flow
+    8.5) is a second formatter Arkana's entries could model, so
+    "refuted" is proven for the script-print path only and the
+    0x22932 read is filed as issue #108. Row 14 (multi-shot cancel, 0x1AE37 a
     switch on targeting mode DS:11B8) needs a run of the original
     per Preserver; our #18 runtime QA is the natural place.
 12. **The region-exit table** (their item 9, delivered as
