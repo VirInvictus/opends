@@ -229,7 +229,15 @@ the game is unwinnable. Known trigger conditions and variants:
    `fix.ds1.script-repairs`, default-on from 0.1.3): the stage gate GPL-62@4323
    arms entry 4345, which exits without re-arming when the window
    has not elapsed, stranding the chain; the fix arms the driver
-   239 directly. See the triage doc 3.1(5).
+   239 directly. See the triage doc 3.1(5). MECHANISM REFINEMENT
+   offered 2026-12-22 by Arkana (email; their Fixed mode runs the
+   game, verify-first on our side): in the original engine a
+   no-orders script STAYS REGISTERED and re-runs on the creature's
+   next idle call, so the early exit at 4345 RETRIES rather than
+   strands -- the symptom is the pause between stages, not a
+   permanent break. Our fix already does what they suggest (arm
+   239 directly, skipping the retry loop); the scheduler-side
+   trace that decides strand vs retry is not yet ours.
 6. **"Army still gathering" with all alliances formed.** Recent
    report, same family; the thread also warns against wandering back
    and forth at the well quest after the sands shift. Source:
@@ -287,7 +295,18 @@ the game is unwinnable. Known trigger conditions and variants:
     Surface: GPL dialog-triggered damage.
 11. **The Keldar fight sometimes drags in Dagolar and ten slimes**
     (suspected positioning-after-combat cause). Source: kibbitz 3.4.
-    Surface: GPL encounter trigger.
+    Surface: GPL encounter trigger. MECHANISM REFINED 2026-12-22
+    by Arkana (email, cites checked against our own GPL 48
+    disassembly): the three Dagolar clone sites are 0x393, 0x442
+    and 0x47e; the first two clone at GNAME[33]/[34] -- the
+    GSTATE x/y-tile cells -- right after `getxy GNAME[39]` (the
+    attacked creature) + a Limbo tport, and getxy writes the
+    creature's tile into those GSTATE cells (gpl-vm.md's Getxy
+    row), so Dagolar appears WHERE THE DISGUISE STOOD, not on the
+    party's tile; 0x442 is Keldar himself after the sends, and
+    0x47e uses the fixed tile (16, 24). The "sometimes" is the
+    spawn following the mover's position. Our positioning guess
+    was wrong; the row keeps its kibbitz source for the symptom.
 12. **Hermit/ranger dialog loop (Lava Rifts)**: approaching the
     ranger plays the hermit's dialog endlessly (escape by clicking
     west), and yields a duplicate Iron Necklace. Source: kibbitz
