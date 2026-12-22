@@ -4,7 +4,7 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
-## The Preserver follow-up: acid split, draw-y settled, Arkana verdicts (2026-12-22)
+## The Preserver follow-up: acid split, draw-y settled, Arkana verdicts (2026-12-21)
 
 - Preserver Engine answered on issue #66 with three corrections,
   the region-exit table, and a byte verdict table for the §3.8

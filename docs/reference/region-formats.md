@@ -64,7 +64,7 @@ xoffset, yoffset, zpos, bmp_id@12, script_id@14) -> BMP sprite
 and SCMD animation script (DS1 uses SCMD on 703 objects; DS2's
 OJFF script_ids are all 0 with 538 SCMD chunks unused). Draw
 position = `(x - ojff.xoffset, y - ojff.yoffset - zpos)`,
-horizontally flipped when bit 7. BYTE-SETTLED 2026-12-22
+horizontally flipped when bit 7. BYTE-SETTLED 2026-12-21
 (Preserver issue #66 follow-up + our reads): the engine's build
 routine at file 0x243A3 computes exactly this (x = ETAB@+0 −
 OJFF@+2; y = ETAB@+2 − OJFF word@+4 − OJFF signed byte@+0x0A,
@@ -84,10 +84,13 @@ regions 8/14/42/45, ours 24 -- region 8's nudges are all
 creature-priority in our scan), and for those statics
 region-render's unconditional nudge diverges from the game until
 they move. darksunrus's "ETAB byte 4 not used" note (cite
-1DF3:1073) is explained: that cite is file 0x243A3 in the
-per-segment mapping (0x5400 + (seg − 0x1000)*0x10 + offset; the
-0x97D0 mirror base belongs to segment 143D only), and the byte
-there is copied, not added -- their note's phrasing, not the
+1DF3:1073) is explained: that cite is file 0x243A3 --
+darksunrus's segments are RUNTIME immediates (file =
+0x5400 + seg*0x10 + offset: 0x5400 + 0x1DF30 + 0x1073), while
+relayed cites in Ghidra-style segments (Preserver's
+143D/2DF3/317D) subtract the 0x1000 first, and the 0x97D0 mirror
+base belongs to segment 143D alone. The byte at 0x243A3
+is copied, not added -- their note's phrasing, not the
 engine, was off. Data-quality notes: DS1 RGN02
 carries 93 off-grid staging placements (y up to 2016, the -90xx
 band); a few DS2 records exceed x = 2047. Keep and flag them.

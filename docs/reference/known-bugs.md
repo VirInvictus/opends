@@ -761,7 +761,7 @@ coordinates in their oracle's systems (exe values = DSUN.EXE file
 offsets; their `sub_NNNNN` names are per-overlay-module
 load-relative). Sourced Arkana unless noted; byte re-verification
 is the standing verify-first gate. Preserver Engine byte-verified
-this section on 2026-12-22 (issue #66 follow-up): rows 1, 2, 3,
+this section on 2026-12-21 (issue #66 follow-up): rows 1, 2, 3,
 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19 and 20 all
 AGREE at the bytes, with cites recorded in §3.10's follow-up;
 row 4's coordinate is corrected below; row 14 remains unplaced.
@@ -781,11 +781,11 @@ row 4's coordinate is corrected below; row 14 remains unplaced.
    row 61 made-vs-left accounting).
 4. **Random-encounter count uses the next pair's weight**
    (the count routine at exe 0x80BE4; coordinate corrected
-   2026-12-22, issue #66 follow-up -- our original cite 0x80DC6
+   2026-12-21, issue #66 follow-up -- our original cite 0x80DC6
    is a different function that sums party levels): the index is
    stepped at 0x80CAF before the match is tested at 0x80CB5, so
    the divide at 0x80CD8 uses the next slot's level. Byte-confirmed
-   2026-12-22.
+   2026-12-21.
 5. **Effect-handle rewrite overmatches** (exe 0x77336): the
    rename loop takes the first record whose owner is not BELOW
    the old handle without testing equality, renaming every later
@@ -812,7 +812,7 @@ row 4's coordinate is corrected below; row 14 remains unplaced.
 12. **Move cost read below the local table on direction -1**
     (sub_63726 / exe 0x59106 / DS:055C): a no-route direction
     reads the saved handle's high byte as the cost. Preserver's
-    refinement (2026-12-22, byte-confirmed): the byte is the high
+    refinement (2026-12-21, byte-confirmed): the byte is the high
     byte of the caller's saved SI, which need not be the handle
     (their cite 0x59187).
 13. **Free-attack striker lookup confuses index and handle**
@@ -843,7 +843,7 @@ row 4's coordinate is corrected below; row 14 remains unplaced.
 20. **Odd counterpart cells offer item 0 or a prior shop's
     rows** (DS:9408 / sub_8AE3A): counterpart-cell rows name
     entries of an empty owner graph. PARTIALLY REFUTED by
-    Preserver (2026-12-22, byte cites 0x6C435/0x6C443): the cells
+    Preserver (2026-12-21, byte cites 0x6C435/0x6C443): the cells
     are filled only for a counterpart of kind 2; others keep 0 or
     old values over a NEW ZEROED buffer, so they name item record
     0 and never an earlier shop's rows. Their own caveat: no shown
@@ -988,7 +988,7 @@ entries are counted 0-based.
    OE's "its acid never burned again" row is refuted for DS1; our
    tick record is vindicated, and their engine additionally
    matches the original's dice draws in seeded side-by-side runs
-   (their DATA). REFINE, their 2026-12-22 follow-up (all
+   (their DATA). REFINE, their 2026-12-21 follow-up (all
    byte-confirmed by us same day): there are TWO acid sites. The
    every-turn burn is ovl_05a8 entry 2 at 0x781AB -- effect-1 bit
    test at 0x781CD (`testb $0x2`), 2d4 rolled at 0x781D9
@@ -1051,17 +1051,20 @@ entries are counted 0-based.
    prints and exits with code 3 (their CODE; the Borland strings
    "Divide error" / "Abnormal program termination" are in the EXE
    at 0x489A8).
-8. **Draw-y: SETTLED 2026-12-22** (their item 6 tail + follow-up
+8. **Draw-y: SETTLED 2026-12-21** (their item 6 tail + follow-up
    item 2). Preserver's formula -- draw y = ETAB y − OJFF word at
    +4 − OJFF signed byte at +0x0A -- is OUR recorded draw-y
    (region-formats: `y - ojff.yoffset - zpos`) in offsets rather
    than field names: object-formats 3 maps +4 = yoffset and
    +0x0A = zpos. Their site cite settles everything: darksunrus's
-   "1DF3:1073" is file 0x243A3 (the 0x97D0 mirror base belongs to
-   segment 143D ONLY; other resident segments map as
-   0x5400 + (seg − 0x1000)*0x10 + offset -- our first probe at
-   0xA843 = 143D:1073 read the WRONG function; correcting our own
-   probe here). At the true site the build routine (0x243A3,
+   "1DF3:1073" is file 0x243A3. The addressing rule, both inputs:
+   runtime-immediate segments (darksunrus's cites, lcall
+   operands) map as 0x5400 + seg*0x10 + offset, while Ghidra-style
+   relayed cites (Preserver's 143D/2DF3/317D) subtract the 0x1000
+   first, and the 0x97D0 mirror base belongs to segment 143D
+   alone (our first probe at 0xA843 = 143D:1073 read the WRONG
+   function; correcting our own probe here). At the true site the
+   build routine (0x243A3,
    entry verified) computes x = ETAB@+0 − OJFF@+2 (0x243FB..24406)
    and y = ETAB@+2 − OJFF word@+4 − OJFF signed byte@+0x0A with a
    cbtw sign extension (0x2440D..24425), and COPIES the ETAB
@@ -1074,7 +1077,7 @@ entries are counted 0-based.
    (0x23203 / 0x628BE) until something steps, moves or animates
    the object. Preserver's correction to their own first wording:
    run-time placement also gets the nudge at once. Corpus
-   consequence (our scan, 2026-12-22): 137 DS1 placements carry a
+   consequence (our scan, 2026-12-21): 137 DS1 placements carry a
    nonzero ETAB nudge across 15 regions; 93 are creature-priority
    (5/6/7, animate on load so the recompute applies quickly), 44
    are static (priority 0-4), of which 24 sit in their named
@@ -1095,7 +1098,7 @@ entries are counted 0-based.
     16 = ReadBytes / 17 = Format / 18 = Pad, or Core/World order
     16 = Open / 17 = ShowsBlowCount / 18 = ShownBlows; asked which
     numbering they mean.
-11. **Preserver follow-up, 2026-12-22** (two more comments on
+11. **Preserver follow-up, 2026-12-21** (two more comments on
     issue #66). Three corrections of their own, all
     byte-confirmed by us: the acid two-site split (row 1 above);
     the draw-y site (row 8 above, including the correction of
@@ -1123,7 +1126,7 @@ entries are counted 0-based.
     ds1_conditional_region_exits.csv): 52 conditional exits with
     region, box, MAS registration address (the id they recommend
     using), handler, and destination; 48 fixed, rows 12/13/23/24
-    variable (script variables). CROSS-CHECKED 2026-12-22 against
+    variable (script variables). CROSS-CHECKED 2026-12-21 against
     our world dump + MAS disassembly: all headline counts exact
     (52 = 45 boxes + 7 tiles; 39 distinct handlers; the 4
     yes-rows are trigger ids 12/13/23/24); 16 sampled

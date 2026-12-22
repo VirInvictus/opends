@@ -221,7 +221,7 @@ Contradictions 1 (Scare save bit) and 3 (ITEMS.BIN transfer
 census) remain open; §3.10 notes Preserver holds byte verdicts for
 several Arkana rows, which may bear on 1.
 
-## Second addendum (2026-12-22, Preserver's follow-up on issue #66)
+## Second addendum (2026-12-21, Preserver's follow-up on issue #66)
 
 - **Scare (contradiction 1) -- materially strengthened toward
   OE/Arkana.** Preserver's row 9 verdict, byte-confirmed by us:
