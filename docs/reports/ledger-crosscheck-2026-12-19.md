@@ -232,6 +232,19 @@ several Arkana rows, which may bear on 1.
   "effect 0x2A is this protection" is their reading, not proven.
   The contradiction is one short step from closed: pin that
   effect 0x2A routes NPP's save to descriptor 0x27.
+- **RESOLVED same round (2026-12-21 late, Preserver round 3,
+  every cite byte-confirmed by us): contradiction 1 closes toward
+  Arkana/OE.** Record #100 (file 0x42BF0) is the ONLY power
+  record with effect 0x2A and its unit word is -1 (counted); the
+  blow path tests the 0x2A bit at 0x7A7C8, spends a count at
+  0x7A7E1, and calls the save routine (0x79A71) with descriptor
+  0x27 at 0x7A7EE..0x7A7F3; the save always returns 0, so 0x7A7FB
+  always jumps and the 2d6 drain from 0x7A7FD never runs. With
+  OE's own Scare record trace (record A0h, save bit clear,
+  object-formats) the "never rolled" mechanism is verified end to
+  end: Arkana's framing describes the executed path, our
+  situational-modifier framing describes the code the gate
+  shields. Contradiction 3 (ITEMS.BIN census) remains open.
 - **The Arkana verify-first rows without coordinates are now
   settled.** Preserver delivered byte verdicts for §3.8 rows 1-3,
   5-13, 15-20 (all AGREE; details in known-bugs §3.8's header
@@ -242,20 +255,30 @@ several Arkana rows, which may bear on 1.
   precision caps length at 0x60D3..0x60D8; all byte-confirmed by
   us). They had been carried as never-folded verify-first; they
   now close as refuted.
-- **Row 14 (multi-shot cancel) is the only unplaced row**;
-  Preserver read 0x1AE37 as a switch on targeting mode and says
-  it needs a run of the original. Candidate for the #18 runtime
-  QA pass.
-- **Region-exit table received and verified** (52 conditional
-  exits; 48 fixed destinations, rows 12/13/23/24 variable). The
-  cross-check against our world dump and our own MAS disassembly
-  verified every headline count, sixteen sampled registrations
-  instruction-for-instruction, and all 52 destinations as party
-  tports in the handler chunks. Scope: a filtered subset of DS1's
-  party-exit registrations (region 8 alone omits three; some
-  excluded rows are intra-region moves), with the "conditional"
-  boundary undefined -- asked. Details: known-bugs §3.10 row 12.
-  This is the cross-check the darksunrus graph-adoption candidate
-  wanted; the adoption itself (regenerating the graph with our
-  gpl-disasm into docs/catalogues/world-graph-ds1.md) remains open
-  roadmap work.
+- **Row 14 (multi-shot cancel) -- CONFIRMED 2026-12-21 late and
+  removed from the QA list.** Preserver round 3 verified it by
+  code and played it on the GOG copy: the slot spends only on the
+  final shot (gate 0x7218A, spends at 0x72258/0x722A6), the
+  cancel calls with 0 at 0x1AECA, and the turn still ends because
+  the aiming click ends it (0x1B7C5) -- so a multi-shot spell
+  stopped early can be recast without limit. Details: known-bugs
+  §3.10 row 13.
+- **Region-exit tables received and verified (both of them,
+  2026-12-22).** The 52-row conditional table verified the same
+  day it arrived (headline counts exact, sixteen sampled
+  registrations instruction-for-instruction, all 52 destinations
+  as party tports); round 3 then defined the "conditional"
+  boundary (move-trigger exits; top-level move with no earlier
+  conditional exit = unconditional; inside an if/switch/menu or
+  after a conditional exit = conditional; static reading) and
+  corrected our one attribution error (210@0x0125's block has no
+  party move -- the 0x00CA tport lives in the 0x3D use-trigger
+  block). The 38-row unconditional table then verified clean:
+  38/38 rows match the world dump, 38/38 destinations match our
+  own disassembly, the boundary holds for every row, and the two
+  tables share zero registrations. Combined, the two tables
+  cover 90 move-trigger party exits; the darksunrus
+  graph-adoption candidate (regenerating the graph with our
+  gpl-disasm into docs/catalogues/world-graph-ds1.md) now has its
+  independent cross-check complete and remains open roadmap work.
+  Details: known-bugs §3.10 rows 12-13.

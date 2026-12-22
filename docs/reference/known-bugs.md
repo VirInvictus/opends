@@ -570,11 +570,24 @@ each against multiple fingerprints from Calvin's reference).
    0x7A586 (`cmpw $0xffff,0x12(%bp)`) jumping at 0x7A58C, before
    the mirror-bit test at 0x7A5B5 and the d100 gate at 0x7A5CD;
    the psionics band 0x8A-0xAB also exits early at 0x7A5B2.
-   Spell-sourced damage does reach the roll (Melf's Acid Arrow
-   ticks pass id 0x12 at 0x789C7), and weapon-effect damage can
-   too via the 0x598:0x89 router (0x58BF2); only the blow's own
-   damage call, hardcoding id -1 at 0x58B19, never rolls. The
-   consumed image effect is 0x19 = 25, matching OE's "effect 25".
+   Spell-sourced damage reaching the roll is now DOUBTFUL for
+   the shipped data (corrected 2026-12-22, Preserver issue #66
+   round 3 + our reads): the earlier "Melf's Acid Arrow ticks
+   pass id 0x12 at 0x789C7" claim is refuted -- acid arrow's
+   power record (#18, file 0x421B0) is the ONLY record with
+   effect 1, its unit word is 1 (timed, at 60 per round: about a
+   round per three levels), the effect-add routine writes count 0
+   for non-negative durations (0x76540) and a count only for
+   negative ones (0x7659F), and the count-use routine skips
+   count-0 records at 0x7683E BEFORE the 5a8:0x4d call at
+   0x76850 -- so the kind-1 tick at 0x789C7 (which passes real
+   spell id 0x12) never runs for the only kind-1 record in the
+   game. What actually burns is the turn-start site (0x781AB,
+   id 0xFFFF, see §3.10(1)), which never rolls the images.
+   Weapon-effect damage can still reach the roll via the
+   0x598:0x89 router (0x58BF2); only the blow's own damage call,
+   hardcoding id -1 at 0x58B19, never rolls. The consumed image
+   effect is 0x19 = 25, matching OE's "effect 25".
 2. **Protective effects burn on every landing — CONFIRMED, with
    corrected semantics.** The landing routine decrements the
    Armor-effect countdown (effect 2) for ANY spell landing on a
@@ -821,7 +834,13 @@ row 4's coordinate is corrected below; row 14 remains unplaced.
     overlap (their "fight-list position != map number").
 14. **Multi-shot cancel never commits** (sub_25A37 / exe
     0x1AE37): a power stopped after its first shot keeps the
-    memorised slot. OE overlap.
+    memorised slot. OE overlap. CONFIRMED 2026-12-22 by Preserver
+    (issue #66 round 3, code + played on the GOG copy; cites
+    verified by us: slot spent at 0x72258/0x722A6 only on a
+    nonzero argument, gate 0x7218A; the cancel path calls with 0
+    at 0x1AECA), with the sharper mechanism: only the FINAL shot
+    spends the slot, so a multi-shot spell stopped early can be
+    cast without limit. See §3.10 row 13.
 15. **Game creatures defend without carried armour until their
     first turn with a target** (base AC opening blows). OE
     overlap ("stale creature AC in fight"); no coordinate.
@@ -1077,14 +1096,17 @@ entries are counted 0-based.
    (0x23203 / 0x628BE) until something steps, moves or animates
    the object. Preserver's correction to their own first wording:
    run-time placement also gets the nudge at once. Corpus
-   consequence (our scan, 2026-12-21): 137 DS1 placements carry a
-   nonzero ETAB nudge across 15 regions; 93 are creature-priority
-   (5/6/7, animate on load so the recompute applies quickly), 44
-   are static (priority 0-4), of which 24 sit in their named
-   regions 8/14/42/45 (their table count: 25, region 8 included;
-   ours has zero region-8 statics -- one placement or one
-   priority band apart, asked). region-render's unconditional
-   nudge therefore diverges from the game for those statics only.
+   consequence, RECONCILED 2026-12-22 (row 13 below): the
+   divergence metric is placements whose ETAB byte-4 z differs
+   from the object's OWN OJFF zpos byte; our independent pass
+   over all 53 regions reproduces their table exactly (region 8:
+   1, 14: 11, 42: 9, 45: 4 = 25 placements, 20 static), replacing
+   this row's earlier 137/44/24 provisional framing (137 nonzero
+   ETAB nudges remain true; 32 of the 44 nonzero-nudge statics
+   have equal z in both records, and 8 zero-ETAB-z placements
+   with a nonzero object z had been missed). region-render's
+   unconditional nudge diverges from the game for the 20 static
+   placements of the divergence set only.
 9. **Region exits** (their item 9): offer accepted. Their count:
    52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
    every one a party teleport with its destination region -- the
@@ -1141,7 +1163,90 @@ entries are counted 0-based.
     offsets 80@0x0171, 80@0x0185, 210@0x0125 -- and some excluded
     rows are intra-region moves); the "conditional" boundary is
     undefined in the CSV, asked. Their further offer of the 38
-    unconditional exits stands.
+    unconditional exits stands. ROUND 3 (2026-12-22, their items
+    4): the boundary is now defined -- move-trigger exits only;
+    a handler is unconditional when the party move sits at its
+    top level with no earlier conditional exit, conditional when
+    every such move sits inside an if/switch/menu or follows a
+    conditional exit, and neither (no table row) when there is no
+    such move; a static reading, so "conditional" does not promise
+    reachability. Their 210@0x0125 correction verified against
+    our own GPL 210 disassembly: the registered block (0x125..
+    0x1CC) contains NO party move (our first sweep had attributed
+    chunk 210's 0x00CA tport to it -- an attribution error on our
+    side); the tport lives in the 0x3D block, which region 8
+    registers as a USE trigger on three objects (world-dump rows
+    3561-3563: -30106, -30121, -30059), and 80@0x0171/80@0x0185
+    are unconditional and join the new table.
+13. **Preserver round 3 (2026-12-22, their items 1, 2, 3, 6),
+    every cite byte-confirmed by us.**
+    - **Acid Arrow's own record has NO count** (answering the open
+      question from row 1): power record #18 (file 0x421B0) is the
+      ONLY record of the 196 with effect 1 (effect byte +0x19,
+      table stride 32 verified; uniqueness scan clean), unit word
+      1 = timed (the duration routine 0x76CB3 gives roll + 20 per
+      caster level at 60 to a round, about one round per three
+      levels); the effect-add routine writes count 0 for
+      non-negative durations (0x76540) and a count only for
+      negative ones (0x7659F, count = minus duration); the
+      count-use skip at 0x7683E sits before the 0x76850 call.
+      Conclusion: for Acid Arrow ONLY the turn-start burn runs;
+      the 0x789C7 kind-1 tick is DEAD for the shipped spell set
+      (no counted kind-1 record exists), and §3.7(1)'s
+      mirror-image claim is corrected above. Their caveat kept:
+      read from code, not run; the #18 QA pass watches.
+    - **Effect 0x2A IS Negative Plane Protection and routes to
+      descriptor 0x27** (completing ledger contradiction 1's
+      arbiter): record #100 (0x42BF0) is the ONLY record with
+      effect 0x2A, unit word -1 = counted; the blow code tests
+      the 0x2A bit at 0x7A7C8, a call flag at 0x7A7CF, and
+      attacker byte +0x18 == 9 at 0x7A7D9 (call 0x7BE20); the
+      count is used at 0x7A7E1; the save call at 0x7A7EE..0x7A7F3
+      (routine 0x79A71, descriptor 0x27, save type 6) always
+      returns 0 because bit 0 of 0x4246F is clear, so 0x7A7FB
+      always jumps and the 2d6 drain from 0x7A7FD never runs.
+      Resolution recorded in the ledger report.
+    - **The statics reconciliation**: their 25 = placements whose
+      ETAB byte-4 z differs from the object's OWN OJFF zpos byte
+      (+0x0A), any priority. Our independent recomputation over
+      all 53 regions reproduces their table exactly (region 8:
+      1 total/0 static; 14: 11/11; 42: 9/5; 45: 4/4 = 25 total,
+      20 static); of our 44 nonzero-ETAB-z statics, 32 have equal
+      z and 12 differ, plus 8 statics with ETAB z = 0 but a
+      nonzero object z that our filter had missed. The
+      region-render divergence set is those 25 placements (the
+      build y uses the object's z, the recompute uses the ETAB
+      z); region-formats 3 corrected.
+    - **Row 14 (multi-shot cancel) confirmed by code and in
+      play** (their test on the GOG copy with a three-shot
+      spell): the slot is spent at 0x72258 (wizard) / 0x722A6
+      (priest) only when the routine's argument is nonzero
+      (gate at 0x7218A); the confirm path calls it with 1 only
+      after the last shot, and while shots remain asks for the
+      next target instead (0x8462C..0x8463A branch verified);
+      the targeting right-press calls with 0 (push $0 at exactly
+      0x1AECA); the turn still ends because the aiming map click
+      ends it (0x1B7C5). Their played result: stopping after one
+      or two shots costs no slot and ends the turn; only the
+      final shot spends the slot, so the spell can be cast
+      without limit that way. REMOVED from the #18 QA candidate
+      list; §3.8 row 14 and the ledger addendum updated.
+    - **The 38-row unconditional-exit table** (their item 5,
+      ds1_unconditional_region_exits.csv): VERIFIED CLEAN
+      2026-12-22 against our world dump and our own GPL-80/MAS
+      disassembly -- all five claimed statistics exact (38 rows,
+      all boxes, 14 regions, 36 distinct handlers, every
+      destination fixed); 38/38 registrations match the dump and
+      38/38 destinations match our own disassembly's party tports
+      (32766 first arg); the top-level/unconditional boundary
+      holds for every row (the only conditional party bounce in
+      GPL-80 is reachable solely from conditional-table
+      handlers); zero (region, registration) overlaps between the
+      two tables. Informational caveat: every exit entry in both
+      tables first calls a shared preamble whose guard aborts on
+      an undocumented GNAME[32] condition -- "unconditional"
+      reads as "no earlier conditional exit", not "no preamble
+      guard".
 
 ## 4. SSI patch lineage
 

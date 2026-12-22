@@ -76,14 +76,22 @@ runtime far-call immediates are 0x217D/0x1DF3 -- Preserver's cites
 are Ghidra-style segments, +0x1000), which
 run for run-time placements and region restores but NOT for a
 region's own two build paths (0x23203 / 0x628BE) until the object
-steps, moves or animates. Engine-vs-tool consequence: 137 DS1
-placements carry a nonzero nudge (our scan); 93 are
-creature-priority (animate on load, nudge applied quickly), 44
-are static (priority 0-4; Preserver's table counts 25 of them in
-regions 8/14/42/45, ours 24 -- region 8's nudges are all
-creature-priority in our scan), and for those statics
-region-render's unconditional nudge diverges from the game until
-they move. darksunrus's "ETAB byte 4 not used" note (cite
+steps, moves or animates. Engine-vs-tool consequence, SETTLED
+2026-12-22 by the reconciled metric (Preserver issue #66 round 3,
+reproduced exactly by our own corpus pass): the DIVERGENCE SET is
+the 25 placements whose ETAB byte-4 z differs from the object's
+OWN OJFF zpos byte (+0x0A of the SEGOBJEX.GFF record) -- region
+8: 1, region 14: 11, region 42: 9, region 45: 4 -- because the
+build y subtracts the object's z while the recompute subtracts
+the ETAB z; 20 of the 25 are static-priority, and for those
+region-render's unconditional nudge (which matches the ETAB z)
+differs from the game until the object moves. The earlier "44
+statics" framing was the wrong filter: 32 of those 44 have equal
+z in both records, and 8 placements with a zero ETAB z but a
+nonzero object z had been missed entirely. 137 DS1 placements
+still carry a nonzero ETAB nudge (15 regions; 93
+creature-priority, which animate on load and settle quickly).
+darksunrus's "ETAB byte 4 not used" note (cite
 1DF3:1073) is explained: that cite is file 0x243A3 --
 darksunrus's segments are RUNTIME immediates (file =
 0x5400 + seg*0x10 + offset: 0x5400 + 0x1DF30 + 0x1073), while

@@ -4,6 +4,63 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Preserver round 3: the record verdicts and the settled statics (2026-12-22)
+
+- Preserver answered every open point from our second reply; all
+  cites byte-verified against our DS1 install before folding.
+- **Acid Arrow's record has no count** (record #18 at 0x421B0 is
+  the only one of 196 with effect 1; unit word 1, timed at 60 per
+  round; counts exist only for negative-duration records, writes
+  at 0x76540/0x7659F; the count-use skip at 0x7683E precedes the
+  0x76850 call): so only the turn-start burn runs for Acid Arrow,
+  and the 0x789C7 kind-1 tick is dead for the shipped spell set.
+  known-bugs §3.7(1)'s mirror-image sentence is corrected
+  accordingly -- spell-sourced damage reaching the image roll is
+  now doubtful for shipped data; the turn-start burn passes
+  spell id -1 and never rolls.
+- **Effect 0x2A is Negative Plane Protection and routes to
+  descriptor 0x27** (record #100 at 0x42BF0, the only 0x2A
+  record, unit -1 = counted; blow path 0x7A7C8/0x7A7CF/0x7A7D9,
+  count use 0x7A7E1, save call 0x79A71 with descriptor 0x27 at
+  0x7A7EE..0x7A7F3, always-false save so the 2d6 drain from
+  0x7A7FD never runs): with OE's own Scare record trace this
+  closes ledger contradiction 1 toward Arkana/OE. Only the
+  ITEMS.BIN census (contradiction 3) remains open.
+- **The statics reconciliation**: Preserver's 25 counts
+  placements whose ETAB byte-4 z differs from the object's own
+  OJFF zpos byte; our independent pass over all 53 regions
+  reproduces the table exactly (1/11/9/4 across regions
+  8/14/42/45 = 25, of which 20 static). region-formats 3's
+  divergence note is rewritten on the settled metric (our earlier
+  44-static framing was the wrong filter: 32 of those have equal
+  z, and 8 zero-ETAB-z placements with a nonzero object z had
+  been missed).
+- **The conditional-exit boundary is defined** (move-trigger
+  exits only; top-level move with no earlier conditional exit =
+  unconditional; inside an if/switch/menu or after a conditional
+  exit = conditional; static reading). His correction of our
+  210@0x0125 scope note is verified against our own GPL 210
+  disassembly: that registered block has no party move (our
+  first sweep's attribution error); the 0x00CA tport lives in the
+  0x3D block, which region 8 registers as a use trigger on three
+  objects, and 80@0x0171/80@0x0185 join the new unconditional
+  table.
+- **Row 14 (multi-shot cancel) is confirmed by code and played**
+  on the GOG copy: the slot spends only on the final shot (gate
+  0x7218A, spends at 0x72258/0x722A6; cancel calls with 0 at
+  0x1AECA; the aiming click ends the turn at 0x1B7C5), so a
+  multi-shot spell stopped early can be cast without limit.
+  Removed from the #18 QA candidate list; §3.8 row 14 upgraded to
+  confirmed.
+- The 38-row unconditional-exit table verified clean against our
+  world dump and our own GPL-80/MAS disassembly: all five claimed
+  statistics exact (38 boxes, 14 regions, 36 handlers, fixed
+  destinations), 38/38 registrations and destinations matched,
+  the unconditional boundary holds for every row, and the two
+  tables share no registrations. Informational caveat recorded:
+  both tables' handlers share a preamble guard on an undocumented
+  GNAME[32] condition.
+
 ## The Preserver follow-up: acid split, draw-y settled, Arkana verdicts (2026-12-21)
 
 - Preserver Engine answered on issue #66 with three corrections,
