@@ -220,3 +220,42 @@ known-bugs.md §3.10). Two of the four contradictions are settled:
 Contradictions 1 (Scare save bit) and 3 (ITEMS.BIN transfer
 census) remain open; §3.10 notes Preserver holds byte verdicts for
 several Arkana rows, which may bear on 1.
+
+## Second addendum (2026-12-22, Preserver's follow-up on issue #66)
+
+- **Scare (contradiction 1) -- materially strengthened toward
+  OE/Arkana.** Preserver's row 9 verdict, byte-confirmed by us:
+  descriptor 0x27's byte +0x4F is 0xA0 (bit 0 clear, file
+  0x4246F) and the save routine returns 0 at once when bit 0 is
+  clear (0x79A89..0x79A97). That is Arkana's "save bit clear"
+  mechanism verified at the bytes; their own caveat is that
+  "effect 0x2A is this protection" is their reading, not proven.
+  The contradiction is one short step from closed: pin that
+  effect 0x2A routes NPP's save to descriptor 0x27.
+- **The Arkana verify-first rows without coordinates are now
+  settled.** Preserver delivered byte verdicts for §3.8 rows 1-3,
+  5-13, 15-20 (all AGREE; details in known-bugs §3.8's header
+  note and §3.10 row 11). The three printf rows (%n printed as
+  text, conversion-letter padding, precision ignored) are
+  REFUTED at the original's formatter (0x5E09: %n consumes a
+  pointer at 0x6220, pads load a literal space at 0x6216, the
+  precision caps length at 0x60D3..0x60D8; all byte-confirmed by
+  us). They had been carried as never-folded verify-first; they
+  now close as refuted.
+- **Row 14 (multi-shot cancel) is the only unplaced row**;
+  Preserver read 0x1AE37 as a switch on targeting mode and says
+  it needs a run of the original. Candidate for the #18 runtime
+  QA pass.
+- **Region-exit table received and verified** (52 conditional
+  exits; 48 fixed destinations, rows 12/13/23/24 variable). The
+  cross-check against our world dump and our own MAS disassembly
+  verified every headline count, sixteen sampled registrations
+  instruction-for-instruction, and all 52 destinations as party
+  tports in the handler chunks. Scope: a filtered subset of DS1's
+  party-exit registrations (region 8 alone omits three; some
+  excluded rows are intra-region moves), with the "conditional"
+  boundary undefined -- asked. Details: known-bugs §3.10 row 12.
+  This is the cross-check the darksunrus graph-adoption candidate
+  wanted; the adoption itself (regenerating the graph with our
+  gpl-disasm into docs/catalogues/world-graph-ds1.md) remains open
+  roadmap work.

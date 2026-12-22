@@ -4,6 +4,58 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## The Preserver follow-up: acid split, draw-y settled, Arkana verdicts (2026-12-22)
+
+- Preserver Engine answered on issue #66 with three corrections,
+  the region-exit table, and a byte verdict table for the §3.8
+  Arkana rows; every cite was re-verified against our own DS1
+  install the same day (18/18 byte reads agree).
+- Acid: there are TWO sites. The every-turn burn (ovl_05a8 entry
+  2, 0x781AB) tests the effect-1 bit, rolls 2d4 and calls
+  apply_damage with spell id 0xFFFF (so it never triggers the
+  Mirror Image roll); our recorded 0x789C7 site is the TURN END,
+  reached only by acid records with a nonzero count, whose one
+  caller chain (5a8:0x4d at 0x76850 -> stub operand 0x8bb ->
+  ovr30 0x7897B) is verified. The dice answer: the caller rolls
+  (pushl 0x40002 = 2d4 into 0538:0x89) and apply_damage takes a
+  far pointer to the rolled damage at +0x0E; the (2, 8) word pair
+  is not dice. Whether Melf's own record carries a count is open
+  on both sides.
+- Draw-y settled: darksunrus's 1DF3:1073 is file 0x243A3 under
+  the per-segment mapping (our first probe at 0xA843 read the
+  wrong function; corrected). The build routine there computes
+  x and y exactly as our region-formats formula records, copies
+  the ETAB byte-4 nudge to draw record +0x0D unused, and the
+  nudge joins only via the 317D recompute sites -- which fire for
+  run-time placements and restores but not for a region's own
+  build paths until the object moves. Corpus scan: 137 nonzero
+  nudges in 15 regions; 44 static-priority, 24 of them in
+  Preserver's four regions (their table: 25). region-render's
+  unconditional nudge diverges from the game for those statics.
+- §3.8 row 4's coordinate corrected (the count routine is
+  0x80BE4; index steps at 0x80CAF before the test, divide at
+  0x80CD8 uses the next slot; 0x80DC6 is a different function
+  that sums party levels); row 12 refined (the stray byte is the
+  caller's saved SI high byte); row 20 partially refuted (a new
+  zeroed buffer means item 0, never a prior shop's rows); rows
+  1-3, 5-13, 15-20 all confirmed with Preserver's cites. Row 14
+  stays unplaced and is queued as an #18 runtime QA candidate.
+- The printf trio (Arkana's %n / padding / precision entries) is
+  REFUTED at the original's formatter 0x5E09 with our byte
+  confirmation; the ledger's verify-first trio closes as
+  refuted. The Scare contradiction (1) moves one step from
+  closed: descriptor 0x27's save bit is byte-confirmed clear and
+  the save routine's early return is byte-confirmed; what remains
+  is pinning effect 0x2A as NPP's save route.
+- The 52-row conditional region-exit table (48 fixed + 4
+  variable-destination rows) arrived as a CSV and verified clean
+  against our world dump and MAS disassembly: headline counts
+  exact, sixteen sampled registrations instruction-for-instruction,
+  all 52 destinations swept as party tports in the handler
+  chunks. Scope note recorded: a filtered subset of DS1's
+  party-exit registrations (the "conditional" boundary undefined,
+  asked back).
+
 ## The Preserver relay and the settled contradictions (2026-12-21)
 
 - Preserver Engine (ElWardoLoco) opened issue #66 offering byte

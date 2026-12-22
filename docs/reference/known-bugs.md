@@ -760,7 +760,11 @@ row; these rows are NEW to our catalog and carry concrete
 coordinates in their oracle's systems (exe values = DSUN.EXE file
 offsets; their `sub_NNNNN` names are per-overlay-module
 load-relative). Sourced Arkana unless noted; byte re-verification
-is the standing verify-first gate.
+is the standing verify-first gate. Preserver Engine byte-verified
+this section on 2026-12-22 (issue #66 follow-up): rows 1, 2, 3,
+5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19 and 20 all
+AGREE at the bytes, with cites recorded in §3.10's follow-up;
+row 4's coordinate is corrected below; row 14 remains unplaced.
 
 1. **Unarmed first pass uses a stale weapon template**
    (sub_62639 / exe 0x58019): the unarmed branch reads the local
@@ -776,7 +780,12 @@ is the standing verify-first gate.
    so shots remain but the pointer says no. OE overlap (their
    row 61 made-vs-left accounting).
 4. **Random-encounter count uses the next pair's weight**
-   (exe 0x80DC6): the scan index is one past the match.
+   (the count routine at exe 0x80BE4; coordinate corrected
+   2026-12-22, issue #66 follow-up -- our original cite 0x80DC6
+   is a different function that sums party levels): the index is
+   stepped at 0x80CAF before the match is tested at 0x80CB5, so
+   the divide at 0x80CD8 uses the next slot's level. Byte-confirmed
+   2026-12-22.
 5. **Effect-handle rewrite overmatches** (exe 0x77336): the
    rename loop takes the first record whose owner is not BELOW
    the old handle without testing equality, renaming every later
@@ -802,7 +811,10 @@ is the standing verify-first gate.
     from list-6; a nonzero word there grants +1.
 12. **Move cost read below the local table on direction -1**
     (sub_63726 / exe 0x59106 / DS:055C): a no-route direction
-    reads the saved handle's high byte as the cost.
+    reads the saved handle's high byte as the cost. Preserver's
+    refinement (2026-12-22, byte-confirmed): the byte is the high
+    byte of the caller's saved SI, which need not be the handle
+    (their cite 0x59187).
 13. **Free-attack striker lookup confuses index and handle**
     (sub_636D2): the routine takes a handle; callers pass
     combat-record indexes, agreeing only where equal. OE
@@ -830,7 +842,13 @@ is the standing verify-first gate.
     drawn. Upgrades our 2.2 census row's mechanism (below).
 20. **Odd counterpart cells offer item 0 or a prior shop's
     rows** (DS:9408 / sub_8AE3A): counterpart-cell rows name
-    entries of an empty owner graph.
+    entries of an empty owner graph. PARTIALLY REFUTED by
+    Preserver (2026-12-22, byte cites 0x6C435/0x6C443): the cells
+    are filled only for a counterpart of kind 2; others keep 0 or
+    old values over a NEW ZEROED buffer, so they name item record
+    0 and never an earlier shop's rows. Their own caveat: no shown
+    script path opens the window that way. The "item 0" half
+    stands; the "prior shop's rows" half does not.
 21. **The party skill check always rolls actor 0** (sub_87DFD /
     exe 0x801BD): the best score starts at 0 and only a strictly
     smaller unsigned score replaces it. BYTE-CONFIRMED 2026-12-21
@@ -970,9 +988,28 @@ entries are counted 0-based.
    OE's "its acid never burned again" row is refuted for DS1; our
    tick record is vindicated, and their engine additionally
    matches the original's dice draws in seeded side-by-side runs
-   (their DATA). Still open: which arg-block words are the dice --
-   our static read shows the adjacent word pair (2, 8) where they
-   read 2d4; the 5b8:0x20 callee's signature decides (asked).
+   (their DATA). REFINE, their 2026-12-22 follow-up (all
+   byte-confirmed by us same day): there are TWO acid sites. The
+   every-turn burn is ovl_05a8 entry 2 at 0x781AB -- effect-1 bit
+   test at 0x781CD (`testb $0x2`), 2d4 rolled at 0x781D9
+   (`pushl $0x40002` into 0538:0x89), apply_damage at 0x78201
+   with id 0xFFFF and kind 0x40 -- so the turn-start burn passes
+   spell id -1 and never triggers the Mirror Image roll (same
+   shape as §3.7(1)'s blow path). Our 0x789C7 site is the TURN
+   END: entry 3 (0x78223) uses up one count at 0x782DA
+   (`lcall 598:0x57`), and only a record with a nonzero count
+   reaches the 0x789C7 tick (its one caller, chain verified:
+   `lcall 5a8:0x4d` at 0x76850, sole in the EXE, = stub record 14
+   carrying operand 0x8bb = ovr30 entry 0x8bb = 0x7897B), which
+   rolls its own 2d4 at 0x78985. So an UNCOUNTED acid record
+   burns at turn start only; a counted one burns at both. The
+   dice answer: neither word of the (2, 8) pair is a die -- the
+   caller rolls before the call, and 5b8:0x20 (13 words from
+   bp+6) takes a FAR POINTER TO THE ROLLED DAMAGE at +0x0E (our
+   ss:lea push); the (2, 8) words sit at +0x16/+0x18, names not
+   proven. Open on both sides: whether Melf's own applied record
+   carries a count (the SPIN row is 2d4, effect kind 1, fx 0x0240;
+   the applied count is set at cast, not read from the catalogue).
 2. **Half-blow display gate** (settles ledger contradiction 4,
    their item 2). Overlay 25 (their ovl_0580) entry 34 (0-based
    33) at 0x72AB1 prints the attacks figure only when the count is
@@ -1014,20 +1051,37 @@ entries are counted 0-based.
    prints and exits with code 3 (their CODE; the Borland strings
    "Divide error" / "Abnormal program termination" are in the EXE
    at 0x489A8).
-8. **Draw-y: terms reconciled, two open bits** (their item 6
-   tail). Preserver's formula -- draw y = ETAB y − OJFF word at
+8. **Draw-y: SETTLED 2026-12-22** (their item 6 tail + follow-up
+   item 2). Preserver's formula -- draw y = ETAB y − OJFF word at
    +4 − OJFF signed byte at +0x0A -- is OUR recorded draw-y
    (region-formats: `y - ojff.yoffset - zpos`) in offsets rather
    than field names: object-formats 3 maps +4 = yoffset and
-   +0x0A = zpos. Their NEW claim is the timing: the ETAB
-   placement's own byte-4 zpos nudge joins the draw y only after
-   an animation step, a move or a restore (verify-first;
-   region-render applies it unconditionally). darksunrus's note
-   (OJFF+4 + OJFF 0x0A, "ETAB byte 4 not used", cite 1DF3:1073)
-   does not parse as an absolute draw-y under either reading; our
-   probe at that cite (file 0xA843) shows the ETAB byte-4 word IS
-   read there (sign-extended, then an index/gate before the draw
-   call). The draw-site offset is asked in issue #66.
+   +0x0A = zpos. Their site cite settles everything: darksunrus's
+   "1DF3:1073" is file 0x243A3 (the 0x97D0 mirror base belongs to
+   segment 143D ONLY; other resident segments map as
+   0x5400 + (seg − 0x1000)*0x10 + offset -- our first probe at
+   0xA843 = 143D:1073 read the WRONG function; correcting our own
+   probe here). At the true site the build routine (0x243A3,
+   entry verified) computes x = ETAB@+0 − OJFF@+2 (0x243FB..24406)
+   and y = ETAB@+2 − OJFF word@+4 − OJFF signed byte@+0x0A with a
+   cbtw sign extension (0x2440D..24425), and COPIES the ETAB
+   byte-4 nudge to draw record +0x0D (0x24462..24469) without
+   using it in y. The nudge joins only via the recompute sites
+   317D:0070/00B5 (file 0x26C40/0x26C85: y = logical y − anchor −
+   drawrec+0x0D, no OJFF access), which fire for run-time
+   placements (0x2388A, call at 0x23967) and region restores
+   (0x68FA2) but NOT for a region's own two build paths
+   (0x23203 / 0x628BE) until something steps, moves or animates
+   the object. Preserver's correction to their own first wording:
+   run-time placement also gets the nudge at once. Corpus
+   consequence (our scan, 2026-12-22): 137 DS1 placements carry a
+   nonzero ETAB nudge across 15 regions; 93 are creature-priority
+   (5/6/7, animate on load so the recompute applies quickly), 44
+   are static (priority 0-4), of which 24 sit in their named
+   regions 8/14/42/45 (their table count: 25, region 8 included;
+   ours has zero region-8 statics -- one placement or one
+   priority band apart, asked). region-render's unconditional
+   nudge therefore diverges from the game for those statics only.
 9. **Region exits** (their item 9): offer accepted. Their count:
    52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
    every one a party teleport with its destination region -- the
@@ -1041,6 +1095,50 @@ entries are counted 0-based.
     16 = ReadBytes / 17 = Format / 18 = Pad, or Core/World order
     16 = Open / 17 = ShowsBlowCount / 18 = ShownBlows; asked which
     numbering they mean.
+11. **Preserver follow-up, 2026-12-22** (two more comments on
+    issue #66). Three corrections of their own, all
+    byte-confirmed by us: the acid two-site split (row 1 above);
+    the draw-y site (row 8 above, including the correction of
+    THEIR first "animation step, a move or a restore" wording --
+    run-time placement also gets the nudge at once); and their
+    0x801BD skill-pick cite accepted as one byte early (our
+    prologue note). The Arkana verdict table (rows 1-3, 5-13, 15-20
+    AGREE, row 14 unplaced) is folded into §3.8's header note and
+    rows 4/12/20 above; their row 9 carries the honest caveat that
+    "effect 0x2A is this protection" is their reading, not proven,
+    and row 13 holds for the two combat-index callers they checked
+    while the other calls pass handles. Their claim on "kept-bug
+    entries 16 to 18" (their own list's numbering; the printf
+    trio): the original's custom formatter at 0x5E09 REFUTES all
+    three -- %n consumes a near/far pointer at 0x6220 and prints
+    no 'n', the right-pad loop loads a literal space at 0x6216,
+    and the precision caps the string length at 0x60D3..0x60D8 --
+    all three byte-confirmed by us same day. Arkana's three
+    Format/Pad entries are therefore refuted at the bytes (they
+    were verify-first in the ledger report and never folded; now
+    settled the other way). Row 14 (multi-shot cancel, 0x1AE37 a
+    switch on targeting mode DS:11B8) needs a run of the original
+    per Preserver; our #18 runtime QA is the natural place.
+12. **The region-exit table** (their item 9, delivered as
+    ds1_conditional_region_exits.csv): 52 conditional exits with
+    region, box, MAS registration address (the id they recommend
+    using), handler, and destination; 48 fixed, rows 12/13/23/24
+    variable (script variables). CROSS-CHECKED 2026-12-22 against
+    our world dump + MAS disassembly: all headline counts exact
+    (52 = 45 boxes + 7 tiles; 39 distinct handlers; the 4
+    yes-rows are trigger ids 12/13/23/24); 16 sampled
+    registrations across 6 regions match instruction-for-
+    instruction; a programmatic sweep of all 52 rows finds every
+    claimed destination verbatim in its handler chunk as a party
+    tport (32766 first arg), including the LNUM[0..2] and
+    GNUM[120..122] variable forms in rows 12 and 23. SCOPE NOTE:
+    the table is a filtered subset of DS1's party-exit move
+    registrations, not the complete set (region 8 alone has three
+    registrations our dump shows that it omits -- our handler
+    offsets 80@0x0171, 80@0x0185, 210@0x0125 -- and some excluded
+    rows are intra-region moves); the "conditional" boundary is
+    undefined in the CSV, asked. Their further offer of the 38
+    unconditional exits stands.
 
 ## 4. SSI patch lineage
 

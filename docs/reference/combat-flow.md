@@ -211,6 +211,11 @@ apply_hit = ovr5 local 0x1b7a (file 0x5883a):
      hit: dmg = roll_dice(dice, sides, bonus) (local 0x1f92); difficulty_adjust if mode<=1
           backstab: dmg *= (thieflevel-1)/4 + 2, cap 5 (local 0x2904)
           apply_damage(target, dmg*2 passed via 0x5b8:0x20)    ; arg shl 1 at 0x1e50, halved inside: display parity
+          ; apply_damage signature (Preserver issue #66 follow-up, 2026-12-22):
+          ; 13 words from bp+6 -- two handles, spell id, damage kind, a FAR
+          ; POINTER TO THE ROLLED DAMAGE at +0x0E (the CALLER rolls), then
+          ; +0x12..+0x1E whose proven names are open (our acid read showed
+          ; words 2 and 8 at +0x16/+0x18)
           fire-shield: attacker != target and mode==1 and target holds
           effect 0x14 (query 0x598:0x20 = has_active_effect) -> re-apply
           the damage to the attacker with type 0x0202 (0x58B27..0x58B4A;
