@@ -58,8 +58,9 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
   destinations), 38/38 registrations and destinations matched,
   the unconditional boundary holds for every row, and the two
   tables share no registrations. Informational caveat recorded:
-  both tables' handlers share a preamble guard on an undocumented
-  GNAME[32] condition.
+  both tables' handlers share a preamble guard on GNAME[32] (the
+  GSTATE mode cell per gpl-vm.md; which mode values block the
+  exits is the open bit).
 
 ## The Preserver follow-up: acid split, draw-y settled, Arkana verdicts (2026-12-21)
 

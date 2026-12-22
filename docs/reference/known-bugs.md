@@ -1243,10 +1243,12 @@ entries are counted 0-based.
       GPL-80 is reachable solely from conditional-table
       handlers); zero (region, registration) overlaps between the
       two tables. Informational caveat: every exit entry in both
-      tables first calls a shared preamble whose guard aborts on
-      an undocumented GNAME[32] condition -- "unconditional"
-      reads as "no earlier conditional exit", not "no preamble
-      guard".
+      tables first calls a shared preamble whose guard aborts
+      unless GNAME[32] reads a particular way -- gpl-vm.md maps
+      GNAME[32] to the GSTATE mode cell, so the open bit is which
+      mode values these exit scripts treat as blocking, not the
+      cell's identity. "Unconditional" reads as "no earlier
+      conditional exit", not "no preamble guard".
 
 ## 4. SSI patch lineage
 
