@@ -71,7 +71,9 @@ OJFF@+2; y = ETAB@+2 − OJFF word@+4 − OJFF signed byte@+0x0A,
 cbtw-extended), and copies the ETAB placement's own byte-4 zpos
 nudge to draw record +0x0D WITHOUT using it in the base y. The
 nudge joins only through the recompute sites 317D:0070/00B5 (file
-0x26C40/0x26C85: y = logical y − anchor − drawrec+0x0D), which
+0x26C40/0x26C85: y = logical y − anchor − drawrec+0x0D; the
+runtime far-call immediates are 0x217D/0x1DF3 -- Preserver's cites
+are Ghidra-style segments, +0x1000), which
 run for run-time placements and region restores but NOT for a
 region's own two build paths (0x23203 / 0x628BE) until the object
 steps, moves or animates. Engine-vs-tool consequence: 137 DS1

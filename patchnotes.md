@@ -9,7 +9,7 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 - Preserver Engine answered on issue #66 with three corrections,
   the region-exit table, and a byte verdict table for the §3.8
   Arkana rows; every cite was re-verified against our own DS1
-  install the same day (18/18 byte reads agree).
+  install the same day (thirty-plus byte reads, all agreeing).
 - Acid: there are TWO sites. The every-turn burn (ovl_05a8 entry
   2, 0x781AB) tests the effect-1 bit, rolls 2d4 and calls
   apply_damage with spell id 0xFFFF (so it never triggers the
