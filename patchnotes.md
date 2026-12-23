@@ -4,6 +4,14 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## xmi2mid v0.1.2 (2026-12-23)
+
+- Raise `XmiError` with the offset for truncated `TIMB`, `RBRN`, meta,
+  SysEx, and channel events instead of a raw `struct.error`, an
+  `IndexError`, or a corrupt SMF track whose meta length exceeds its
+  data (#88). Remove the unreachable running-status branch in
+  `decode_evnt`.
+
 ## Preserver round 4: the exit-preamble guards pinned (2026-12-22)
 
 - Preserver answered the last open point (the exit-preamble's

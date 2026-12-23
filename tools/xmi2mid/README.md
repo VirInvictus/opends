@@ -53,5 +53,7 @@ as a sibling past the declared extent.
 All 83 DS1 sequence chunks (branch counts and patch counts match the
 RBRN dig's independent per-track table; PSEQ carries no TIMB) and
 the DS2 floppy set (zero branches, zero loops, matching the
-no-RBRN-in-DS2 finding). The synthetic-payload selftest needs no
+no-RBRN-in-DS2 finding). Truncated chunks and events raise `XmiError`
+with the byte offset, so one malformed input fails cleanly instead of
+writing a corrupt SMF track. The synthetic-payload selftest needs no
 game files and runs in CI.
