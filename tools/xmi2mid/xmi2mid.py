@@ -131,13 +131,35 @@ def parse_xmi(data: bytes, name: str) -> dict:
                         if len(sbody) != ssize:
                             raise XmiError(f"{name}: sequence chunk overruns")
                         if scid == b"TIMB":
+                            if len(sbody) < 2:
+                                raise XmiError(
+                                    f"{name}: TIMB at CAT+{ipos} truncated "
+                                    f"({len(sbody)} bytes)"
+                                )
                             count = struct.unpack_from("<H", sbody, 0)[0]
+                            if len(sbody) < 2 + 2 * count:
+                                raise XmiError(
+                                    f"{name}: TIMB at CAT+{ipos} "
+                                    f"declares {count} patches, "
+                                    f"{len(sbody)} bytes"
+                                )
                             timb = [
                                 struct.unpack_from("<BB", sbody, 2 + 2 * i)
                                 for i in range(count)
                             ]
                         elif scid == b"RBRN":
+                            if len(sbody) < 2:
+                                raise XmiError(
+                                    f"{name}: RBRN at CAT+{ipos} truncated "
+                                    f"({len(sbody)} bytes)"
+                                )
                             count = struct.unpack_from("<H", sbody, 0)[0]
+                            if len(sbody) < 2 + 6 * count:
+                                raise XmiError(
+                                    f"{name}: RBRN at CAT+{ipos} "
+                                    f"declares {count} branches, "
+                                    f"{len(sbody)} bytes"
+                                )
                             for i in range(count):
                                 bid, tick = struct.unpack_from("<HI", sbody, 2 + 6 * i)
                                 rbrn.append((bid, tick))
@@ -164,7 +186,6 @@ def decode_evnt(evnt: bytes, name: str) -> list[dict]:
     events: list[dict] = []
     pos = 0
     tick = 0
-    running_status: int | None = None
     while pos < len(evnt):
         # XMI delta: sum bytes < 0x80; the first >= 0x80 is status.
         delta = 0
@@ -178,11 +199,19 @@ def decode_evnt(evnt: bytes, name: str) -> list[dict]:
             # chunk after the EOT meta, and some streams simply stop.
             # End of stream is end of track, not an error.
             break
+        status_pos = pos
         status = evnt[pos]
         pos += 1
         if status == 0xFF:
+            if pos >= len(evnt):
+                raise XmiError(f"{name}: truncated meta event at {status_pos}")
             meta_type = evnt[pos]
             length, pos = _read_vlq(evnt, pos + 1)
+            if pos + length > len(evnt):
+                raise XmiError(
+                    f"{name}: meta event at {status_pos} declares "
+                    f"{length} bytes, {len(evnt) - pos} remain"
+                )
             meta_data = evnt[pos : pos + length]
             pos += length
             # Re-emit the standard SMF meta shape: type, VLQ length, data.
@@ -195,24 +224,15 @@ def decode_evnt(evnt: bytes, name: str) -> list[dict]:
                     "bytes": bytes([meta_type]) + bytes(len_buf) + meta_data,
                 }
             )
-            running_status = None
             if meta_type == 0x2F:
                 # End of track: stop here; anything after it in the
                 # chunk is padding (observed: trailing zero bytes).
                 break
             continue
-        if status < 0x80:
-            # Running status: reuse the previous channel status.
-            if running_status is None:
-                raise XmiError(
-                    f"{name}: running status with no prior status at {pos - 1}"
-                )
-            data_start = pos - 1
-            pos = data_start
-            status = running_status
-        running_status = status
         kind = status & 0xF0
         if kind == 0x90:  # note-on with XMI duration
+            if pos + 2 > len(evnt):
+                raise XmiError(f"{name}: truncated note-on at {status_pos}")
             note = evnt[pos]
             velocity = evnt[pos + 1]
             duration, pos2 = _read_vlq(evnt, pos + 2)
@@ -228,6 +248,10 @@ def decode_evnt(evnt: bytes, name: str) -> list[dict]:
                 }
             )
         elif kind in (0x80, 0xA0, 0xB0, 0xE0):
+            if pos + 2 > len(evnt):
+                raise XmiError(
+                    f"{name}: truncated channel event {status:#04x} at {status_pos}"
+                )
             b1, b2 = evnt[pos], evnt[pos + 1]
             pos += 2
             if kind == 0xB0 and b1 in XMIDI_CONTROLLERS:
@@ -244,17 +268,25 @@ def decode_evnt(evnt: bytes, name: str) -> list[dict]:
                     {"tick": tick, "status": status, "bytes": bytes([b1, b2])}
                 )
         elif kind in (0xC0, 0xD0):
+            if pos + 1 > len(evnt):
+                raise XmiError(
+                    f"{name}: truncated channel event {status:#04x} at {status_pos}"
+                )
             events.append({"tick": tick, "status": status, "bytes": bytes([evnt[pos]])})
             pos += 1
         elif status in (0xF0, 0xF7):  # sysex, standard VLQ length
             length, pos = _read_vlq(evnt, pos)
+            if pos + length > len(evnt):
+                raise XmiError(
+                    f"{name}: SysEx at {status_pos} declares "
+                    f"{length} bytes, {len(evnt) - pos} remain"
+                )
             events.append(
                 {"tick": tick, "status": status, "bytes": evnt[pos : pos + length]}
             )
             pos += length
-            running_status = None
         else:
-            raise XmiError(f"{name}: unsupported status {status:#04x} at {pos - 1}")
+            raise XmiError(f"{name}: unsupported status {status:#04x} at {status_pos}")
     return events
 
 
@@ -476,6 +508,26 @@ def selftest() -> int:
     check_smf(note + eot, note_events + b"\x00" + eot, 30)
     check_smf(note + b"\x28" + eot, note_events + b"\x0a" + eot, 40)
     check_smf(note, note_events + b"\x00" + eot, 30)
+
+    # Truncated chunks and events must raise XmiError, not struct.error,
+    # IndexError, or a corrupt SMF track whose meta length exceeds its data.
+    def check_xmi_error(label: str, data: bytes) -> None:
+        try:
+            convert(data, label)
+        except XmiError:
+            return
+        raise AssertionError(f"{label}: expected XmiError")
+
+    check_xmi_error("timb-trunc", fixture(b"", timb=b"\x01"))
+    check_xmi_error(
+        "rbrn-trunc",
+        fixture(b"", rbrn=struct.pack("<H", 2) + struct.pack("<HI", 1, 10)),
+    )
+    check_xmi_error("meta-trunc", fixture(bytes.fromhex("ff 03 0a 61 62 63")))
+    check_xmi_error("sysex-trunc", fixture(bytes.fromhex("f0 05 01 02")))
+    check_xmi_error("noteon-trunc", fixture(bytes.fromhex("90 3c")))
+    check_xmi_error("channel-trunc", fixture(bytes.fromhex("b0 78")))
+    check_xmi_error("program-trunc", fixture(bytes.fromhex("c0")))
 
     with TemporaryDirectory() as scratch:
         root = Path(scratch)
