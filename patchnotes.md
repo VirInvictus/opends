@@ -11,6 +11,11 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
   `IndexError`, or a corrupt SMF track whose meta length exceeds its
   data (#88). Remove the unreachable running-status branch in
   `decode_evnt`.
+- Credit: @Beehtrix, for the fix and the truncation fixtures, the
+  repo's first outside contribution (#110). Maintainer pass on the
+  release commit: TIMB/RBRN error offsets are CAT-body coordinates
+  (matching the FORM XMID overrun message), plus the count-mismatch
+  and bare-0xFF fixtures.
 
 ## Preserver round 4: the exit-preamble guards pinned (2026-12-22)
 
