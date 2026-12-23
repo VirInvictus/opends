@@ -128,18 +128,21 @@ def parse_xmi(data: bytes, name: str) -> dict:
                         scid = ibody[ipos : ipos + 4]
                         ssize = struct.unpack_from(">I", ibody, ipos + 4)[0]
                         sbody = ibody[ipos + 8 : ipos + 8 + ssize]
+                        # Error offsets below are CAT-body coordinates,
+                        # matching the FORM XMID overrun message above.
+                        cat_pos = inner + 8 + ipos
                         if len(sbody) != ssize:
                             raise XmiError(f"{name}: sequence chunk overruns")
                         if scid == b"TIMB":
                             if len(sbody) < 2:
                                 raise XmiError(
-                                    f"{name}: TIMB at CAT+{ipos} truncated "
+                                    f"{name}: TIMB at CAT+{cat_pos} truncated "
                                     f"({len(sbody)} bytes)"
                                 )
                             count = struct.unpack_from("<H", sbody, 0)[0]
                             if len(sbody) < 2 + 2 * count:
                                 raise XmiError(
-                                    f"{name}: TIMB at CAT+{ipos} "
+                                    f"{name}: TIMB at CAT+{cat_pos} "
                                     f"declares {count} patches, "
                                     f"{len(sbody)} bytes"
                                 )
@@ -150,13 +153,13 @@ def parse_xmi(data: bytes, name: str) -> dict:
                         elif scid == b"RBRN":
                             if len(sbody) < 2:
                                 raise XmiError(
-                                    f"{name}: RBRN at CAT+{ipos} truncated "
+                                    f"{name}: RBRN at CAT+{cat_pos} truncated "
                                     f"({len(sbody)} bytes)"
                                 )
                             count = struct.unpack_from("<H", sbody, 0)[0]
                             if len(sbody) < 2 + 6 * count:
                                 raise XmiError(
-                                    f"{name}: RBRN at CAT+{ipos} "
+                                    f"{name}: RBRN at CAT+{cat_pos} "
                                     f"declares {count} branches, "
                                     f"{len(sbody)} bytes"
                                 )
@@ -520,10 +523,15 @@ def selftest() -> int:
 
     check_xmi_error("timb-trunc", fixture(b"", timb=b"\x01"))
     check_xmi_error(
+        "timb-count-trunc",
+        fixture(b"", timb=struct.pack("<H", 2) + bytes([20, 0])),
+    )
+    check_xmi_error(
         "rbrn-trunc",
         fixture(b"", rbrn=struct.pack("<H", 2) + struct.pack("<HI", 1, 10)),
     )
     check_xmi_error("meta-trunc", fixture(bytes.fromhex("ff 03 0a 61 62 63")))
+    check_xmi_error("meta-type-trunc", fixture(bytes.fromhex("00 ff")))
     check_xmi_error("sysex-trunc", fixture(bytes.fromhex("f0 05 01 02")))
     check_xmi_error("noteon-trunc", fixture(bytes.fromhex("90 3c")))
     check_xmi_error("channel-trunc", fixture(bytes.fromhex("b0 78")))
