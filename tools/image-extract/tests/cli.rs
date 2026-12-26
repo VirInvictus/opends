@@ -1,0 +1,117 @@
+//! The two binaries end to end on a synthetic GFF.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use gff_edit::{FourCC, GffBuilder};
+use image_extract::{Bitmap, Frame, FrameType, RowOrder, encode_bitmap_rle_in};
+
+const BMP: FourCC = FourCC(*b"BMP ");
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Frames that differ by content, with distinct top and bottom rows.
+fn frames(count: u8) -> Vec<Frame> {
+    (0..count)
+        .map(|i| Frame {
+            width: 4,
+            height: 2,
+            frame_type: FrameType::Ds1Rle,
+            indices: vec![i + 1, i + 1, i + 1, i + 1, 100, 101, 102, 103],
+        })
+        .collect()
+}
+
+fn write_gff(path: &Path, count: u8) {
+    let chunk = encode_bitmap_rle_in(&frames(count), RowOrder::TopDown).unwrap();
+    let mut builder = GffBuilder::new();
+    builder.add_chunk(BMP, 1, chunk);
+    builder.add_chunk(FourCC(*b"PAL "), 1, vec![7u8; 768]);
+    std::fs::write(path, builder.build().unwrap()).unwrap();
+}
+
+fn run(bin: &str, args: &[&str]) -> Output {
+    Command::new(bin).args(args).output().unwrap()
+}
+
+fn extract(args: &[&str]) -> Output {
+    run(env!("CARGO_BIN_EXE_image-extract"), args)
+}
+
+fn pack(args: &[&str]) -> Output {
+    run(env!("CARGO_BIN_EXE_image-pack"), args)
+}
+
+#[test]
+fn twelve_frames_round_trip_in_order_and_old_frames_go() {
+    let dir = scratch("frames-round-trip");
+    let gff = dir.join("a.gff");
+    let out = dir.join("frames");
+    let (gff_s, out_s) = (gff.to_str().unwrap(), out.to_str().unwrap());
+    let chunk = dir.join("chunk.bin");
+    // The second, shorter run must not keep the first one's frames.
+    for count in [12, 11, 3] {
+        write_gff(&gff, count);
+        let ran = extract(&[gff_s, "--id", "1", "--frames-all", "-o", out_s]);
+        assert!(ran.status.success(), "{ran:?}");
+        let ran = pack(&["--frames-dir", out_s, "-o", chunk.to_str().unwrap()]);
+        assert!(ran.status.success(), "{ran:?}");
+        let bytes = std::fs::read(&chunk).unwrap();
+        let bmp = Bitmap::from_bytes(&bytes).unwrap();
+        let got: Vec<Vec<u8>> = (0..bmp.frame_count as usize)
+            .map(|i| bmp.decode_frame_in(i, RowOrder::TopDown).unwrap().indices)
+            .collect();
+        let want: Vec<Vec<u8>> = frames(count).into_iter().map(|f| f.indices).collect();
+        assert_eq!(got, want, "{count} frames");
+    }
+}
+
+#[test]
+fn pack_kind_is_normalised_or_refused() {
+    let dir = scratch("pack-kind");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 1);
+    let png = dir.join("a.png");
+    let png_s = png.to_str().unwrap();
+    assert!(
+        extract(&[gff.to_str().unwrap(), "--id", "1", "-o", png_s])
+            .status
+            .success()
+    );
+    let reference = pack(&[png_s, "--kind", "BMP"]);
+    assert!(reference.status.success());
+    for kind in ["bmp", "icon", "Port", "BMP "] {
+        let ran = pack(&[png_s, "--kind", kind]);
+        assert_eq!(ran.stdout, reference.stdout, "--kind {kind} is top-down");
+    }
+    assert_ne!(pack(&[png_s, "--kind", "tile"]).stdout, reference.stdout);
+    for kind in ["GPL", "XXXX", "B", "BITMAP", ""] {
+        let ran = pack(&[png_s, "--kind", kind]);
+        assert!(!ran.status.success() && ran.stdout.is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
+fn bad_flag_combinations_stop_before_writing() {
+    let dir = scratch("flags");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 2);
+    let out = dir.join("out");
+    let base = [gff.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    for extra in [
+        &["--id", "1", "--frames-all", "--gif", "--gif-fps", "0"][..],
+        &["--all", "--frames-all"],
+        &["--all", "--frames-all", "--gif"],
+        &["--all", "--id", "1"],
+        &["--all", "--frame", "1"],
+    ] {
+        let ran = extract(&[&base[..], extra].concat());
+        assert_eq!(ran.status.code(), Some(2), "{extra:?}");
+        assert!(!out.exists(), "{extra:?} wrote something");
+    }
+}

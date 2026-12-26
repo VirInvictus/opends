@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
-use image_extract::{Bitmap, Frame, Palette, RowOrder, composite_horizontal_strip, write_png};
+use image_extract::gif::{assemble_gif, remove_stale_frames};
+use image_extract::{
+    Bitmap, Frame, Palette, RowOrder, composite_horizontal_strip, is_bitmap_kind, write_png,
+};
 
 #[derive(Parser)]
 #[command(
@@ -42,7 +45,7 @@ struct Cli {
     gif: bool,
     /// With `--gif`: target frame rate in frames per second.
     /// Default: 8.
-    #[arg(long = "gif-fps", requires = "gif", default_value_t = 8)]
+    #[arg(long = "gif-fps", requires = "gif", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..))]
     gif_fps: u32,
     /// Composite every frame into a single horizontal-strip
     /// PNG and emit `<name>-spritesheet.png`. Single-chunk
@@ -61,8 +64,9 @@ struct Cli {
     /// Extract every `BMP `, `PORT`, and `ICON` chunk; write
     /// each frame as `<kind>-<id>-<frame>.png` under `<output>`.
     /// With `--spritesheet`, writes one `<kind>-<id>-spritesheet
-    /// .png` per chunk instead. Requires `-o <dir>`.
-    #[arg(long, requires = "output")]
+    /// .png` per chunk instead. Requires `-o <dir>`. Conflicts with
+    /// the flags that pick or animate a single chunk.
+    #[arg(long, requires = "output", conflicts_with_all = ["id", "frame", "frames_all", "gif"])]
     all: bool,
     /// Output path. Single-frame mode: a file. `--all`,
     /// `--frames-all`, or `--spritesheet --all` modes: a
@@ -88,7 +92,7 @@ fn main() -> Result<()> {
         let mut frames_skipped = 0usize;
         let mut sheets_written = 0usize;
         for c in gff.chunks() {
-            if !is_bitmap_kind(c.kind) {
+            if !is_bitmap_kind(c.kind.as_bytes()) {
                 continue;
             }
             let bytes = gff.read_chunk(c);
@@ -116,11 +120,7 @@ fn main() -> Result<()> {
                         continue;
                     }
                 };
-                let name = format!(
-                    "{}-{}-spritesheet.png",
-                    String::from_utf8_lossy(c.kind.as_bytes()).trim_end(),
-                    c.id
-                );
+                let name = format!("{}-{}-spritesheet.png", c.kind.filename_stem(), c.id);
                 let path = out_dir.join(&name);
                 if let Err(e) = write_png(&path, &strip, &palette) {
                     eprintln!("warn: {} write failed: {}", path.display(), e);
@@ -135,12 +135,7 @@ fn main() -> Result<()> {
                 let order = RowOrder::for_chunk_kind(c.kind.as_bytes());
                 match bmp.decode_frame_in(frame_id, order) {
                     Ok(frame) => {
-                        let name = format!(
-                            "{}-{}-{}.png",
-                            String::from_utf8_lossy(c.kind.as_bytes()).trim_end(),
-                            c.id,
-                            frame_id
-                        );
+                        let name = format!("{}-{}-{}.png", c.kind.filename_stem(), c.id, frame_id);
                         let path = out_dir.join(&name);
                         if let Err(e) = write_png(&path, &frame, &palette) {
                             eprintln!("warn: {} write failed: {}", path.display(), e);
@@ -176,7 +171,7 @@ fn main() -> Result<()> {
     let id = cli
         .id
         .ok_or_else(|| anyhow!("--id is required (or pass --all)"))?;
-    let kind = parse_fourcc(&cli.kind)?;
+    let kind = FourCC::parse_padded(&cli.kind)?;
     let bytes = gff
         .read(kind, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", kind, id, cli.file.display()))?;
@@ -196,11 +191,7 @@ fn main() -> Result<()> {
         let strip = composite_horizontal_strip(&frames)
             .ok_or_else(|| anyhow!("spritesheet composite returned empty"))?;
         let out = cli.output.unwrap_or_else(|| {
-            PathBuf::from(format!(
-                "{}-{}-spritesheet.png",
-                String::from_utf8_lossy(kind.as_bytes()).trim_end(),
-                id
-            ))
+            PathBuf::from(format!("{}-{}-spritesheet.png", kind.filename_stem(), id))
         });
         write_png(&out, &strip, &palette).with_context(|| format!("writing {}", out.display()))?;
         eprintln!(
@@ -220,6 +211,9 @@ fn main() -> Result<()> {
             .ok_or_else(|| anyhow!("--frames-all requires -o <dir>"))?;
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
+        let stem = format!("{}-{}", kind.filename_stem(), id);
+        remove_stale_frames(&out_dir, &stem)
+            .with_context(|| format!("clearing old frames in {}", out_dir.display()))?;
         let mut written = 0usize;
         let mut skipped = 0usize;
         let order = RowOrder::for_chunk_kind(kind.as_bytes());
@@ -229,12 +223,7 @@ fn main() -> Result<()> {
         {
             match result {
                 Ok(frame) => {
-                    let name = format!(
-                        "{}-{}-frame-{}.png",
-                        String::from_utf8_lossy(kind.as_bytes()).trim_end(),
-                        id,
-                        frame_id
-                    );
+                    let name = format!("{stem}-frame-{frame_id}.png");
                     let path = out_dir.join(&name);
                     if let Err(e) = write_png(&path, &frame, &palette) {
                         eprintln!("warn: {} write failed: {}", path.display(), e);
@@ -258,12 +247,13 @@ fn main() -> Result<()> {
         );
         if cli.gif {
             if written > 1 {
-                let stem = format!(
-                    "{}-{}",
-                    String::from_utf8_lossy(kind.as_bytes()).trim_end(),
-                    id
+                let gif = out_dir.join(format!("{stem}.gif"));
+                let size = assemble_gif(&out_dir, &stem, &gif, cli.gif_fps)?;
+                eprintln!(
+                    "wrote animated GIF to {} ({size} bytes, {} fps)",
+                    gif.display(),
+                    cli.gif_fps
                 );
-                assemble_gif(&out_dir, &stem, cli.gif_fps)?;
             } else {
                 eprintln!("warn: --gif needs at least 2 decodable frames; skipping");
             }
@@ -275,12 +265,7 @@ fn main() -> Result<()> {
         .decode_frame_in(cli.frame, RowOrder::for_chunk_kind(kind.as_bytes()))
         .with_context(|| format!("decoding frame {} of {} {}", cli.frame, kind, id))?;
     let out = cli.output.unwrap_or_else(|| {
-        PathBuf::from(format!(
-            "{}-{}-{}.png",
-            String::from_utf8_lossy(kind.as_bytes()).trim_end(),
-            id,
-            cli.frame
-        ))
+        PathBuf::from(format!("{}-{}-{}.png", kind.filename_stem(), id, cli.frame))
     });
     write_png(&out, &frame, &palette).with_context(|| format!("writing {}", out.display()))?;
     eprintln!(
@@ -291,89 +276,6 @@ fn main() -> Result<()> {
         frame.frame_type
     );
     Ok(())
-}
-
-/// Bundle the `<stem>-frame-<N>.png` sequence in `frames_dir` into
-/// a single animated GIF at `frames_dir/<stem>.gif`. Shells to
-/// ffmpeg; the palette pre-pass gives noticeably better colour
-/// fidelity on pixel art than the single-pass default (the same
-/// two-pass approach `region-render --gif` uses).
-fn assemble_gif(frames_dir: &std::path::Path, stem: &str, fps: u32) -> Result<()> {
-    let ffmpeg = which::find("ffmpeg").ok_or_else(|| {
-        anyhow!("--gif requires `ffmpeg` on $PATH. Install via `dnf install ffmpeg`.")
-    })?;
-    let frame_pattern = frames_dir.join(format!("{stem}-frame-%d.png"));
-    // Park the palette in $TMPDIR so ffmpeg's image2 demuxer
-    // doesn't try to read it as part of the frame sequence.
-    let palette_path = std::env::temp_dir().join(format!(
-        "image-extract-palette-{}-{}.png",
-        stem,
-        std::process::id(),
-    ));
-
-    let pal_out = std::process::Command::new(&ffmpeg)
-        .args(["-y", "-loglevel", "error", "-framerate"])
-        .arg(fps.to_string())
-        .args(["-i"])
-        .arg(&frame_pattern)
-        .args(["-vf", "palettegen=stats_mode=diff"])
-        .arg(&palette_path)
-        .output()
-        .with_context(|| format!("running {}", ffmpeg.display()))?;
-    if !pal_out.status.success() {
-        return Err(anyhow!(
-            "ffmpeg palettegen failed (exit {}): {}",
-            pal_out.status,
-            String::from_utf8_lossy(&pal_out.stderr),
-        ));
-    }
-
-    let out_path = frames_dir.join(format!("{stem}.gif"));
-    let enc_out = std::process::Command::new(&ffmpeg)
-        .args(["-y", "-loglevel", "error", "-framerate"])
-        .arg(fps.to_string())
-        .args(["-i"])
-        .arg(&frame_pattern)
-        .args(["-i"])
-        .arg(&palette_path)
-        .args(["-filter_complex", "[0:v][1:v]paletteuse=dither=none"])
-        .arg(&out_path)
-        .output()
-        .with_context(|| format!("running {}", ffmpeg.display()))?;
-    let status = enc_out.status;
-    if !status.success() {
-        return Err(anyhow!(
-            "ffmpeg paletteuse failed (exit {}): {}",
-            status,
-            String::from_utf8_lossy(&enc_out.stderr),
-        ));
-    }
-    let _ = std::fs::remove_file(&palette_path);
-    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
-    eprintln!(
-        "wrote animated GIF to {} ({} bytes, {fps} fps)",
-        out_path.display(),
-        size
-    );
-    Ok(())
-}
-
-mod which {
-    use std::path::PathBuf;
-
-    /// Stdlib-only $PATH lookup; mirrors `shutil.which`. Same
-    /// private-module approach as region-render, so the binary
-    /// needs no extra crate for one function.
-    pub fn find(name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        for dir in std::env::split_paths(&path) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
-    }
 }
 
 /// Decode every frame with the chunk kind's row order; emit a warn
@@ -402,25 +304,8 @@ fn decode_all_or_warn(bmp: &Bitmap<'_>, kind: FourCC, id: i32) -> (Vec<Frame>, u
     (frames, skipped)
 }
 
-fn parse_fourcc(s: &str) -> Result<FourCC> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 || bytes.len() > 4 {
-        return Err(anyhow!("FOURCC must be 3 or 4 characters: {s:?}"));
-    }
-    let mut padded = [b' '; 4];
-    padded[..bytes.len()].copy_from_slice(bytes);
-    Ok(FourCC::new(padded))
-}
-
-fn is_bitmap_kind(kind: FourCC) -> bool {
-    matches!(
-        kind.as_bytes(),
-        b"BMP " | b"PORT" | b"ICON" | b"BMAP" | b"OMAP" | b"TILE"
-    )
-}
-
 fn load_palette(gff: &Gff, kind: &str, id: Option<i32>) -> Result<Palette> {
-    let primary = parse_fourcc(kind)?;
+    let primary = FourCC::parse_padded(kind)?;
     let cpal = FourCC::new(*b"CPAL");
     let candidates: Vec<&gff_edit::ChunkRef> = gff
         .chunks()

@@ -92,8 +92,20 @@ pub enum CarveError {
         file_start: u64,
         header_size: u64,
     },
-    #[error("file length {len} does not fit the MZ page fields (max 33554431)")]
+    #[error("file length {len} does not fit the MZ page fields (max 33553920)")]
     TooLarge { len: u64 },
+    #[error("input is {len} bytes, too short for its MZ header ({need} bytes)")]
+    HeaderTruncated { len: u64, need: u64 },
+    #[error(
+        "module {module}: map offset 0x{offset:x} is outside the program image \
+         0x{header_size:x}..0x{len:x}"
+    )]
+    OffsetOutsideImage {
+        module: usize,
+        offset: u64,
+        header_size: u64,
+        len: u64,
+    },
     #[error(
         "segtab has {have} records but fbov.segnum says {want}; the map JSON \
              predates ovr-map 0.4.0 or is inconsistent"
@@ -224,11 +236,34 @@ fn write_u16(data: &mut [u8], pos: u64, value: u16) {
     data[pos as usize + 1] = bytes[1];
 }
 
+/// Length of the fixed MZ header, through `e_ovno`.
+const MZ_HEADER_LEN: u64 = 28;
+
 /// Apply the flatten transform. `pristine` must be the untouched image the
 /// map was generated from; the map's file offsets index into it directly.
 pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved, CarveError> {
     let header_size = map.mz.header_size;
     let len = pristine.len() as u64;
+    let need = header_size.max(MZ_HEADER_LEN);
+    if len < need {
+        return Err(CarveError::HeaderTruncated { len, need });
+    }
+    // e_cblp = bytes on the last page (0 means the page is full); e_cp = pages.
+    // Checked first: it also keeps every offset below inside a u32.
+    let e_cblp = (len % 512) as u16;
+    let e_cp = u16::try_from(len.div_ceil(512)).map_err(|_| CarveError::TooLarge { len })?;
+    // Map offset -> offset past the MZ header, refusing any outside the image.
+    let past_header = |module: usize, offset: u64| {
+        if offset < header_size || offset > len {
+            return Err(CarveError::OffsetOutsideImage {
+                module,
+                offset,
+                header_size,
+                len,
+            });
+        }
+        Ok((offset - header_size) as u32)
+    };
     if map.mz.image_end >= len {
         return Err(CarveError::AlreadyFlat {
             image_end: map.mz.image_end,
@@ -259,7 +294,8 @@ pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved,
                 len,
             });
         }
-        if !(module.file_start - header_size).is_multiple_of(16) {
+        let module_base = past_header(module.index, module.file_start)?;
+        if !module_base.is_multiple_of(16) {
             return Err(CarveError::UnalignedPayload {
                 module: module.index,
                 file_start: module.file_start,
@@ -272,12 +308,17 @@ pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved,
                 raw: module.relocation_count,
             });
         }
-        let table = module.file_start + module.size;
-        if table + module.relocation_count > len {
-            return Err(CarveError::TablePastEof {
+        let table = module
+            .file_start
+            .checked_add(module.size)
+            .filter(|table| {
+                table
+                    .checked_add(module.relocation_count)
+                    .is_some_and(|end| end <= len)
+            })
+            .ok_or(CarveError::TablePastEof {
                 module: module.index,
-            });
-        }
+            })?;
 
         let count = module.relocation_count / 2;
         for i in 0..count {
@@ -327,7 +368,6 @@ pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved,
         }
         stats.per_module.push((module.index, count));
 
-        let module_base = (module.file_start - header_size) as u32;
         let segment = u16::try_from(load_segment as u32 + module_base / 16).map_err(|_| {
             CarveError::RelocOverflow {
                 module: module.index,
@@ -340,12 +380,14 @@ pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved,
         let entries = module
             .entries
             .iter()
-            .map(|e| EntryMapping {
-                offset: e.entry_offset,
-                file_offset: e.file_offset,
-                linear: (load_segment as u32) * 16 + (e.file_offset - header_size) as u32,
+            .map(|e| {
+                Ok(EntryMapping {
+                    offset: e.entry_offset,
+                    file_offset: e.file_offset,
+                    linear: (load_segment as u32) * 16 + past_header(module.index, e.file_offset)?,
+                })
             })
-            .collect();
+            .collect::<Result<_, CarveError>>()?;
         modules.push(ModuleMapping {
             index: module.index,
             file_start: module.file_start,
@@ -356,14 +398,6 @@ pub fn carve(pristine: &[u8], map: &OvrMap, load_segment: u16) -> Result<Carved,
         });
     }
 
-    // e_cblp = bytes on the last page (0 means the page is full); e_cp = pages.
-    let (e_cblp, e_cp) = if len.is_multiple_of(512) {
-        (0u64, len / 512)
-    } else {
-        (len % 512, len / 512 + 1)
-    };
-    let e_cblp = u16::try_from(e_cblp).map_err(|_| CarveError::TooLarge { len })?;
-    let e_cp = u16::try_from(e_cp).map_err(|_| CarveError::TooLarge { len })?;
     write_u16(&mut out, 2, e_cblp);
     write_u16(&mut out, 4, e_cp);
 

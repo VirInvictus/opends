@@ -32,11 +32,11 @@
 //! for the layout this implements, ported from
 //! `dsun_music/region-tool/RegionTool.java` (MIT, attributed).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gff_edit::{FourCC, Gff};
-use image_extract::{Bitmap, ImageError, Palette};
+use image_extract::{Bitmap, ImageError, Palette, RowOrder};
 use thiserror::Error;
 
 /// Tiles across the region grid (`RegionTool.java:167`).
@@ -74,6 +74,10 @@ pub enum RegionError {
     MissingMap,
     #[error("RMAP/MAP chunk has wrong length: expected {expected}, got {actual}")]
     BadMapLength { expected: usize, actual: usize },
+    #[error("GMAP chunk has wrong length: expected {expected}, got {actual}")]
+    BadGmapLength { expected: usize, actual: usize },
+    #[error("map chunk id {0} is too large to be a region number")]
+    RegionNumber(i32),
     #[error("no inline PAL/CPAL chunk in region GFF; supply one via --palette")]
     MissingPalette,
     #[error("decoding inline palette: {0}")]
@@ -172,6 +176,14 @@ pub struct EntityRecord {
     pub y_offset: i8,
     pub mirrored: bool,
     pub ojff_number: i16,
+}
+
+impl EntityRecord {
+    /// The `OJFF` id: the sign of `ojff_number` is not part of it
+    /// (`RegionTool.java`: `ojffNumber < 0 ? -ojffNumber : ojffNumber`).
+    pub fn ojff_id(&self) -> i32 {
+        i32::from(self.ojff_number).abs()
+    }
 }
 
 /// Slot count of the engine's VGA colour-cycle table
@@ -309,35 +321,6 @@ struct WallSprite {
     y_offset: i16,
 }
 
-impl WallSprite {
-    /// Flip the pixel rows top-to-bottom in place.
-    ///
-    /// Used for entity sprites only. The libgff/image-extract
-    /// pipeline produces ICON / WALL / TILE chunks correctly
-    /// oriented (the libgff `create_ds1_rgba` flip is right for
-    /// DS1_RLE, and PLNR / PLAN's no-flip is right for tiles),
-    /// but entity sprites in BOTH SEGOBJEX (DS1) and OBJEX (DS2)
-    /// come out vertically inverted relative to how the engine
-    /// renders them. One extra row flip at load time fixes them
-    /// without disturbing the other consumers of image-extract.
-    /// Verified by Brandon against the in-game rendering of DS1
-    /// outdoor + DS2 dungeon regions.
-    fn flip_vertical(&mut self) {
-        let w = self.width as usize;
-        let h = self.height as usize;
-        for y in 0..h / 2 {
-            let top_start = y * w;
-            let bot_start = (h - 1 - y) * w;
-            // Two non-overlapping rows; safe to swap via a
-            // temporary buffer.
-            let mut tmp = vec![0u8; w];
-            tmp.copy_from_slice(&self.pixels[top_start..top_start + w]);
-            self.pixels.copy_within(bot_start..bot_start + w, top_start);
-            self.pixels[bot_start..bot_start + w].copy_from_slice(&tmp);
-        }
-    }
-}
-
 /// Reason a `TILE` chunk couldn't be turned into a 16x16 tile.
 #[derive(Debug, Clone)]
 pub struct TileDecodeFailure {
@@ -369,6 +352,22 @@ impl RegionMap {
             });
         }
         let gmap = read_first(gff, GMAP_KIND).map(|b| b.to_vec());
+        if let Some(actual) = gmap.as_ref().map(Vec::len)
+            && actual != REGION_MAP_BYTES
+        {
+            return Err(RegionError::BadGmapLength {
+                expected: REGION_MAP_BYTES,
+                actual,
+            });
+        }
+        // Checked once here so the wall id math below cannot overflow.
+        if region_number
+            .checked_mul(100)
+            .and_then(|base| base.checked_add(GMAP_WALL_INDEX_MASK as i32))
+            .is_none()
+        {
+            return Err(RegionError::RegionNumber(region_number));
+        }
         let entities: Vec<EntityRecord> = read_first(gff, ETAB_KIND)
             .map(parse_etab)
             .unwrap_or_default();
@@ -397,7 +396,7 @@ impl RegionMap {
         }
 
         // Summarise misses up front so the caller can report them.
-        let mut missing_set: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+        let mut missing_set: BTreeSet<i32> = BTreeSet::new();
         let mut missing_bytes = 0u32;
         for &b in map_bytes.iter() {
             let id = b as i32;
@@ -457,68 +456,59 @@ impl RegionMap {
     /// 2,419 BMP). DS2 entity art lives in `OBJEX.GFF` (4,479
     /// OJFF + 3,727 BMP).
     pub fn with_entities_from(&mut self, entities_gff: &Gff) -> Result<()> {
+        self.load_entities(entities_gff, |region, id, bytes, x_offset, y_offset| {
+            let mut sprite = decode_sprite(id, bytes, ENTITY_ROWS)?;
+            sprite.x_offset = x_offset;
+            sprite.y_offset = y_offset;
+            region.entity_sprites.insert(id, sprite);
+            Ok(())
+        });
+        Ok(())
+    }
+
+    /// Resolve every `OJFF` id in `ETAB` to its bitmap chunk and hand
+    /// `(id, bitmap bytes, x offset, y offset)` to `store`. Whatever
+    /// does not resolve or decode is recorded, not fatal.
+    fn load_entities(
+        &mut self,
+        entities_gff: &Gff,
+        mut store: impl FnMut(
+            &mut Self,
+            i32,
+            &[u8],
+            i16,
+            i16,
+        ) -> std::result::Result<(), TileDecodeFailure>,
+    ) {
         if self.entities.is_empty() {
-            return Ok(());
+            return;
         }
-        let mut needed: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
-        for ent in &self.entities {
-            // The Java tool uses `ojffNumber < 0 ? -ojffNumber :
-            // ojffNumber`; mirror that.
-            let id = if ent.ojff_number < 0 {
-                -(ent.ojff_number as i32)
-            } else {
-                ent.ojff_number as i32
-            };
-            needed.insert(id);
-        }
-        let mut missing: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+        let needed: BTreeSet<i32> = self.entities.iter().map(EntityRecord::ojff_id).collect();
+        let mut missing = Vec::new();
         for ojff_id in needed {
-            let Some(ojff_chunk) = entities_gff.find(OJFF_KIND, ojff_id) else {
-                missing.insert(ojff_id);
+            let Some(ojff_bytes) = entities_gff.read(OJFF_KIND, ojff_id) else {
+                missing.push(ojff_id);
                 continue;
             };
-            let ojff_bytes = entities_gff.read_chunk(ojff_chunk);
-            let Some((bmp_number, x_off, y_off)) = parse_ojff(ojff_bytes) else {
+            let result = match parse_ojff(ojff_bytes) {
+                None => Err(format!("OJFF too short ({} bytes)", ojff_bytes.len())),
+                Some((bmp_number, x_off, y_off)) => {
+                    match entities_gff.read(BMP_KIND, bmp_number as i32) {
+                        None => Err(format!("BMP id {bmp_number} not in entities GFF")),
+                        Some(bytes) => store(self, ojff_id, bytes, x_off, y_off)
+                            .map_err(|f| format!("BMP id {bmp_number}: {}", f.reason)),
+                    }
+                }
+            };
+            if let Err(reason) = result {
                 self.entity_decode_failures.push(TileDecodeFailure {
                     tile_id: ojff_id,
-                    reason: format!("OJFF too short ({} bytes)", ojff_bytes.len()),
+                    reason,
                 });
-                missing.insert(ojff_id);
-                continue;
-            };
-            let Some(bmp_chunk) = entities_gff.find(BMP_KIND, bmp_number as i32) else {
-                self.entity_decode_failures.push(TileDecodeFailure {
-                    tile_id: ojff_id,
-                    reason: format!("BMP id {bmp_number} not in entities GFF"),
-                });
-                missing.insert(ojff_id);
-                continue;
-            };
-            let bmp_bytes = entities_gff.read_chunk(bmp_chunk);
-            match decode_wall(ojff_id, bmp_bytes) {
-                Ok(mut sprite) => {
-                    // Reuse WallSprite shape, but stash the
-                    // x/y offsets in two unused bits by
-                    // smuggling through a side table. Simpler:
-                    // expand WallSprite to carry offsets too.
-                    sprite.x_offset = x_off;
-                    sprite.y_offset = y_off;
-                    // Entity sprites in SEGOBJEX (DS1) and
-                    // OBJEX (DS2) come out vertically inverted
-                    // relative to in-game rendering; flip them
-                    // here. Walls / tiles / ICON are unaffected.
-                    sprite.flip_vertical();
-                    self.entity_sprites.insert(ojff_id, sprite);
-                }
-                Err(mut failure) => {
-                    failure.reason = format!("BMP id {bmp_number}: {}", failure.reason);
-                    self.entity_decode_failures.push(failure);
-                    missing.insert(ojff_id);
-                }
+                missing.push(ojff_id);
             }
         }
-        self.missing_entity_ids = missing.into_iter().collect();
-        Ok(())
+        self.missing_entity_ids = missing;
     }
 
     /// Like [`with_entities_from`] but decodes *every* frame of
@@ -544,66 +534,11 @@ impl RegionMap {
     /// [`entity_sprites`]: RegionMap::entity_sprites
     /// [`render_indexed_frame`]: RegionMap::render_indexed_frame
     pub fn with_animated_entities_from(&mut self, entities_gff: &Gff) -> Result<()> {
-        if self.entities.is_empty() {
-            return Ok(());
-        }
-        let mut needed: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
-        for ent in &self.entities {
-            let id = if ent.ojff_number < 0 {
-                -(ent.ojff_number as i32)
-            } else {
-                ent.ojff_number as i32
-            };
-            needed.insert(id);
-        }
-        let mut missing: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
-        for ojff_id in needed {
-            let Some(ojff_chunk) = entities_gff.find(OJFF_KIND, ojff_id) else {
-                missing.insert(ojff_id);
-                continue;
-            };
-            let ojff_bytes = entities_gff.read_chunk(ojff_chunk);
-            let Some((bmp_number, x_off, y_off)) = parse_ojff(ojff_bytes) else {
-                self.entity_decode_failures.push(TileDecodeFailure {
-                    tile_id: ojff_id,
-                    reason: format!("OJFF too short ({} bytes)", ojff_bytes.len()),
-                });
-                missing.insert(ojff_id);
-                continue;
-            };
-            let Some(bmp_chunk) = entities_gff.find(BMP_KIND, bmp_number as i32) else {
-                self.entity_decode_failures.push(TileDecodeFailure {
-                    tile_id: ojff_id,
-                    reason: format!("BMP id {bmp_number} not in entities GFF"),
-                });
-                missing.insert(ojff_id);
-                continue;
-            };
-            let bmp_bytes = entities_gff.read_chunk(bmp_chunk);
-            match decode_all_wall_frames(ojff_id, bmp_bytes, x_off, y_off) {
-                Ok(mut frames) if !frames.is_empty() => {
-                    // Flip each animation frame, matching the
-                    // non-animated entity path above.
-                    for f in frames.iter_mut() {
-                        f.flip_vertical();
-                    }
-                    self.entity_sprite_frames.insert(ojff_id, frames);
-                }
-                Ok(_) => {
-                    self.entity_decode_failures.push(TileDecodeFailure {
-                        tile_id: ojff_id,
-                        reason: format!("BMP id {bmp_number} has zero usable frames"),
-                    });
-                    missing.insert(ojff_id);
-                }
-                Err(mut failure) => {
-                    failure.reason = format!("BMP id {bmp_number}: {}", failure.reason);
-                    self.entity_decode_failures.push(failure);
-                    missing.insert(ojff_id);
-                }
-            }
-        }
-        self.missing_entity_ids = missing.into_iter().collect();
+        self.load_entities(entities_gff, |region, id, bytes, x_offset, y_offset| {
+            let frames = decode_all_sprite_frames(id, bytes, x_offset, y_offset)?;
+            region.entity_sprite_frames.insert(id, frames);
+            Ok(())
+        });
         Ok(())
     }
 
@@ -641,14 +576,14 @@ impl RegionMap {
         let Some(ref gmap) = self.gmap else {
             return Ok(()); // no GMAP -> no walls to draw
         };
-        let mut needed: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
+        let mut needed: BTreeSet<u8> = BTreeSet::new();
         for &b in gmap.iter() {
             let idx = b & GMAP_WALL_INDEX_MASK;
             if idx != 0 {
                 needed.insert(idx);
             }
         }
-        let mut missing: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+        let mut missing: BTreeSet<i32> = BTreeSet::new();
         for wall_index in needed {
             let wall_id = self.region_number * 100 + wall_index as i32 - 1;
             let Some(chunk) = walls_gff.find(WALL_KIND, wall_id) else {
@@ -656,7 +591,7 @@ impl RegionMap {
                 continue;
             };
             let bytes = walls_gff.read_chunk(chunk);
-            match decode_wall(wall_id, bytes) {
+            match decode_sprite(wall_id, bytes, RowOrder::BottomUp) {
                 Ok(sprite) => {
                     self.walls.insert(wall_id, sprite);
                 }
@@ -757,11 +692,7 @@ impl RegionMap {
         //   x = etab.x - ojff.x_offset
         //   y = etab.y - ojff.y_offset - etab.y_offset
         for ent in &self.entities {
-            let id = if ent.ojff_number < 0 {
-                -(ent.ojff_number as i32)
-            } else {
-                ent.ojff_number as i32
-            };
+            let id = ent.ojff_id();
             let sprite = match animated_frame {
                 Some(f) => self
                     .entity_sprite_frames
@@ -789,17 +720,7 @@ impl RegionMap {
     /// same encoder as `write_png` but using
     /// `render_indexed_frame(frame_idx)`.
     pub fn write_png_frame(&self, path: &Path, frame_idx: usize) -> Result<()> {
-        let pixels = self.render_indexed_frame(frame_idx);
-        let file = std::fs::File::create(path)?;
-        let w = std::io::BufWriter::new(file);
-        let mut encoder =
-            png::Encoder::new(w, REGION_PIXEL_WIDTH as u32, REGION_PIXEL_HEIGHT as u32);
-        encoder.set_color(png::ColorType::Indexed);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_palette(self.palette.as_rgb_bytes().to_vec());
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&pixels)?;
-        Ok(())
+        self.write_png_frame_with_palette(path, frame_idx, &self.palette)
     }
 
     /// Like [`write_png_frame`], but encodes with an explicit
@@ -816,22 +737,9 @@ impl RegionMap {
         frame_idx: usize,
         palette: &Palette,
     ) -> Result<()> {
-        let pixels = self.render_indexed_frame(frame_idx);
-        let file = std::fs::File::create(path)?;
-        let w = std::io::BufWriter::new(file);
-        let mut encoder =
-            png::Encoder::new(w, REGION_PIXEL_WIDTH as u32, REGION_PIXEL_HEIGHT as u32);
-        encoder.set_color(png::ColorType::Indexed);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_palette(palette.as_rgb_bytes().to_vec());
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&pixels)?;
-        Ok(())
+        write_indexed_png(path, &self.render_indexed_frame(frame_idx), palette)
     }
 
-    /// Write the rendered tile layer to a PNG file at `path`. Output
-    /// is 8-bit palette-indexed, matching `image-extract`'s policy
-    /// for the per-tile bitmaps.
     /// The composited region as RGB bytes (indexed render mapped
     /// through the region palette). The `--annotate` pass draws on
     /// this buffer in the binary.
@@ -846,19 +754,25 @@ impl RegionMap {
         out
     }
 
+    /// Write the rendered region to a PNG file at `path`. Output is
+    /// 8-bit palette-indexed, matching `image-extract`'s policy for
+    /// the per-tile bitmaps.
     pub fn write_png(&self, path: &Path) -> Result<()> {
-        let pixels = self.render_indexed();
-        let file = std::fs::File::create(path)?;
-        let w = std::io::BufWriter::new(file);
-        let mut encoder =
-            png::Encoder::new(w, REGION_PIXEL_WIDTH as u32, REGION_PIXEL_HEIGHT as u32);
-        encoder.set_color(png::ColorType::Indexed);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_palette(self.palette.as_rgb_bytes().to_vec());
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&pixels)?;
-        Ok(())
+        write_indexed_png(path, &self.render_indexed(), &self.palette)
     }
+}
+
+/// Write a region-sized buffer of palette indices as an indexed PNG.
+fn write_indexed_png(path: &Path, pixels: &[u8], palette: &Palette) -> Result<()> {
+    let file = std::fs::File::create(path)?;
+    let w = std::io::BufWriter::new(file);
+    let mut encoder = png::Encoder::new(w, REGION_PIXEL_WIDTH as u32, REGION_PIXEL_HEIGHT as u32);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_palette(palette.as_rgb_bytes().to_vec());
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels)?;
+    Ok(())
 }
 
 /// Try to pull a `PAL ` / `CPAL` palette out of `gff` directly.
@@ -896,11 +810,18 @@ fn read_first_with_id(gff: &Gff, kind: FourCC) -> Option<(&[u8], i32)> {
         .map(|c| (gff.read_chunk(c), c.id))
 }
 
-/// Decode a `WALL` chunk to a wall sprite. Walls are standard
-/// Dark Sun bitmaps, same format as `TILE`s, but with variable
-/// dimensions. Mirrors `decode_tile` without the 16x16 size
-/// check.
-fn decode_wall(wall_id: i32, bytes: &[u8]) -> std::result::Result<WallSprite, TileDecodeFailure> {
+/// Entity bitmaps are `BMP ` chunks, whose DS1-RLE rows are stored
+/// top-down. `PLNR` and `PLAN` frames decode top-down either way.
+const ENTITY_ROWS: RowOrder = RowOrder::TopDown;
+
+/// Decode frame 0 of a wall or entity bitmap. Same format as `TILE`s,
+/// but with variable dimensions: mirrors `decode_tile` without the
+/// 16x16 size check.
+fn decode_sprite(
+    wall_id: i32,
+    bytes: &[u8],
+    rows: RowOrder,
+) -> std::result::Result<WallSprite, TileDecodeFailure> {
     let fail = |reason: String| TileDecodeFailure {
         tile_id: wall_id,
         reason,
@@ -910,7 +831,7 @@ fn decode_wall(wall_id: i32, bytes: &[u8]) -> std::result::Result<WallSprite, Ti
         return Err(fail("frame_count = 0".to_string()));
     }
     let frame = bmp
-        .decode_frame(0)
+        .decode_frame_in(0, rows)
         .map_err(|e| fail(format!("frame 0: {e}")))?;
     Ok(WallSprite {
         width: frame.width,
@@ -921,13 +842,13 @@ fn decode_wall(wall_id: i32, bytes: &[u8]) -> std::result::Result<WallSprite, Ti
     })
 }
 
-/// Decode every frame of a BMP / WALL bitmap chunk into the
+/// Decode every frame of an entity's `BMP ` chunk into the
 /// `WallSprite` shape, threading the OJFF anchor offsets onto
 /// each frame. Per-frame decode failures are silently dropped:
 /// returned vector contains only the successfully-decoded
-/// frames. Returns the same hard error as `decode_wall` if the
-/// header itself fails (no bitmap at all).
-fn decode_all_wall_frames(
+/// frames. Returns the same hard error as `decode_sprite` if the
+/// header itself fails (no bitmap at all) or no frame decodes.
+fn decode_all_sprite_frames(
     wall_id: i32,
     bytes: &[u8],
     x_offset: i16,
@@ -943,7 +864,7 @@ fn decode_all_wall_frames(
     }
     let mut frames = Vec::with_capacity(bmp.frame_count as usize);
     for frame_idx in 0..bmp.frame_count as usize {
-        match bmp.decode_frame(frame_idx) {
+        match bmp.decode_frame_in(frame_idx, ENTITY_ROWS) {
             Ok(frame) => frames.push(WallSprite {
                 width: frame.width,
                 height: frame.height,
@@ -955,6 +876,9 @@ fn decode_all_wall_frames(
                 // Skip the bad frame; the cycle wraps without it.
             }
         }
+    }
+    if frames.is_empty() {
+        return Err(fail("zero usable frames".to_string()));
     }
     Ok(frames)
 }
@@ -1128,6 +1052,132 @@ mod tests {
             missing_entity_ids: vec![],
             entity_decode_failures: vec![],
         }
+    }
+
+    /// A region GFF with a valid empty map, plus `extra` chunks.
+    fn region_gff(map_id: i32, extra: &[(&[u8; 4], i32, Vec<u8>)]) -> Gff {
+        let mut builder = gff_edit::GffBuilder::new();
+        builder.add_chunk(RMAP_KIND, map_id, vec![0u8; REGION_MAP_BYTES]);
+        for (kind, id, bytes) in extra {
+            builder.add_chunk(FourCC(**kind), *id, bytes.clone());
+        }
+        Gff::from_bytes(builder.build().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_gmap_of_the_wrong_length_is_refused() {
+        for len in [0, 10, REGION_MAP_BYTES - 1, REGION_MAP_BYTES + 1] {
+            let gff = region_gff(2, &[(b"GMAP", 2, vec![1u8; len])]);
+            match RegionMap::from_gff(&gff, tiny_palette()) {
+                Err(RegionError::BadGmapLength { actual, .. }) => assert_eq!(actual, len),
+                other => panic!("GMAP of {len} bytes: {:?}", other.err()),
+            }
+        }
+        let gff = region_gff(2, &[(b"GMAP", 2, vec![1u8; REGION_MAP_BYTES])]);
+        assert!(RegionMap::from_gff(&gff, tiny_palette()).is_ok());
+    }
+
+    #[test]
+    fn a_region_number_past_the_wall_id_range_is_refused() {
+        for id in [21_474_837, i32::MAX, i32::MIN] {
+            let got = RegionMap::from_gff(&region_gff(id, &[]), tiny_palette());
+            assert!(matches!(got, Err(RegionError::RegionNumber(n)) if n == id));
+        }
+        assert!(RegionMap::from_gff(&region_gff(21_474_836, &[]), tiny_palette()).is_ok());
+    }
+
+    /// One 8x2 frame, top row all 1 and bottom row all 2.
+    fn entity_bitmap(encoding: &[u8; 4]) -> Vec<u8> {
+        let mut frame = vec![8, 0, 2, 0];
+        match encoding {
+            // Two bits per pixel, high bits first, index a dictionary
+            // of four. (Symbol 0 would start a run.)
+            b"PLNR" => {
+                frame.extend_from_slice(b"\0PLNR\x02\0\x01\x02\0\x55\x55\xaa\xaa");
+            }
+            _ => {
+                let rows = image_extract::Frame {
+                    width: 8,
+                    height: 2,
+                    frame_type: image_extract::FrameType::Ds1Rle,
+                    indices: [[1u8; 8], [2u8; 8]].concat(),
+                };
+                return image_extract::encode_bitmap_rle_in(&[rows], RowOrder::TopDown).unwrap();
+            }
+        }
+        let mut chunk = Vec::new();
+        chunk.extend_from_slice(&(10 + frame.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(&1u16.to_le_bytes());
+        chunk.extend_from_slice(&10u32.to_le_bytes());
+        chunk.extend_from_slice(&frame);
+        chunk
+    }
+
+    #[test]
+    fn entities_draw_upright_in_every_encoding() {
+        for encoding in [b"RLE ", b"PLNR"] {
+            // ETAB: x=100, y=50, no flags, OJFF -7 (the sign is ignored).
+            let mut etab = Vec::new();
+            for v in [100i16, 50, 0, -7] {
+                etab.extend_from_slice(&v.to_le_bytes());
+            }
+            let mut ojff = vec![0u8; 0x0E];
+            ojff[0x0C] = 9; // BMP 9
+            let gff = region_gff(
+                2,
+                &[
+                    (b"ETAB", 2, etab),
+                    (b"OJFF", 7, ojff),
+                    (b"BMP ", 9, entity_bitmap(encoding)),
+                ],
+            );
+            let mut still = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
+            still.with_entities_from(&gff).unwrap();
+            let mut moving = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
+            moving.with_animated_entities_from(&gff).unwrap();
+            for (name, image) in [
+                ("still", still.render_indexed()),
+                ("animated", moving.render_indexed_frame(0)),
+            ] {
+                let row = |y: usize| &image[y * REGION_PIXEL_WIDTH + 100..][..8];
+                assert_eq!((row(50), row(51)), (&[1; 8][..], &[2; 8][..]), "{name}");
+            }
+            assert!(still.entity_decode_failures.is_empty());
+        }
+    }
+
+    #[test]
+    fn unresolved_entities_are_recorded_not_fatal() {
+        let mut etab = Vec::new();
+        for id in [1i16, 2, 3, 4] {
+            for v in [0i16, 0, 0, id] {
+                etab.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let mut no_bitmap = vec![0u8; 0x0E];
+        no_bitmap[0x0C] = 50;
+        let mut bad_bitmap = no_bitmap.clone();
+        bad_bitmap[0x0C] = 51;
+        let gff = region_gff(
+            2,
+            &[
+                (b"ETAB", 2, etab),
+                (b"OJFF", 2, vec![0; 3]),
+                (b"OJFF", 3, no_bitmap),
+                (b"OJFF", 4, bad_bitmap),
+                (b"BMP ", 51, vec![0; 6]),
+            ],
+        );
+        let mut region = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
+        region.with_entities_from(&gff).unwrap();
+        assert_eq!(region.missing_entity_ids, [1, 2, 3, 4]);
+        let failed: Vec<i32> = region
+            .entity_decode_failures
+            .iter()
+            .map(|f| f.tile_id)
+            .collect();
+        assert_eq!(failed, [2, 3, 4]);
+        assert_eq!(region.entity_sprite_count(), 0);
     }
 
     #[test]

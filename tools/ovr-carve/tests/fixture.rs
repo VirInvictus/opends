@@ -195,3 +195,74 @@ fn refuse_reloc_entry_at_last_payload_byte() {
         other => panic!("expected RelocEntryOutOfRange, got {other:?}"),
     }
 }
+
+#[test]
+fn refuse_input_shorter_than_its_header() {
+    let mut map = fixture_map();
+    map.mz.image_end = 0;
+    map.fbov.segnum = 0;
+    map.segtab.clear();
+    map.segments.clear();
+    for (len, need) in [(0, 32), (4, 32), (27, 32), (31, 32)] {
+        match carve(&fixture()[..len], &map, DEFAULT_LOAD_SEGMENT) {
+            Err(CarveError::HeaderTruncated { len: l, need: n }) => {
+                assert_eq!((l, n), (len as u64, need));
+            }
+            other => panic!("expected HeaderTruncated, got {other:?}"),
+        }
+    }
+    // The page fields need the fixed header even if the map says less.
+    map.mz.header_size = 0;
+    assert!(matches!(
+        carve(&fixture()[..27], &map, DEFAULT_LOAD_SEGMENT),
+        Err(CarveError::HeaderTruncated { need: 28, .. })
+    ));
+}
+
+#[test]
+fn refuse_map_offsets_outside_the_image() {
+    let pristine = fixture();
+    let mut map = fixture_map();
+    map.segments[0].file_start = 0;
+    assert!(matches!(
+        carve(&pristine, &map, DEFAULT_LOAD_SEGMENT),
+        Err(CarveError::OffsetOutsideImage { offset: 0, .. })
+    ));
+
+    for bad in [0, 31, u64::MAX] {
+        let mut map = fixture_map();
+        map.segments[1].entries[0].file_offset = bad;
+        match carve(&pristine, &map, DEFAULT_LOAD_SEGMENT) {
+            Err(CarveError::OffsetOutsideImage { offset, .. }) => assert_eq!(offset, bad),
+            other => panic!("expected OffsetOutsideImage, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn refuse_table_position_overflow() {
+    let pristine = fixture();
+    for (size, relocation_count) in [(u64::MAX, 4), (u64::MAX - 0x212, 4), (0x10, u64::MAX - 1)] {
+        let mut map = fixture_map();
+        map.segments[0].size = size;
+        map.segments[0].relocation_count = relocation_count;
+        assert!(matches!(
+            carve(&pristine, &map, DEFAULT_LOAD_SEGMENT),
+            Err(CarveError::TablePastEof { module: 0 })
+        ));
+    }
+}
+
+#[test]
+fn too_large_names_the_real_limit() {
+    let mut map = fixture_map();
+    map.fbov.segnum = 0;
+    map.segtab.clear();
+    map.segments.clear();
+    let mut image = vec![0u8; 33_553_920];
+    assert!(carve(&image, &map, DEFAULT_LOAD_SEGMENT).is_ok());
+    image.push(0);
+    let err = carve(&image, &map, DEFAULT_LOAD_SEGMENT).unwrap_err();
+    assert!(matches!(err, CarveError::TooLarge { .. }));
+    assert!(err.to_string().contains("33553920"));
+}

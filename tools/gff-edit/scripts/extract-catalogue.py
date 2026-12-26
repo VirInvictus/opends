@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import struct
 import subprocess
 import sys
@@ -56,9 +57,16 @@ class Gff:
 
 
 def parse_gff(path: Path) -> Gff:
-    data = path.read_bytes()
+    """Read a GFF container; ValueError if it is damaged or cut short."""
+    try:
+        return parse_gff_bytes(path.read_bytes())
+    except (ValueError, struct.error) as exc:
+        raise ValueError(f"not a readable GFF container: {path}: {exc}") from exc
+
+
+def parse_gff_bytes(data: bytes) -> Gff:
     if data[:4] != b"GFFI" or len(data) < 28:
-        raise ValueError(f"not a GFF container: {path}")
+        raise ValueError("no GFFI header")
     toc_location = struct.unpack_from("<I", data, 12)[0]
     types_offset = struct.unpack_from("<I", data, toc_location)[0]
     pos = toc_location + types_offset
@@ -79,12 +87,15 @@ def parse_gff(path: Path) -> Gff:
                 first_id, num_chunks = struct.unpack_from("<ii", data, pos)
                 pos += 8
                 runs.append((first_id, num_chunks))
-            assert n == sum(r[1] for r in runs), f"run sum mismatch {fourcc}"
+            if any(r[1] < 0 for r in runs) or n != sum(r[1] for r in runs):
+                raise ValueError(f"run sum mismatch {fourcc}")
             segmented[fourcc] = (seg_loc_id, runs)
         else:
             entries = []
             for _ in range(count):
                 cid, location, length = struct.unpack_from("<III", data, pos)
+                if location + length > len(data):
+                    raise ValueError(f"chunk {fourcc}:{cid} runs past the file")
                 pos += 12
                 entries.append((cid, location, length))
             indexed.setdefault(fourcc, []).extend(entries)
@@ -96,17 +107,27 @@ def resolve_type(gff: Gff, fourcc: str) -> list[tuple[int, bytes]]:
     if fourcc in gff.segmented:
         seg_loc_id, runs = gff.segmented[fourcc]
         gffi_chunks = gff.indexed.get("GFFI", [])
+        if not 0 <= seg_loc_id < len(gffi_chunks):
+            raise ValueError(f"{fourcc}: no secondary table {seg_loc_id}")
         _cid, loc, length = gffi_chunks[seg_loc_id]
         table = gff.data[loc : loc + length]
+        needed = sum(num_chunks for _first, num_chunks in runs)
+        if len(table) < 4 + needed * 8:
+            raise ValueError(f"{fourcc}: secondary table is cut short")
         (entry_count,) = struct.unpack_from("<I", table, 0)
+        if entry_count != needed:
+            raise ValueError(f"{fourcc}: secondary table size mismatch")
         chunks: list[tuple[int, bytes]] = []
         entry_index = 0
         for first_id, num_chunks in runs:
             for k in range(num_chunks):
                 off, size = struct.unpack_from("<II", table, 4 + (entry_index + k) * 8)
+                if off + size > len(gff.data):
+                    raise ValueError(
+                        f"chunk {fourcc}:{first_id + k} runs past the file"
+                    )
                 chunks.append((first_id + k, gff.data[off : off + size]))
             entry_index += num_chunks
-        assert entry_index == entry_count, "secondary table size mismatch"
         return chunks
     return [
         (cid, gff.data[loc : loc + length])
@@ -851,6 +872,22 @@ TRIGGER_OPS = {
 }
 
 
+def locate_gpl_disasm(hint: str | None) -> Path | None:
+    """--gpl-disasm, then the newer workspace build, then PATH."""
+    if hint:
+        found = shutil.which(hint)
+        if found:
+            return Path(found)
+        print(f"error: --gpl-disasm {hint}: not an executable", file=sys.stderr)
+        raise SystemExit(2)
+    built = [REPO_ROOT / "target" / p / "gpl-disasm" for p in ("release", "debug")]
+    built = [p for p in built if p.is_file()]
+    if built:
+        return max(built, key=lambda p: p.stat().st_mtime)
+    found = shutil.which("gpl-disasm")
+    return Path(found) if found else None
+
+
 def extract_triggers(
     disasm: Path | None, gpldata: Path, rid: int
 ) -> tuple[list[dict], str]:
@@ -1274,8 +1311,7 @@ def emit_bestiary(out: GameData, lines: list[str]) -> None:
         " byte, never read separately); DS2 combat+14 low selects"
         " through ovr29's phase tables with per-enum fire gates and"
         " +15 is a resistance/immunity profile index; per-field"
-        " detail and allegiance enums differ per game and are"
-        " documented in object-formats.md. XP is the"
+        " detail and allegiance enums live in object-formats.md. XP is the"
         " charrec value; several DS1 rows carry filler values."
     )
     lines.append("")
@@ -1524,8 +1560,44 @@ def emit_world(out: GameData, lines: list[str]) -> None:
 # Selftest (synthetic fixtures; live anchors run inside the extractors)
 
 
-def selftest() -> int:
+def gff_failures() -> list[str]:
+    """A damaged container is refused with a ValueError, wherever it is cut."""
+    # One plain chunk (NAME:5) and one segmented one (TEXT:3), both "hi".
+    table = struct.pack("<III", 1, 28, 2)
+    toc = struct.pack("<IIH", 8, 0, 3)
+    toc += b"NAME" + struct.pack("<iIII", 1, 5, 28, 2)
+    toc += b"GFFI" + struct.pack("<iIII", 1, 1, 30, len(table))
+    toc += b"TEXT" + struct.pack("<IiiIii", 0x80000001, 1, 0, 1, 3, 1)
+    head = struct.pack("<4sIIIIII", b"GFFI", 0x30000, 28, 42, len(toc), 0, 1)
+    whole = head + b"hi" + table + toc
+
+    def read(data: bytes) -> list:
+        gff = parse_gff_bytes(data)
+        return resolve_type(gff, "NAME") + resolve_type(gff, "TEXT")
+
     failures = []
+    if read(whole) != [(5, b"hi"), (3, b"hi")]:
+        failures.append("GFF: a sound container was misread")
+    damaged = [whole[:n] for n in range(len(whole))]
+    # The segmented chunk's offset, the table's count, and the table index.
+    for at, value in (
+        (34, 1 << 30),
+        (30, 9),
+        (len(whole) - 16, -1),
+        (len(whole) - 4, -1),
+    ):
+        damaged.append(whole[:at] + struct.pack("<i", value) + whole[at + 4 :])
+    for i, data in enumerate(damaged):
+        try:
+            read(data)
+        except (ValueError, struct.error):
+            continue
+        failures.append(f"GFF: damaged container {i} was accepted")
+    return failures
+
+
+def selftest() -> int:
+    failures = gff_failures()
 
     combat = bytearray(58)
     struct.pack_into("<h", combat, 0, 50)
@@ -1625,6 +1697,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print catalogues instead of writing files",
     )
+    ap.add_argument(
+        "--gpl-disasm",
+        help="gpl-disasm binary (default: the newer workspace build, then PATH)",
+    )
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
 
@@ -1637,12 +1713,16 @@ def main(argv: list[str] | None = None) -> int:
 
     games: list[GameData] = []
     docs: dict[str, list[str]] = {}
-    disasm = REPO_ROOT / "target" / "debug" / "gpl-disasm"
+    disasm = locate_gpl_disasm(args.gpl_disasm)
     for game, extractor in (("ds1", extract_ds1), ("ds2", extract_ds2)):
         if args.game not in (game, "both"):
             continue
-        g = extractor(args.games)
-        g.regions = extract_world(game, args.games, g, disasm)
+        try:
+            g = extractor(args.games)
+            g.regions = extract_world(game, args.games, g, disasm)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         games.append(g)
         for kind, emitter in (
             ("bestiary", emit_bestiary),

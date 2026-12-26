@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
+use image_extract::gif::{assemble_gif, remove_stale_frames};
 use image_extract::{PALETTE_CHUNK_LEN, Palette};
 use region_render::{PaletteCycle, RegionMap, inline_palette};
 
@@ -106,108 +107,8 @@ struct Cli {
     /// With --gif: target frame rate in frames per second.
     /// Default: 8 (slow enough to read; fast enough that wallpaper
     /// flicker tiles look animated).
-    #[arg(long = "gif-fps", requires = "gif", default_value_t = 8)]
+    #[arg(long = "gif-fps", requires = "gif", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..))]
     gif_fps: u32,
-}
-
-/// Bundle the per-frame PNGs in `frames_dir` (with `<stem>-frame-N.png`
-/// naming) into a single animated GIF at `output`. Shells to
-/// ffmpeg; the palette pre-pass step gives noticeably better
-/// colour fidelity on pixel-art than the single-pass default.
-///
-/// ffmpeg is detected lazily; a missing binary is a clear error
-/// message rather than a silent skip (the caller asked for a GIF
-/// explicitly).
-fn assemble_gif(
-    frames_dir: &std::path::Path,
-    stem: &str,
-    output: &std::path::Path,
-    fps: u32,
-) -> Result<()> {
-    let ffmpeg = which::find("ffmpeg").ok_or_else(|| {
-        anyhow!("--gif requires `ffmpeg` on $PATH. Install via `dnf install ffmpeg`.")
-    })?;
-    let frame_pattern = frames_dir.join(format!("{stem}-frame-%d.png"));
-    // Park the palette in $TMPDIR so ffmpeg's image2 demuxer
-    // doesn't try to read it as part of the frame sequence
-    // (which prints a noisy warning even though the encode
-    // succeeds).
-    let palette_path = std::env::temp_dir().join(format!(
-        "region-render-palette-{}-{}.png",
-        stem,
-        std::process::id(),
-    ));
-
-    // Pre-pass: generate an optimised palette from the frame
-    // sequence. Without this, ffmpeg's single-pass GIF encoder
-    // produces dithered output that looks terrible on pixel art.
-    // Stderr captured (not inherited) so the image2 demuxer's
-    // "filename doesn't match sequence pattern" warning doesn't
-    // clutter the user's output. Surfaced only on encode failure.
-    let pal_out = std::process::Command::new(&ffmpeg)
-        .args(["-y", "-loglevel", "error", "-framerate"])
-        .arg(fps.to_string())
-        .args(["-i"])
-        .arg(&frame_pattern)
-        .args(["-vf", "palettegen=stats_mode=diff"])
-        .arg(&palette_path)
-        .output()
-        .with_context(|| format!("running {}", ffmpeg.display()))?;
-    if !pal_out.status.success() {
-        return Err(anyhow!(
-            "ffmpeg palettegen failed (exit {}): {}",
-            pal_out.status,
-            String::from_utf8_lossy(&pal_out.stderr),
-        ));
-    }
-
-    // Encode the GIF using the generated palette.
-    let enc_out = std::process::Command::new(&ffmpeg)
-        .args(["-y", "-loglevel", "error", "-framerate"])
-        .arg(fps.to_string())
-        .args(["-i"])
-        .arg(&frame_pattern)
-        .args(["-i"])
-        .arg(&palette_path)
-        .args(["-filter_complex", "[0:v][1:v]paletteuse=dither=none"])
-        .arg(output)
-        .output()
-        .with_context(|| format!("running {}", ffmpeg.display()))?;
-    let status = enc_out.status;
-    if !status.success() {
-        return Err(anyhow!(
-            "ffmpeg paletteuse failed (exit {}): {}",
-            status,
-            String::from_utf8_lossy(&enc_out.stderr),
-        ));
-    }
-    // Tidy up the intermediate palette.
-    let _ = std::fs::remove_file(&palette_path);
-    let size = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
-    eprintln!(
-        "wrote animated GIF to {} ({} bytes, {fps} fps)",
-        output.display(),
-        size
-    );
-    Ok(())
-}
-
-mod which {
-    use std::path::PathBuf;
-
-    /// Stdlib-only $PATH lookup; mirrors `shutil.which`. Kept in
-    /// a private module so the binary doesn't need a separate
-    /// crate dep for this one function.
-    pub fn find(name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        for dir in std::env::split_paths(&path) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
-    }
 }
 
 fn main() -> Result<()> {
@@ -307,6 +208,8 @@ fn main() -> Result<()> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("region");
+        remove_stale_frames(&frames_dir, stem)
+            .with_context(|| format!("clearing old frames in {}", frames_dir.display()))?;
         for frame_idx in 0..n_frames {
             let frame_path = frames_dir.join(format!("{stem}-frame-{frame_idx}.png"));
             region
@@ -357,7 +260,12 @@ fn main() -> Result<()> {
             );
         }
         if cli.gif {
-            assemble_gif(&frames_dir, stem, &cli.output, cli.gif_fps)?;
+            let size = assemble_gif(&frames_dir, stem, &cli.output, cli.gif_fps)?;
+            eprintln!(
+                "wrote animated GIF to {} ({size} bytes, {} fps)",
+                cli.output.display(),
+                cli.gif_fps
+            );
         }
         return Ok(());
     }
@@ -566,7 +474,7 @@ fn load_palette_spec(spec: &str) -> Result<Palette> {
     let id: i32 = id_str
         .parse()
         .with_context(|| format!("parsing palette id in {spec:?}"))?;
-    let kind = parse_kind_padded(kind_str)?;
+    let kind = FourCC::parse_padded(kind_str)?;
     let path = PathBuf::from(path_str);
     let gff =
         Gff::open(&path).with_context(|| format!("opening palette GFF {}", path.display()))?;
@@ -614,16 +522,6 @@ fn resolve_entities_gff_path(explicit: Option<&Path>, region_path: &Path) -> Opt
         }
     }
     None
-}
-
-fn parse_kind_padded(s: &str) -> Result<FourCC> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 || bytes.len() > 4 {
-        return Err(anyhow!("palette kind must be 3 or 4 chars: {s:?}"));
-    }
-    let mut padded = [b' '; 4];
-    padded[..bytes.len()].copy_from_slice(bytes);
-    Ok(FourCC(padded))
 }
 
 /// The --annotate pass: entity index markers drawn on the RGB

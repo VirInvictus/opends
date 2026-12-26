@@ -37,7 +37,7 @@
 //! Chunks within each type appear in insertion order; ids are
 //! preserved verbatim (no sort, no dedup).
 
-use crate::{ChunkRef, FileHeader, FourCC, Gff, GffError, SEGMENTED_FLAG, SegmentedInfo};
+use crate::{FileHeader, FourCC, Gff, GffError};
 
 /// In-progress construction of a GFF.
 ///
@@ -260,16 +260,6 @@ pub fn builder_from_gff(gff: &Gff) -> Option<GffBuilder> {
         b.add_chunk(c.kind, c.id, gff.read_chunk(c).to_vec());
     }
     Some(b)
-}
-
-// Silence unused-import lints while the segmented build path
-// stays deferred (backlog: promote when a downstream consumer
-// must CONSTRUCT a segmented GFF from scratch; reading and
-// replacing already cover that). These imports are the skeleton
-// that path will need.
-#[allow(dead_code)]
-fn _segmented_imports_keep_alive(_: &ChunkRef, _: &SegmentedInfo) -> u32 {
-    SEGMENTED_FLAG
 }
 
 #[cfg(test)]

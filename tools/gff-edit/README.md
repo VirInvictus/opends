@@ -64,6 +64,7 @@ gff-cat info  <file> [--json]           # print header + TOC summary
 gff-cat list  <file> [--json]           # one row per chunk: kind, id, offset, len
 gff-cat extract <file> <kind> <id>      # write chunk bytes to stdout (or -o <file>)
 gff-cat extract <file> --all -o <dir>   # dump every chunk to <dir>/<kind>-<id>.bin
+                                        # (bytes unsafe in a file name become %xx)
 gff-cat replace <file> <kind> <id> <bytes-file> -o <out>
                                         # swap a chunk and write modified GFF to <out>
 gff-cat dump-text <file> -o <dir>       # write TEXT/ETME/MERR/NAME/SPIN as .txt files

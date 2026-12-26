@@ -25,6 +25,8 @@
 //! `src/gpl/image.c`. See [`../../CREDITS.md`](../../CREDITS.md)
 //! for the per-feature attribution.
 
+pub mod gif;
+
 use std::fmt;
 use std::path::Path;
 
@@ -39,6 +41,14 @@ pub const INTENSITY_MULTIPLIER: u8 = 4;
 
 /// Size in bytes of a single PAL/CPAL chunk (256 × RGB).
 pub const PALETTE_CHUNK_LEN: usize = PALETTE_SIZE * 3;
+
+/// True for the six chunk kinds that hold a bitmap.
+pub fn is_bitmap_kind(kind: &[u8; 4]) -> bool {
+    matches!(
+        kind,
+        b"BMP " | b"PORT" | b"ICON" | b"BMAP" | b"OMAP" | b"TILE"
+    )
+}
 
 #[derive(Debug, Error)]
 pub enum ImageError {
@@ -465,18 +475,14 @@ fn decode_ds1_rle_in(
             // Decode RLE codes inside this span.
             let mut i = 0;
             while i < compressed_length {
-                if cpos + i >= bytes.len() {
-                    return Err(ImageError::Ds1RleError {
-                        row_offset: cpos + i,
-                    });
-                }
                 let code = bytes[cpos + i] as usize;
                 i += 1;
                 let run_len = code / 2 + 1;
                 if code.is_multiple_of(2) {
                     // Even: run_len direct palette indices.
                     for _ in 0..run_len {
-                        if cpos + i >= bytes.len() {
+                        // A run may not spill into the next span.
+                        if i >= compressed_length {
                             return Err(ImageError::Ds1RleError {
                                 row_offset: cpos + i,
                             });
@@ -490,7 +496,7 @@ fn decode_ds1_rle_in(
                     }
                 } else {
                     // Odd: one palette index repeated run_len times.
-                    if cpos + i >= bytes.len() {
+                    if i >= compressed_length {
                         return Err(ImageError::Ds1RleError {
                             row_offset: cpos + i,
                         });
@@ -1080,6 +1086,31 @@ pub fn write_png(path: &Path, frame: &Frame, palette: &Palette) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rle_runs_may_not_leave_their_span() {
+        // Row 0: startx 0, last-span flag, pixel count, payload length,
+        // payload. Enough bytes follow that only the span bound stops
+        // the run.
+        let body = |payload: &[u8]| {
+            let mut b = vec![0u8, 0, 0x80, 3, payload.len() as u8];
+            b.extend_from_slice(payload);
+            b.extend_from_slice(&[0xFF; 16]);
+            b
+        };
+        let decode = |b: &[u8]| decode_ds1_rle_in(b, 0, 8, 1, RowOrder::TopDown);
+        assert_eq!(
+            decode(&body(&[4, 1, 2, 3])).unwrap(),
+            [1, 2, 3, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(decode(&body(&[5, 9])).unwrap(), [9, 9, 9, 0, 0, 0, 0, 0]);
+        for bad in [&[4u8][..], &[4, 1], &[4, 1, 2], &[5], &[1, 9, 5]] {
+            assert!(
+                matches!(decode(&body(bad)), Err(ImageError::Ds1RleError { .. })),
+                "{bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn palette_scales_by_intensity_multiplier() {

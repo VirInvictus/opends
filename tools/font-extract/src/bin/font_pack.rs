@@ -64,24 +64,9 @@ fn main() -> Result<()> {
         let png_pixels = if row.width == 0 {
             Vec::new()
         } else {
-            let path = glyph_path(&cli.dir, row.code);
-            let png_pixels = decode_png(&path)?;
-            if png_pixels.len() != row.width * GLYPH_HEIGHT {
-                anyhow::bail!(
-                    "glyph {}: {} expects {}x{} ({} bytes), PNG holds {}",
-                    row.code,
-                    path.display(),
-                    row.width,
-                    GLYPH_HEIGHT,
-                    row.width * GLYPH_HEIGHT,
-                    png_pixels.len()
-                );
-            }
-            png_pixels
+            decode_png(&glyph_path(&cli.dir, row.code), row.width)
+                .with_context(|| format!("glyph {}", row.code))?
         };
-        if png_pixels.len() != row.width * GLYPH_HEIGHT {
-            anyhow::bail!("glyph {}: zero-width glyphs carry no pixels", row.code);
-        }
         glyphs.push(FontGlyph {
             code: row.code,
             width: row.width,
@@ -154,12 +139,13 @@ fn glyph_path(dir: &Path, code: usize) -> PathBuf {
     dir.join("glyphs").join(format!("glyph-{code:03}.png"))
 }
 
-fn decode_png(path: &Path) -> Result<Vec<u8>> {
+/// Decode one glyph PNG. The shape is checked before the pixels are
+/// read: a 3x27 image has as many bytes as a 9x9 glyph.
+fn decode_png(path: &Path, width: usize) -> Result<Vec<u8>> {
     let file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let decoder = png::Decoder::new(std::io::BufReader::new(file));
     let mut reader = decoder.read_info().context("png info")?;
-    let mut buf = vec![0u8; reader.output_buffer_size().expect("png buffer size")];
-    let info = reader.next_frame(&mut buf).context("png frame")?;
+    let info = reader.info();
     if info.color_type != png::ColorType::Grayscale || info.bit_depth != png::BitDepth::Eight {
         anyhow::bail!(
             "{}: expected 8-bit grayscale, got {:?}/{:?}",
@@ -168,6 +154,17 @@ fn decode_png(path: &Path) -> Result<Vec<u8>> {
             info.bit_depth
         );
     }
+    if (info.width as usize, info.height as usize) != (width, GLYPH_HEIGHT) {
+        anyhow::bail!(
+            "{}: expected {width}x{GLYPH_HEIGHT} pixels, got {}x{}",
+            path.display(),
+            info.width,
+            info.height
+        );
+    }
+    let size = reader.output_buffer_size().context("png buffer size")?;
+    let mut buf = vec![0u8; size];
+    let info = reader.next_frame(&mut buf).context("png frame")?;
     buf.truncate(info.buffer_size());
     Ok(buf)
 }

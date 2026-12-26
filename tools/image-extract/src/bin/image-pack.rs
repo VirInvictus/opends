@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use image_extract::{Frame, FrameType, RowOrder, encode_bitmap_rle_in};
+use gff_edit::FourCC;
+use image_extract::{Frame, FrameType, RowOrder, encode_bitmap_rle_in, is_bitmap_kind};
 
 /// Encode palette-indexed PNGs as a Dark Sun bitmap chunk
 /// (`BMP `, `PORT`, `ICON`, `BMAP`, `OMAP`, or `TILE` shape; the
@@ -33,7 +34,8 @@ struct Cli {
     /// directory via `--frames-dir` instead and omit this.
     input: Option<PathBuf>,
     /// Pack every `*.png` file in this directory as a frame, in
-    /// sorted-filename order. Useful for the round-trip with
+    /// filename order with numbers compared as numbers (`frame-2`
+    /// before `frame-10`). Useful for the round-trip with
     /// `image-extract --frames-all`.
     #[arg(long = "frames-dir", conflicts_with = "input")]
     frames_dir: Option<PathBuf>,
@@ -43,7 +45,7 @@ struct Cli {
     output: PathBuf,
     /// Bitmap chunk kind the output is destined for (`BMP `,
     /// `PORT`, `ICON`, `BMAP`, `OMAP`, `TILE`; 3- or 4-character
-    /// forms). Defaults to `BMP `. Must match the `<kind>` passed
+    /// forms, any case). Defaults to `BMP `. Must match the `<kind>` passed
     /// to `gff-cat replace`: UI chunk classes store rows top-down,
     /// world chunk classes bottom-up.
     #[arg(short = 'k', long = "kind", default_value = "BMP")]
@@ -52,6 +54,14 @@ struct Cli {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Checked, because an unknown kind would silently mean bottom-up.
+    let kind = FourCC::parse_padded(&cli.kind.to_ascii_uppercase())?;
+    if !is_bitmap_kind(kind.as_bytes()) {
+        return Err(anyhow!(
+            "--kind {:?} is not a bitmap kind (BMP, PORT, ICON, BMAP, OMAP or TILE)",
+            cli.kind
+        ));
+    }
     let frames = if let Some(ref dir) = cli.frames_dir {
         read_frames_dir(dir)?
     } else if let Some(ref input) = cli.input {
@@ -62,7 +72,7 @@ fn main() -> Result<()> {
         ));
     };
 
-    let row_order = RowOrder::for_chunk_kind(cli.kind.as_bytes());
+    let row_order = RowOrder::for_chunk_kind(kind.as_bytes());
     let chunk = encode_bitmap_rle_in(&frames, row_order)
         .with_context(|| format!("encoding {} frame(s) as DS1 RLE", frames.len()))?;
 
@@ -71,7 +81,7 @@ fn main() -> Result<()> {
         "packed {} frame(s) into {} bytes (kind {}, {} rows)",
         frames.len(),
         chunk.len(),
-        cli.kind,
+        kind.filename_stem(),
         match row_order {
             RowOrder::TopDown => "top-down",
             RowOrder::BottomUp => "bottom-up",
@@ -148,7 +158,7 @@ fn read_png_indexed(path: &Path) -> Result<Frame> {
     })
 }
 
-/// Walk `dir`, collect every `*.png` file in sorted order, and
+/// Walk `dir`, collect every `*.png` file in natural order, and
 /// decode each as one frame. Empty directory is an error (an empty
 /// frame list would otherwise hit a downstream rejection with a
 /// less obvious message).
@@ -167,7 +177,7 @@ fn read_frames_dir(dir: &Path) -> Result<Vec<Frame>> {
                 .unwrap_or(false)
         })
         .collect();
-    png_paths.sort();
+    png_paths.sort_by_cached_key(|p| (natural_key(p), p.clone()));
     if png_paths.is_empty() {
         return Err(anyhow!("no .png files in {}", dir.display()));
     }
@@ -176,6 +186,24 @@ fn read_frames_dir(dir: &Path) -> Result<Vec<Frame>> {
         frames.push(read_png_indexed(p)?);
     }
     Ok(frames)
+}
+
+/// Sort key that compares the numbers in a file name by value:
+/// `(text, digit count, digits)` runs, without leading zeros.
+fn natural_key(path: &Path) -> Vec<(String, usize, String)> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut rest = stem.as_ref();
+    let mut key = Vec::new();
+    while !rest.is_empty() {
+        let digits_at = rest.find(|c: char| c.is_ascii_digit());
+        let (text, tail) = rest.split_at(digits_at.unwrap_or(rest.len()));
+        let end = tail.find(|c: char| !c.is_ascii_digit());
+        let (digits, tail) = tail.split_at(end.unwrap_or(tail.len()));
+        let digits = digits.trim_start_matches('0');
+        key.push((text.to_string(), digits.len(), digits.to_string()));
+        rest = tail;
+    }
+    key
 }
 
 fn write_output(path: &Path, bytes: &[u8]) -> Result<()> {

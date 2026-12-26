@@ -88,17 +88,53 @@ def parse_gff_toc(data: bytes) -> dict[str, int] | None:
             kinds[fourcc] = kinds.get(fourcc, 0) + (count & 0x7FFFFFFF)
         else:
             pos += count * 12  # (id, location, length) u32 triplets follow
+            if pos > len(data):
+                return None
             kinds[fourcc] = kinds.get(fourcc, 0) + count
     return kinds
 
 
 def game_label(path: Path, roots: list[Path]) -> str:
-    try:
-        rel = path.relative_to(roots[0].resolve())
-    except (ValueError, IndexError):
-        return str(path.parent)
-    parts = rel.parts
-    return "/".join(parts[:2]) if len(parts) > 1 else (parts[0] if parts else ".")
+    """Where a file sits below its root: at most two folders deep."""
+    path = path.resolve()
+    for root in roots:
+        if path.is_relative_to(root.resolve()):
+            folders = path.relative_to(root.resolve()).parts[:-1]
+            return "/".join(folders[:2]) or "."
+    return str(path.parent)
+
+
+def selftest() -> int:
+    """A cut-off TOC is refused at every length; labels use any root."""
+
+    def gff(types: bytes, count: int) -> bytes:
+        toc = struct.pack("<IIH", 8, 0, count) + types
+        head = struct.pack("<4sIIIIII", b"GFFI", 0x30000, 28, 28, len(toc), 0, 1)
+        return head + toc
+
+    kind = struct.pack("<4sI", b"GPL ", 2) + bytes(24)
+    seg = struct.pack("<4sI", b"TEXT", 0x80000003) + struct.pack("<iiI", 3, 0, 1)
+    whole = gff(kind + seg + struct.pack("<ii", 1, 3), 2)
+    checks = [
+        ("whole TOC", parse_gff_toc(whole) == {"GPL": 2, "TEXT": 3}),
+        (
+            "every truncation is refused",
+            all(parse_gff_toc(whole[:n]) is None for n in range(len(whole))),
+        ),
+        ("last entry", parse_gff_toc(gff(kind, 1)[:-1]) is None),
+        ("whole last entry", parse_gff_toc(gff(kind, 1)) == {"GPL": 2}),
+    ]
+    roots = [Path("games"), Path("extra")]
+    for path, want in (
+        ("games/ds1/A.GFF", "ds1"),
+        ("games/a/b/c/A.GFF", "a/b"),
+        ("extra/x/A.GFF", "x"),
+        ("games/A.GFF", "."),
+    ):
+        checks.append((f"label {path}", game_label(Path(path), roots) == want))
+    for label, ok in checks:
+        print(f"{'PASS' if ok else 'FAIL'}: {label}")
+    return 0 if all(ok for _, ok in checks) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         help="refresh the baseline from `gff-cat kind --list` output",
     )
     ap.add_argument("--json", action="store_true", help="machine JSON")
+    ap.add_argument("--selftest", action="store_true", help="synthetic TOC checks")
     args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest()
 
     roots = [Path(r) for r in args.roots.split(",") if r]
     for r in roots:

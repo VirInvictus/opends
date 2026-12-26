@@ -4,6 +4,64 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## gff-edit v0.7.0 (2026-12-26): Keep extracted files inside the output folder
+
+- `gff-cat extract --all` and `dump-text` write bytes that are unsafe
+  in a file name as `%xx`. A damaged or crafted GFF with a chunk kind
+  such as `../x` could write outside the output folder (#81). Names for
+  the games' own chunk kinds are unchanged.
+- Add `FourCC::parse_padded` and `FourCC::filename_stem` to the library,
+  replacing the copies in the other tools (#102).
+- `extract-catalogue.py` finds release as well as debug `gpl-disasm`
+  builds, then `$PATH`, and accepts `--gpl-disasm` (#96). It refuses
+  damaged GFF files with a message.
+- `format-coverage.py` checks the last table entry against the end of
+  the file, labels files under any search folder correctly, and has a
+  `--selftest` that runs in CI (#100).
+
+## image-extract v0.6.0 (2026-12-26): Keep frame order and share GIF assembly
+
+- `image-pack --frames-dir` orders numbered files by value. `frame-10`
+  used to come before `frame-2`, which scrambled animations of more
+  than ten frames (#82).
+- `image-pack --kind` accepts any case and refuses kinds that hold no
+  bitmap. Lowercase `bmp` used to pack the image upside down.
+- `--frames-all` deletes the chunk's numbered frames from an earlier
+  run first, so a shorter animation no longer ends with old frames.
+- `--gif-fps 0` is refused, and `--all` can no longer be combined with
+  `--id`, `--frame`, `--frames-all` or `--gif`, which it ignored.
+- GIF assembly is now one library module, `image_extract::gif`, shared
+  with `region-render`. It uses a private temporary folder that is
+  removed on failure too, and accepts paths containing `%` or starting
+  with `-`.
+- The DS1 RLE decoder refuses a run that reads past its own span. Every
+  shipped image decodes as before.
+
+## font-extract v0.1.1 (2026-12-26): Check glyph dimensions
+
+- `font-pack` checks each PNG's width and height. A 3x27 image has as
+  many pixels as a 9x9 glyph and used to be packed as garbage (#84).
+- Refuse glyph widths above 65535, which were cut to 16 bits.
+- `--scale 0` is refused and an oversized `--scale` is an error; both
+  used to crash.
+
+## ovr-carve v0.1.2 (2026-12-26): Reject malformed maps
+
+- Refuse a file shorter than its header and map offsets outside the
+  file with a clear error. They used to crash or wrap around (#86).
+- The "too large" error names the real limit, 33553920 bytes.
+- Output for both games is unchanged.
+
+## region-render v0.9.1 (2026-12-26): Draw DS2 entities upright
+
+- Draw entities stored as `PLNR` or `PLAN` the right way up. They were
+  flipped top to bottom, which affected 20 Wake of the Ravager regions
+  (#92). Shattered Lands output is unchanged.
+- Refuse a wall map of the wrong length and a region number too large
+  for wall lookup. Both used to crash.
+- Remove numbered frames from an earlier run before writing an
+  animation, and refuse `--gif-fps 0`.
+
 ## repro v0.5.1 (2026-12-26): Keep the overlay on paths with spaces
 
 - Quote every host path in the DOSBox mount commands. With a space in

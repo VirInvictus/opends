@@ -24,7 +24,7 @@ struct Cli {
     #[arg(long, default_value_t = 100)]
     id: i32,
     /// Preview pixel scale.
-    #[arg(long, default_value_t = 2)]
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..))]
     scale: u32,
     /// Render TEXT through a transliteration rules file with this
     /// font, writing <output>/text.png. The rules map displayed
@@ -61,7 +61,7 @@ fn main() -> Result<()> {
             }
             None => None,
         };
-        let png = render_text(&font, text, rules.as_deref(), cli.scale);
+        let png = render_text(&font, text, rules.as_deref(), cli.scale)?;
         write_gray_png(&cli.output.join("text.png"), &png.0, png.1, png.2)?;
     }
 
@@ -138,6 +138,21 @@ fn write_gray_png(path: &Path, pixels: &[u8], width: u32, height: u32) -> Result
     Ok(())
 }
 
+/// Largest image to draw, in pixels: far past any readable preview.
+const MAX_CANVAS: u64 = 1 << 28;
+
+/// A blank `w` x `h` image at `scale`, or an error if it is too large.
+fn canvas(w: u64, h: u64, scale: u32) -> Result<(Vec<u8>, u32, u32)> {
+    let side = |n: u64| n.checked_mul(scale.into()).filter(|&n| n <= MAX_CANVAS);
+    let (Some(w), Some(h)) = (side(w), side(h)) else {
+        anyhow::bail!("the image is too large at --scale {scale}");
+    };
+    if w * h > MAX_CANVAS {
+        anyhow::bail!("a {w}x{h} image is too large; use a smaller --scale");
+    }
+    Ok((vec![255u8; (w * h) as usize], w as u32, h as u32))
+}
+
 /// A 16x16 grid of all glyphs, scaled, one-pixel gutters.
 fn write_preview(path: &Path, font: &FontResource, scale: u32) -> Result<()> {
     let cell_w = font
@@ -150,10 +165,11 @@ fn write_preview(path: &Path, font: &FontResource, scale: u32) -> Result<()> {
     let cell_h = GLYPH_HEIGHT as u32;
     let cols = 16u32;
     let rows = GLYPH_COUNT as u32 / cols;
-    let w = (cols * cell_w + cols + 1) * scale;
-    let h = (rows * cell_h + rows + 1) * scale;
-
-    let mut image = vec![255u8; (w * h) as usize];
+    let (mut image, w, h) = canvas(
+        (cols * cell_w + cols + 1).into(),
+        (rows * cell_h + rows + 1).into(),
+        scale,
+    )?;
     for (idx, glyph) in font.glyphs.iter().enumerate() {
         let gx = idx as u32 % cols;
         let gy = idx as u32 / cols;
@@ -188,7 +204,7 @@ fn render_text(
     text: &str,
     rules: Option<&[translit::Rule]>,
     scale: u32,
-) -> (Vec<u8>, u32, u32) {
+) -> Result<(Vec<u8>, u32, u32)> {
     let encoded = match rules {
         Some(rules) => translit::encode_to_game_charset(text, rules),
         None => text.to_string(),
@@ -199,13 +215,11 @@ fn render_text(
         .collect();
 
     let advance = |g: &FontGlyph| (g.width as u32 + 1) * scale;
-    let w_total: u32 = glyphs
+    let units: u64 = glyphs
         .iter()
-        .map(|g| g.map(advance).unwrap_or(scale))
-        .sum::<u32>()
-        + scale;
-    let h_total = (GLYPH_HEIGHT as u32 + 2) * scale;
-    let mut image = vec![255u8; (w_total * h_total) as usize];
+        .map(|g| g.map_or(1, |g| g.width as u64 + 1))
+        .sum();
+    let (mut image, w_total, h_total) = canvas(units + 1, GLYPH_HEIGHT as u64 + 2, scale)?;
 
     let mut cursor = scale;
     for slot in &glyphs {
@@ -232,5 +246,5 @@ fn render_text(
             cursor += scale;
         }
     }
-    (image, w_total, h_total)
+    Ok((image, w_total, h_total))
 }

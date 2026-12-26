@@ -23,7 +23,8 @@ Depends on `gff-edit` for GFF I/O and `image-extract` for the
   renders the entity layer as a frame sequence; `--gif` bundles
   it into a single animated GIF via `ffmpeg` (default 8 fps,
   `--gif-fps N` overrides). Frames stay in a sibling
-  `<stem>-frames/` directory for editing reuse.
+  `<stem>-frames/` directory for editing reuse; the next run
+  replaces its numbered frames, so edit copies.
 - **Animated palette** (`--animate-palette`): the engine's VGA
   colour cycling, decoded from `DSUN.EXE` (see
   `docs/reference/dsun-exe-re.md` 4.5.5-4.5.6). One rendered frame is one

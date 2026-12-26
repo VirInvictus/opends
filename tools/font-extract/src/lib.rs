@@ -170,6 +170,9 @@ pub fn build(font: &FontResource) -> Result<Vec<u8>, FontError> {
                 max: GLYPH_COUNT - 1,
             });
         }
+        if glyph.width > u16::MAX as usize {
+            return Err(FontError::Oversize);
+        }
         if glyph.pixels.len() != glyph.width * GLYPH_HEIGHT {
             return Err(FontError::BadPixelDims {
                 glyph: glyph.code,
@@ -303,6 +306,17 @@ mod tests {
             build(&font),
             Err(FontError::BadCodeCoverage { max: 255 })
         ));
+    }
+
+    #[test]
+    fn build_refuses_a_width_past_16_bits() {
+        // Glyph 255 is last, so no later offset gives it away.
+        let mut font = synth();
+        for width in [1 << 16, usize::MAX] {
+            font.glyphs[255].width = width;
+            font.glyphs[255].pixels = vec![0; width.saturating_mul(GLYPH_HEIGHT).min(1 << 20)];
+            assert!(matches!(build(&font), Err(FontError::Oversize)));
+        }
     }
 
     #[test]

@@ -351,6 +351,44 @@ impl FourCC {
         Ok(Self([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
+    /// Parse a 3- or 4-character kind as typed on a command line,
+    /// padding with a trailing space (`GPL` is `"GPL "` on disk).
+    pub fn parse_padded(s: &str) -> Result<Self, GffError> {
+        let bytes = s.as_bytes();
+        if !(3..=4).contains(&bytes.len()) {
+            return Err(GffError::BadKind(s.to_string()));
+        }
+        let mut padded = [b' '; 4];
+        padded[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self(padded))
+    }
+
+    /// The kind as the start of a file name: `"GPL "` is `GPL`.
+    ///
+    /// A GFF can hold any four bytes here, so whatever could leave
+    /// the target directory or is not portable in a name becomes
+    /// `%xx` (as does `%`, which keeps names unique). `"../x"` is
+    /// `..%2fx`. The result is never empty.
+    pub fn filename_stem(&self) -> String {
+        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
+        let trimmed = &self.0[..end];
+        let bytes = if trimmed.is_empty() {
+            &self.0[..]
+        } else {
+            trimmed
+        };
+        let mut out = String::new();
+        for &b in bytes {
+            let safe = b.is_ascii_graphic() && !br#"/\:*?"<>|%"#.contains(&b);
+            if safe || (b == b' ' && !trimmed.is_empty()) {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02x}"));
+            }
+        }
+        out
+    }
+
     pub fn as_bytes(&self) -> &[u8; 4] {
         &self.0
     }
@@ -430,6 +468,9 @@ pub enum GffError {
 
     #[error("FOURCC must be exactly 4 bytes: got {0:?}")]
     BadFourCC(String),
+
+    #[error("chunk kind must be 3 or 4 characters: got {0:?}")]
+    BadKind(String),
 
     #[error("segmented type {kind} requires a GFFI type but none is present in the TOC")]
     MissingGffiType { kind: FourCC },
@@ -973,6 +1014,40 @@ mod tests {
         v.extend_from_slice(&1i32.to_le_bytes());
         v.extend_from_slice(&0u16.to_le_bytes()); // free list
         v
+    }
+
+    #[test]
+    fn parse_padded_accepts_three_or_four_characters() {
+        assert_eq!(FourCC::parse_padded("GPL").unwrap(), FourCC(*b"GPL "));
+        assert_eq!(FourCC::parse_padded("TEXT").unwrap(), FourCC(*b"TEXT"));
+        for bad in ["", "GP", "TEXTS"] {
+            assert!(matches!(
+                FourCC::parse_padded(bad),
+                Err(GffError::BadKind(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn filename_stem_is_one_unique_path_component() {
+        for (kind, want) in [
+            (b"GPL ", "GPL"),
+            (b"TEXT", "TEXT"),
+            (b"IT1R", "IT1R"),
+            (b"../x", "..%2fx"),
+            (b"/tmp", "%2ftmp"),
+            (b"a\\b ", "a%5cb"),
+            (b"C:x ", "C%3ax"),
+            (b"%2f ", "%252f"),
+            (b"    ", "%20%20%20%20"),
+            (b"A\0\xff\n", "A%00%ff%0a"),
+        ] {
+            let stem = FourCC(*kind).filename_stem();
+            assert_eq!(stem, want);
+            let name = format!("{stem}-1.bin");
+            let parts: Vec<_> = Path::new(&name).components().collect();
+            assert!(matches!(parts[..], [std::path::Component::Normal(_)]));
+        }
     }
 
     #[test]

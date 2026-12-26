@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use gff_edit::{FourCC, Gff};
 use serde::Serialize;
@@ -142,26 +142,6 @@ fn kind_description(kind: FourCC) -> Option<&'static str> {
         .map(|(_, d)| *d)
 }
 
-/// FOURCC formatted for use in a filename: trailing spaces stripped.
-/// `GPL ` becomes `GPL`; `TEXT` stays `TEXT`.
-fn kind_filename(kind: FourCC) -> String {
-    String::from_utf8_lossy(kind.as_bytes())
-        .trim_end()
-        .to_string()
-}
-
-/// Parse a 3- or 4-char FOURCC string, padding with a trailing space
-/// for 3-char inputs (matches the DOS convention: `GPL` → `"GPL "`).
-fn parse_kind_padded(s: &str) -> Result<FourCC> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 || bytes.len() > 4 {
-        bail!("FOURCC must be 3 or 4 characters: {s:?}");
-    }
-    let mut padded = [b' '; 4];
-    padded[..bytes.len()].copy_from_slice(bytes);
-    Ok(FourCC::new(padded))
-}
-
 #[derive(Parser)]
 #[command(
     name = "gff-cat",
@@ -203,7 +183,8 @@ enum Cmd {
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
         /// Dump every chunk to `<output>/<kind>-<id>.bin`. Requires
-        /// `-o <dir>`.
+        /// `-o <dir>`. Bytes of a damaged kind that are unsafe in a
+        /// file name are written as `%xx`.
         #[arg(long, requires = "output")]
         all: bool,
     },
@@ -402,7 +383,7 @@ fn cmd_extract(
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
         for c in gff.chunks() {
-            let name = format!("{}-{}.bin", kind_filename(c.kind), c.id);
+            let name = format!("{}-{}.bin", c.kind.filename_stem(), c.id);
             let path = out_dir.join(&name);
             std::fs::write(&path, gff.read_chunk(c))
                 .with_context(|| format!("writing {}", path.display()))?;
@@ -417,7 +398,7 @@ fn cmd_extract(
 
     let kind = kind.ok_or_else(|| anyhow!("kind is required (or pass --all)"))?;
     let id = id.ok_or_else(|| anyhow!("id is required (or pass --all)"))?;
-    let fourcc = parse_kind_padded(&kind)?;
+    let fourcc = FourCC::parse_padded(&kind)?;
     let bytes = gff
         .read(fourcc, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", fourcc, id, file.display()))?;
@@ -444,7 +425,7 @@ fn cmd_replace(
     output: PathBuf,
 ) -> Result<()> {
     let gff = Gff::open(&file).with_context(|| format!("opening {}", file.display()))?;
-    let fourcc = parse_kind_padded(&kind)?;
+    let fourcc = FourCC::parse_padded(&kind)?;
     let new_bytes = std::fs::read(&bytes_file)
         .with_context(|| format!("reading replacement bytes from {}", bytes_file.display()))?;
     let result = gff
@@ -463,7 +444,7 @@ fn cmd_dump_text(file: PathBuf, output: PathBuf) -> Result<()> {
         if !is_text_kind(c.kind) {
             continue;
         }
-        let name = format!("{}-{}.txt", kind_filename(c.kind), c.id);
+        let name = format!("{}-{}.txt", c.kind.filename_stem(), c.id);
         let path = output.join(&name);
         std::fs::write(&path, gff.read_chunk(c))
             .with_context(|| format!("writing {}", path.display()))?;
@@ -494,7 +475,7 @@ fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
         let id: i32 = id_str
             .parse()
             .with_context(|| format!("parsing id from {}", path.display()))?;
-        let kind = parse_kind_padded(kind_str)
+        let kind = FourCC::parse_padded(kind_str)
             .with_context(|| format!("parsing kind from {}", path.display()))?;
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         replacements.push((kind, id, bytes));
@@ -526,7 +507,7 @@ fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
 
 fn cmd_what(file: PathBuf, kind: String, id: i32) -> Result<()> {
     let gff = Gff::open(&file).with_context(|| format!("opening {}", file.display()))?;
-    let fc = parse_kind_padded(&kind)?;
+    let fc = FourCC::parse_padded(&kind)?;
     let bytes = gff
         .read(fc, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", fc, id, file.display()))?;
@@ -630,7 +611,7 @@ fn cmd_kind(fourcc: Option<String>, list: bool) -> Result<()> {
         return Ok(());
     }
     let fourcc = fourcc.ok_or_else(|| anyhow!("provide a FOURCC or pass --list"))?;
-    let fc = parse_kind_padded(&fourcc)?;
+    let fc = FourCC::parse_padded(&fourcc)?;
     match kind_description(fc) {
         Some(desc) => println!("{fc}  {desc}"),
         None => println!("{fc}  (no catalogue entry)"),

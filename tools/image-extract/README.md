@@ -45,9 +45,10 @@ image-pack --kind ICON sprite-edited.png \
     | gff-cat replace RESOURCE.GFF ICON 2000 - -o patched.gff
 ```
 
-`--frames-dir <dir>` packs every `*.png` in sorted-filename
-order as a multi-frame chunk. Round-trips the v0.3.0
-`image-extract --frames-all` output.
+`--frames-dir <dir>` packs every `*.png` as a multi-frame chunk,
+in filename order with numbers compared as numbers (`frame-2`
+before `frame-10`). Round-trips `image-extract --frames-all`
+output.
 
 The encoder cap test: 883 / 883 DS1 RLE frames across the
 DS1 + DS2 corpus pack → re-parse → decode pixel-identical to
@@ -94,7 +95,8 @@ let chunk_bytes: Vec<u8> = encode_bitmap_rle(&[frame])?;
   `image-pack --kind` and `gff-cat replace`: UI chunk classes
   (`BMP `/`PORT`/`ICON`) store DS1-RLE rows top-down and world
   chunk classes (`TILE`/`OMAP`/`BMAP`) bottom-up, so the kind
-  picks the row order (see the v0.5.2 patchnotes entry).
+  picks the row order (see the v0.5.2 patchnotes entry). Any case
+  works; a kind that holds no bitmap is refused.
 
 ## Limitations
 
@@ -153,15 +155,18 @@ Single-frame mode: `-o` is a file path (defaults to
 
 `--all` mode: `-o` is a directory; each frame writes as
 `<KIND>-<ID>-<FRAME>.png` under it. Errors per-frame are
-logged to stderr; the run continues.
+logged to stderr; the run continues. It cannot be combined with
+`--id`, `--frame`, `--frames-all` or `--gif`.
 
 `--frames-all --gif`: after writing the frame PNGs, bundles
 them into `<KIND>-<ID>.gif` inside the output directory by
 shelling out to `ffmpeg` (two-pass palettegen/paletteuse,
 `dither=none`: the same pipeline `region-render --gif` uses, so
 pixel-art colours stay exact). `--gif-fps` sets the frame rate
-(default 8). The frame PNGs are kept; delete them if you only
-want the GIF. A missing `ffmpeg` is a clear error, not a silent
+(default 8, at least 1). The frame PNGs are kept; delete them if
+you only want the GIF. Before writing, `--frames-all` deletes that
+chunk's `<KIND>-<ID>-frame-<N>.png` files from an earlier run, so
+keep edited frames somewhere else. A missing `ffmpeg` is a clear error, not a silent
 skip. Needs at least 2 decodable frames. APNG output stays
 deferred; ffmpeg's `-f apng` muxer is the obvious route if it is
 ever wanted.
