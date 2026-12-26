@@ -251,7 +251,7 @@ switches are per-launch, ours are per-install). The overlay-coverage
 argument for file patching ("covered every time it loads") is
 worth a citation in fix-format.md's rationale when next touched.
 
-## 3. Follow-up worklist — EXECUTED 2026-11-23
+## 3. Follow-up worklist: EXECUTED 2026-11-23
 
 All eight items worked the same day; each landed as follows.
 

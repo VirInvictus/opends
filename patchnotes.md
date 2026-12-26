@@ -4,6 +4,41 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Reference corrections (2026-12-26): Weapon transfer, idle scripts and text formatting
+
+Three open questions about the original games, settled from their bytes.
+Nothing here was checked in a running game.
+
+- New listing,
+  [weapon-transfer.md](docs/catalogues/weapon-transfer.md): what each of
+  the 51 weapons a DS1 party can carry becomes in DS2. 23 change
+  material, 6 change damage and 5 change their plus. Draketooth's
+  Strength bonus becomes Intelligence, and Dag's Dagger's Charisma bonus
+  becomes movement. The item tables now name the power id and the
+  material bits (#68).
+- A script set with `noorderstrigger` stays registered and runs again on
+  each idle pass. So clearing a final-battle stage quickly delays the
+  next stage; it does not break the battle, as these docs said.
+  `fix.ds1.script-repairs` removes that delay. Its bytes are unchanged
+  (#109).
+- The screens' text formatter does have the three quirks Arkana listed:
+  `%n` prints an `n`, left-justified fields are padded with the
+  conversion letter, and a string precision does not cut the string. The
+  script text formatter has none of them. No format string in either
+  `DSUN.EXE` triggers them (#108).
+
+Documentation upkeep:
+
+- The tool READMEs match the current options, including `repro --play`,
+  the `save-inspect` compare commands and the `region-render` layer
+  flags (#95).
+- The links in the mining release guide work, three December reports are
+  in the docs index, and two old records are marked historical.
+  `project.done` and a stray screen recording are gone (#97).
+- The old QA rig report warns that it ran beta.4, whose tracking fix had
+  wrong bytes. The beta references themselves moved to beta.6 with that
+  release (#99).
+
 ## opends v0.2.0 (2026-12-26): Find sibling tools and pass paths safely
 
 - `opends` runs the tools that sit beside it first, so a debug build no

@@ -647,8 +647,9 @@ leave maneuvering room).
 > ## 🔊 QA CHECKPOINT D6: Final battle stage gate (fix.ds1.script-repairs, GPL-62 @4323)
 > **Save:** `QA-D6-pre` immediately before the War triggers · clear a
 > stage quickly, inside the inter-stage time window.
-> **Pass:** the next stage still starts. Unpatched: the battle strands
-> (the stage gate exits without re-arming). The old workaround,
+> **Pass:** the next stage still starts. Unpatched: it starts only
+> after a pause (the stage gate retries until its window has
+> elapsed). The old workaround,
 > dragging out every fight, is what this fix retired.
 > Variant 4 (empty arena): start any combat, use the genie bottle's
 > "help me defeat an army" mid-combat; with the war-aid wish wave 1 is

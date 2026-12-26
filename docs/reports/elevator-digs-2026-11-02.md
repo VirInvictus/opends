@@ -63,7 +63,7 @@ From `gpl-disasm --kind GPL --id 287` (`scratch/rea-bridge/gpl287.txt`):
   sound 115, `noorderstrigger 1598, 287, GNAME[38]`,
   `request 37, GNAME[39], 0, 0`, then a GF[640]/GF[639] gate with
   cart repositioning (`request 9` loops for NAME(-360)/(-288)/(-289)),
-  then `local sub entry_0x086e` — the floor dispatch fanning out to
+  then `local sub entry_0x086e`: the floor dispatch fanning out to
   the 14 floor handlers, each ending in
   `tport 32766, 57, x, y` (party, region 57, per-floor coordinates;
   tports at cs 0x963, 0x9ab, 0xa0c, 0xa6d, 0xac6, 0xb08, 0xb3e,

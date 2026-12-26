@@ -26,8 +26,8 @@ Conflicts).
 | TimQuester/DarkSunTools | issue #14 + Dec 10 update | v1.16.5 (Dec 14), 52 commits reviewed | Apache-2.0 | format commits (OJFF/RDFF, BMA/ACF, DATA, NAME), string codec, releases | resource-text coverage spot-checked, not exhaustive |
 | CalvinRodo/yuan-ti | f61c5bd / v0.1.65 (Nov 7) | pushed_at 2026-11-07 (frozen) | their own license; approximation vs original separated | tracker (branches, PRs, issues) | private-fork activity unknowable; Calvin's Reddit chats out of scope |
 | Preserver Engine | issue #33 + Dec 11 exchange | Dec 18 | published evidence only (no public repo) | #33 thread, adoption accuracy audit, account/repo hunt | runtime measurements remain Preserver's word (correctly attributed); ElWardoLoco association uncorroborated |
-| dsoageofheroes (7 repos) | cross-read pins | tips: all pins == tips (libgff `839b11d` May 2025) | MIT/varied | fetch + metadata for all 7 | none — frozen |
-| JohnGlassmyer/dsun_music | prior adoption baselines | `79b6927` (2021-12-09) == tip | MIT | fetch + account sweep | none — frozen |
+| dsoageofheroes (7 repos) | cross-read pins | tips: all pins == tips (libgff `839b11d` May 2025) | MIT/varied | fetch + metadata for all 7 | none (frozen) |
+| JohnGlassmyer/dsun_music | prior adoption baselines | `79b6927` (2021-12-09) == tip | MIT | fetch + account sweep | none (frozen) |
 | greg-kennedy/DarkSunOnline (.dso-online) | symbols.txt mining (3,530/3,527) | `675aa86` (2025-05-27) == tip | AGPL-3.0 research-only | symbols re-count, wiki, issues, account | "actively maintained Feb 2026" claim in our profile is publicly unverifiable |
 | ScummVM + ecosystem sweep | upstream-projects §9 | Dec 19 | - | scummvm.org news, engines dir, commit search, GitHub project search | wiki behind Anubis (site-search only); forums thread not read in depth |
 
@@ -49,7 +49,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   `2a92a11` (PR #60, Dec 2, release 0.1.3-alpha) redefines the
   ORIGINAL engine's latent kind-2 string type. The reader routine
   (pattern `8ADA80E303C0E202C0EB060AD3`, exactly once per binary:
-  DS1 file 0xD14D, DS2 0xF726) computes `(x << 2) & 0xFF` — a SHIFT
+  DS1 file 0xD14D, DS2 0xF726) computes `(x << 2) & 0xFF`, a SHIFT
   that drops the carried bits (`and bl,3` before `shr bl,6` zeroes
   the or), so stored `0xC0` decodes to `0x00` and NO input byte
   decodes to `0x03`: the original kind-2 form cannot terminate,
@@ -58,7 +58,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   pass-through with a real 0x03 terminator. CORRECTION from claim
   verification: the mining agents first read the routine as a
   rotate-left-2, and OpenDS's gpl-vm.md:325 plus the gpl-disasm/
-  gpl-asm decoders encode that rotate reading — which differs from
+  gpl-asm decoders encode that rotate reading, which differs from
   the engine for 192 of 256 stored values. Arkana's ORIGINAL_BUGS
   entry (shift, unterminating) is byte-correct. The correction is
   now TWO items: fix our own latent-kind-2 semantics/doc (no
@@ -66,7 +66,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   dialect-fork caveat for when Recompiled-tooled data lands
   (TimQuester's Russian translations, announced for January).
   **verify first** (our byte-read vs the engine's runtime behavior
-  cannot be exercised — kind 2 is unused), then update gpl-vm.md
+  cannot be exercised, as kind 2 is unused), then update gpl-vm.md
   string sub-types, the decoders, and gpl-bytecode.md.
 - **Widescreen/day-night RE research docs** (`83d6455` Dec 6, SL doc
   corrected `0783f0d` Dec 8): DS2 redraw entry points (centre camera
@@ -76,7 +76,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   (§6 + dispatch-table-ds2/engine-quirks verify-first candidates).
 - **WOTR sprite decode** (`aef86bd`/`e648e9f`, ravager_blit.c):
   independent engine-side corroboration of our PLAN/PLNR decode;
-  one micro-delta — the codec tag sits at frame +5 (one unnamed byte
+  one micro-delta: the codec tag sits at frame +5 (one unnamed byte
   at +4), where presentation-formats.md §1's phrasing implies +4.
   **known already** + one-line verify-first on the doc.
 - **Release train + docs restructure**: 10 alpha releases, docs/
@@ -108,7 +108,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   cure-and-alhena note gives exact bytes (ovr32 0x78BA0, spell 127 →
   file 0x7958F: `push 80003h`, 3d8, `add ax,3` = 3d8+3) and says our
   "data-vs-text gap confirmed 2026-11-17" (spell-effects.md ~:144)
-  is wrong — they traced the handler we recorded as untraced.
+  is wrong, they traced the handler we recorded as untraced.
   **verify first** (re-trace in our clone), then update
   spell-effects.md + known-bugs §3.7 row 8.
 - **Original-game bug ledger extensions** (their GAME-BUGS.md at
@@ -141,7 +141,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   +12h/+14h), creature sheet 47h bytes at DS:1661h with all field
   offsets, DSUN.EXE doc addresses are file offsets not linear,
   overlay segment immediates are fixed up at load (**patches may
-  never move a segment word** — a patch-authoring safety rule for
+  never move a segment word**, a patch-authoring safety rule for
   our own lane), cast-per-slot = spell byte +0 bits 2-7, off-sphere
   cast = caster level 0, GPL opcode usage census per game (SL
   250 scripts/67,566 commands, DS2 350/108,215), encumbrance/Move
@@ -152,7 +152,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   store, DS2 evicts on demand, area palettes PAL 1-45 with private
   entries 80-127/223-239 and per-area 224-239, cycled colours SL
   0-15+240-248 vs DS2 1-31 with cycler runs (SL table 16×8 at CS:6,
-  set by region load 1CECFh, driven every 8 ticks; DS2 2CFDCh) —
+  set by region load 1CECFh, driven every 8 ticks; DS2 2CFDCh);
   #53-adjacent; XOR line/point draw reads plane 0 with the read map
   never set (166B5h/16B58h, DS2 18BE5h/19088h). **update docs /
   flag into #53**.
@@ -168,14 +168,14 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
 ### Zenlor darksun
 
 - **Region palette rule (feeds #53)**: commit `fcd457c` (Dec 10): the
-  region number IS the PAL id — fn_31ADB (file 0x26EDB) reads
+  region number IS the PAL id: fn_31ADB (file 0x26EDB) reads
   `PAL `/region from GPLDATA.GFF and writes all 256 DAC entries;
   GPLDATA carries PAL ids 1..45; the 46-byte table at DSUN.EXE file
   0x4CA20 is unreferenced by the loader (byte-confirmed rule: the
   function at 0x26EDB pushes 'PAL ' with the sign-extended region id
   and no lookup). CORRECTION from claim verification: Zenlor's
   commit frames the table as sitting in an "all-zero block", but
-  that framing mixes coordinate systems — the block bounds are
+  that framing mixes coordinate systems: the block bounds are
   load-module-relative while the table address is a file offset, and
   at its actual file offset the bytes are flanked by non-zero data.
   Dead-ness rests on the loader not referencing it, which holds.
@@ -207,32 +207,32 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   0.5.2), world classes keep the libgff bottom-up order. **known
   already** (ours now), doc updated in the same release.
 - **SCMD 0x20**: commit `95a9a4c` (Dec 8) reads flag 0x20 as a
-  sound-slot trigger — CONFLICTS with Preserver Engine's sprite-swap
+  sound-slot trigger: CONFLICTS with Preserver Engine's sprite-swap
   reading (yuan-ti issue #164). OpenDS has no SCMD flag table in any
   reference doc. **verify first** (our own byte pass) before adding
   the flags row to object-formats.md.
 - **Smaller leads**: 0x3A go param1 = destination OBJECT id, not
-  packed coords (all 21 shipped sites; 0x3C goxy is the tile form) —
+  packed coords (all 21 shipped sites; 0x3C goxy is the tile form);
   **update docs** (gpl-opcodes 0x3A Notes); corpus-survey hazard
   (pre-fix gpldis re-decoded setrecord chain bytes as instructions,
-  so any corpus statistic taken pre-fix is unreliable — relevant to
-  #54's survey counts) — **verify first**; saving-throw decode
+  so any corpus statistic taken pre-fix is unreliable, relevant to
+  #54's survey counts); **verify first**; saving-throw decode
   (adjusted d20 must REACH the value; record byte 31 bit 0 enables,
   bits 5..7 category; word +17 bit 0x8000 = save-for-half vs
-  cancel) — **verify first** vs spell record docs; spell effect
+  cancel); **verify first** vs spell record docs; spell effect
   dispatch is fully indirect (no compare chain; status byte
-  [actor+0x3c] via computed pointer) — **verify first**; sprite
+  [actor+0x3c] via computed pointer); **verify first**; sprite
   draw records at ds:0x57d0 (10-byte, zkey = object index; the
-  active per-frame table is 0x57d0, not the 0x8e94 display list) —
+  active per-frame table is 0x57d0, not the 0x8e94 display list);
   **verify first**; their prior-art page's two pull-backs
   (segmented TOC runs begin at seg header +12; an open 0x5D sound
-  param-count ambiguity 4-vs-1) — **verify first** on gpl-bytecode.md.
+  param-count ambiguity 4-vs-1); **verify first** on gpl-bytecode.md.
 - **Known already (corroboration)**: 0x25 clone = 6 params; GPL
-  evaluation order (strict left-to-right, no precedence — gplh.md
+  evaluation order (strict left-to-right, no precedence, gplh.md
   was retracting Zenlor's own earlier claim, ours was right); DAC
   expand `(v << 2) | (v >> 4)`.
 - **Canonical vs mirror**: sr.ht public, same six branches, tips
-  identical (log/master RSS; api.sr.ht 404s, GraphQL needs auth —
+  identical (log/master RSS; api.sr.ht 404s, GraphQL needs auth;
   deeper tree diffs not done). gplh.md and the Ghidra/FBOV tooling
   live on side branches, not master. Zenlor's "oracle" rebuild is
   private/LLM-assisted per his #49 comment: DSUN.EXE file offsets
@@ -241,19 +241,19 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
 ### Arkana-Mechanika-Studios/dark-sun-shattered-lands-enhanced
 
 - **Span header completed (feeds #51)**: BitmapFrame.cs gives the
-  full header — "an x word (high bit: the last span of the row), the
+  full header: "an x word (high bit: the last span of the row), the
   decoded pixel count, the encoded byte count and the encoded
   bytes"; byte+2 = decoded pixel count, byte+3 = encoded byte count;
   the flags byte is the x word's high byte (0x8000 last-span, 0x01
   +256 column). Engine coordinates: gfx_draw_bitmap sub_1FF2A exe
   0x1532A, span stream 0x15452, run controls 0x15535. **update docs**
-  (presentation-formats §1 wording) — #51 shipped in v0.5.2.
+  (presentation-formats §1 wording), #51 shipped in v0.5.2.
 - **Transparency semantics (feeds #52)**: "rows are packed from
   column 0 with index-0 pixels as solid pixels, so areas that were
   transparent in the original sprite become opaque"; "leave index 0
   (or a chosen key colour) uncovered so it stays transparent";
   "Pixels no span covers are transparent" (decoder doc). **update
-  docs** — #52 shipped in v0.5.3.
+  docs**, #52 shipped in v0.5.3.
 - **Row order**: their decoder maps the row byte straight to image y
   with no flip path (implementation evidence, marked asserted per
   their TRACEABILITY rule, no UNCERTAIN flag). Independent third
@@ -268,7 +268,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   newer refines the rule. **#53 evidence** (second independent
   confirmation; runtime verification on our side stays the gate).
 - **Kind-2 decoder entry CONFIRMED against bytes** (correction from
-  claim verification — the mining agents' first read had it
+  claim verification: the mining agents' first read had it
   backwards): their ORIGINAL_BUGS.md ReadBytes entry says the helper
   "means to rotate each byte left by two but masks the carried bits
   away, so it shifts instead; no byte decodes to 3 and every such
@@ -292,7 +292,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   this session; too large to fold here).
 - **TEXT_WINDOW.md**: text-window routine sub_84F23 (overlay 185)
   with all GPL call sites; geometry (text panel BMP 3007 at (0,0);
-  text box BMP 4002 at (58,6) — independently agrees with Zenlor's
+  text box BMP 4002 at (58,6); independently agrees with Zenlor's
   capture; portrait ICON 0x82A; 5 lines × 9 high, wrap 228 px);
   FONT/100 glyph pixels 0 = transparent, 0xFE body, 0x14 shadow
   ("all 1,422 narration shadow pixels of a GPL 175 menu are 0x11");
@@ -313,7 +313,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   executable catalogue, and the function table. **update docs** (§7
   profile).
 - **Container census delta**: chunk types BMP/ICON/TILE/WALL + PORT
-  + "BMA " — PORT and BMA are candidate presentation-formats deltas
+  + "BMA ": PORT and BMA are candidate presentation-formats deltas
   (Zenlor listed only four types). **verify first**.
 
 ### TimQuester/DarkSunTools
@@ -321,7 +321,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
 - **OJFF/RDFF names** (`51023a29`, v1.16.4): RDFF sub-record walk
   `{i8 loadAction @0, i16 type @2, i16 len @8, payload @10}`;
   combat name (1,2,49)→payload+33; mini (1,5,23)→payload+5; 410
-  named records. **known already** — object-formats.md documents all
+  named records. **known already**: object-formats.md documents all
   of it (and our 352 DS2 creatures + 58 minis = his 410 exactly).
 - **GFFI absence**: CINE.GFF carries no second GFFI marker (one hit
   at byte 0 vs GPLDATA.GFF's two); DarkSunRE's GffFile.cs states
@@ -330,15 +330,15 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   shipped files).
 - **BMA/ACF animation + palette behavior**: container chain, delta
   canvas persistence, record grammar, op-01/14/15/16/3C semantics.
-  **known already** — cinematics-ds1.md documents every one; their
+  **known already**: cinematics-ds1.md documents every one; their
   BmaReader.cs literally cites that file.
 - **DATA 73-byte table**: `[params 32][name 32][short 8][flag 1]`;
   our 32+32+9 reading is compatible (byte 72 = 0 on all 320
   records). One provisional wrinkle: the same table as DATA chunks
-  in DS2 RESFLOP.GFF (floppy line) — OpenDS documents only the GOG
+  in DS2 RESFLOP.GFF (floppy line); OpenDS documents only the GOG
   copy. **verify first** (needs a floppy-line install).
 - **NAME records**: his new parser adopts OUR 25-byte stride
-  critique (index@22, flag@24) — the critique loop closed. His new
+  critique (index@22, flag@24), the critique loop closed. His new
   engine claims (records addressed as NAME+index*25; second/path
   string unread by the game) **verify first**.
 - **No kind-2 support**: GplStringCodec.cs at HEAD rejects subtype
@@ -349,7 +349,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   Recompiled renders the fork. **known already** for #54 context.
 - **Releases**: 13 tags Nov 1..Dec 14 (v1.10.0 → v1.16.5); Al-Quadim
   announced only (zero files/branches at HEAD). DSUN.EXE printable
-  string census (2,552 strings, 290 pointer-referenced) — OpenDS has
+  string census (2,552 strings, 290 pointer-referenced), OpenDS has
   none, **verify-first candidate** for a future lane.
 
 ### CalvinRodo/yuan-ti
@@ -364,7 +364,7 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
   with Zenlor; the shop half is **known already** (object-formats
   §4.1). Calvin never replied; **intentional divergence** items
   (#163 chargen level-2 start, #165 UI localization, #166 save
-  object names, #146 defiler class) — no doc action beyond optional
+  object names, #146 defiler class); no doc action beyond optional
   #163 notes.
 - **New actors**: `preserverengine` (see Preserver section);
   `artnavsegda` = TimQuester on #13 Dec 10 = the darksunrus author
@@ -373,17 +373,17 @@ divergence** (upstream's own choice, not engine evidence), **no delta**.
 ### Preserver Engine
 
 - **Adoption accuracy verified**: all three #33 claims are
-  represented accurately with credit — save map (file-formats §3.2
+  represented accurately with credit: save map (file-formats §3.2
   credits Preserver at :703; we independently read both tables back
   and filled in chunks 24/26/27/28 sizes 252/1,700/850/4),
   clock third condition (exploration-flow.md §8 credit, guard at
   0x25D56), shop arithmetic (object-formats §4.1, all file ranges
   match). Still Preserver-word-only: the runtime measurements
-  (11/700 ticks, arrow sale numbers, chunks 1-22 live byte-match) —
+  (11/700 ticks, arrow sale numbers, chunks 1-22 live byte-match);
   all correctly attributed. **known already / no delta**.
 - **No public repo** (verified Dec 19): preserverengine has 0 public
   repos; entire public history = the #33/#164 issue opens + Dec 18
-  collaborator adds on BOTH daaki85 repos (new since Dec 11 — a
+  collaborator adds on BOTH daaki85 repos (new since Dec 11: a
   watch item: their first code appearances may land upstream).
   ElWardoLoco: 0 repos, 0 events; the OE-notes association stays
   uncorroborated. **no delta** + watch.
@@ -414,12 +414,12 @@ Optional one-liner: "last upstream push 2021-12" in the §2 profile.
 
 **No delta on repo/symbols.** Tip 675aa86 (2025-05-27); symbols.txt
 re-counted exactly (5,777 records: 3,530 functions, 3,527 distinct
-names, 2,247 labels — matches dso-symbols.md). One **verify first**:
+names, 2,247 labels; matches dso-symbols.md). One **verify first**:
 our §3 "actively maintained as of February 2026" is publicly
 unverifiable (no push after 2025-05-27, no wiki edit after
-2025-03-22) — confirm by correspondence or correct to "last push
+2025-03-22); confirm by correspondence or correct to "last push
 2025-05". Greg's 2026 activity is upstream ScummVM MADE/KYRA work
-(PR #8008 merged Nov 20) — context only if we ever pitch an engine.
+(PR #8008 merged Nov 20), context only if we ever pitch an engine.
 
 ### ScummVM + new projects
 
@@ -434,7 +434,7 @@ unverifiable (no push after 2025-05-27, no wiki edit after
 - **NEW: artnavsegda/darksunrus** (created 2026-11-28, MIT, C#):
   public yuan-ti derivative with the Godot 4 engine, the Russian AI
   translation pipeline, a Region Node Map viewer (static MAS-script
-  analysis → party TELEPORT graph — RE value if mined), and
+  analysis → party TELEPORT graph, RE value if mined), and
   docs/ds2-analysis.md. Corroborates the wave-2 artnavsegda lead.
   **update docs** (new §4 row; the region-connectivity analysis is
   verify-first if mined).
@@ -446,7 +446,7 @@ unverifiable (no push after 2025-05-27, no wiki edit after
   decompilation prohibited) → facts-only citation at most.
   **update docs** (short row near §3; nothing portable).
 - **WATCH**: Rex St. John ("Reverse Engineering Spelljammer at
-  Claude for Games", 2026-10-12) — AI-assisted SSI RE workflow
+  Claude for Games", 2026-10-12), AI-assisted SSI RE workflow
   (Ghidra/DOSBox Staging/overlay merge), names Shattered Lands as
   his NEXT target; no Dark Sun repo exists yet (checked rexsaurus).
   Speculation-flagged: not started as of today.
@@ -458,26 +458,26 @@ unverifiable (no push after 2025-05-27, no wiki edit after
 
 ## Conflicts and resolutions
 
-1. **DS1-RLE row order** — Zenlor (top-down, live-capture) vs our
+1. **DS1-RLE row order**: Zenlor (top-down, live-capture) vs our
    docs and libgff port (bottom-up) vs Arkana decoder (top-down, no
    flip). RESOLVED by the runtime gate: a marker packed at the
    source's top-left rendered at the panel's bottom-left under the
    old bottom-up numbering and renders upright after the per-class
    fix; shipped in image-extract 0.5.2 with world classes unchanged
-   (their order is prior-QC-confirmed, not re-proven this session —
+   (their order is prior-QC-confirmed, not re-proven this session:
    recorded as a known scope limit in the patchnotes).
-2. **SCMD 0x20** — Zenlor "sound-slot trigger" vs Preserver "sprite
+2. **SCMD 0x20**: Zenlor "sound-slot trigger" vs Preserver "sprite
    swap"; both cite plausible addresses (DS:0x6690 vs DS:0x6694).
-   UNRESOLVED — needs our own byte pass before any flags row is
+   UNRESOLVED: needs our own byte pass before any flags row is
    written. Neither source is doubted lightly: they may describe
    DIFFERENT handlers both reachable from the flag (sprite swap +
    sound both), which only our own trace can settle.
-3. **Kind-2 decoder behavior** — Arkana's ORIGINAL_BUGS entry
+3. **Kind-2 decoder behavior**: Arkana's ORIGINAL_BUGS entry
    (shift, unterminating) vs our docs/decoders (rotate-left-2,
    0xC0-terminating). RESOLVED against the binary by the claim
    verification pass: the engine computes `(x << 2) & 0xFF` (the
    `and bl,3` before `shr bl,6` zeroes the carry-or), stored 0xC0
-   decodes to 0x00, and no input byte decodes to 0x03 — Arkana's
+   decodes to 0x00, and no input byte decodes to 0x03; Arkana's
    entry is byte-correct, and the FIRST mining agents' rotate
    reading (which this report originally repeated) was wrong. The
    open item moves to our side: gpl-vm.md:325 and the gpl-disasm/
@@ -487,10 +487,10 @@ unverifiable (no push after 2025-05-27, no wiki edit after
    should be corrected to the engine's actual semantics. One
    residual unknown: the helper's CALLER was not located (no call
    reference found; MZ relocation count 0), so whether the original
-   engine terminates kind-2 strings at all — and Arkana's "runs to
-   299 characters" — rests on the cap in the compare loop, not on a
+   engine terminates kind-2 strings at all, and Arkana's "runs to
+   299 characters" rests on the cap in the compare loop, not on a
    traced call path.
-4. **Cure Critical Wounds** — our spell-effects.md:144 "data-vs-text
+4. **Cure Critical Wounds**: our spell-effects.md:144 "data-vs-text
    gap confirmed 2026-11-17" vs OE's exact-byte counter-trace
    (3d8+3). The claim-verification pass independently checked the
    static bytes (key 127 → push 80003h, dice 3d8, add ax,3) and they
@@ -498,7 +498,7 @@ unverifiable (no push after 2025-05-27, no wiki edit after
    was traceable all along. Remaining: fold the correction into
    spell-effects.md + known-bugs §3.7 row 8 (doc-only; the byte work
    is done).
-5. **fix.ds1.tracking encoding** — OE's static read says the three
+5. **fix.ds1.tracking encoding**: OE's static read says the three
    class-slot detours (@0x60C/0x622/0x638) encode a malformed bitsnoop
    expression whose second operand swallows the closing bracket and
    the `field < 17` comparison. CONFIRMED in our own tree: the fix
@@ -508,7 +508,7 @@ unverifiable (no push after 2025-05-27, no wiki edit after
    <...and... field < 17)]`). Two corrections to OE's wording: the
    bitsnoop opcode is 0x20 (their note's `8c 20` phrasing conflated
    the encoding), and the misparse keeps the instruction stream
-   aligned, so the script does not derail — the intended expression
+   aligned, so the script does not derail, the intended expression
    simply did not encode. Status at HEAD: `enabled = false` (and
    marked BETA: UNTESTED), but our QA session enabled all ten beta
    fixes (docs/qa/QA_REPORT.md:100), so the QA ran with the
@@ -534,7 +534,7 @@ unverifiable (no push after 2025-05-27, no wiki edit after
   its own mining pass if we act on it.
 - The OE/Arkana per-bug ledgers (GAME-BUGS ~90 rows, ORIGINAL_BUGS
   71+47 entries) were listed, not cross-checked row-by-row against
-  known-bugs §3.7 — that cross-check is the follow-up sweep this
+  known-bugs §3.7, that cross-check is the follow-up sweep this
   report deliberately scopes out.
 
 ## Disposition summary
@@ -556,16 +556,16 @@ dead-table "all-zero block" framing, dsun-exe-re §3.3 mischaracterization)
 never reached the public tracker.
 
 - **#58** "Update the upstream project index for the 2026-12-19
-  mining audit" (documentation) — the profile refreshes, the two new
+  mining audit" (documentation): the profile refreshes, the two new
   project rows, the Preserver short row, and the watch items.
 - **#59** "Fold the 2026-12-19 mining findings into the reference
-  docs (incl. the kind-2 semantics correction)" (documentation) —
+  docs (incl. the kind-2 semantics correction)" (documentation):
   the per-doc update waves, including the newly-corrected gpl-vm/
   decoder kind-2 item (our rotate reading vs the engine's shift) and
   the dsun-exe-re §3.3 positive-rule addition.
 - **#60** "darkfix QA-packet corrections from the Obsidian community
   review (tracking encoding confirmed malformed)" (bug,
-  priority: high) — the tracking-fix confirmation (reproduced with
+  priority: high): the tracking-fix confirmation (reproduced with
   our own disassembler; enabled=false at HEAD but active during the
   QA session), the Alhena scope note, the site-H mis-attribution
   (corroborated by our own world dump), and the two site-G faults.

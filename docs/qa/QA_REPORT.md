@@ -1,5 +1,11 @@
 # QA_REPORT.md
 
+> **Historical (2026-11-20).** A dated snapshot of one machine's QA rig,
+> kept for the hashes and mount recipe. It ran darkfix-ds1
+> 0.2.0-beta.4, whose tracking fix had wrong bytes. Test with the
+> release named in the
+> [QA packet](qa-packet-ds1-script-repairs-beta.md) instead.
+
 The testing environment for darkfix play-through QA (the runtime-QA pass
 over `darkfix-ds1` beta fixes, issue #18, and the DS2 played-save
 confirmations). Written 2026-11-20. Machine-local facts; everything here
@@ -64,7 +70,8 @@ c:   then DSUN.EXE (DS1) / DSUN -W0 -L (DS2)
 ```
 
 The original engine **zeroes `DARKRUN.GFF` in its own folder on boot if it
-can write there** (docs/qa-packet setup step 2; engine-quirks.md entry 4).
+can write there** ([QA packet](qa-packet-ds1-script-repairs-beta.md) setup step 2;
+[engine-quirks.md](../reference/engine-quirks.md) entry 4).
 The overlay mount makes that impossible: writes land in the overlay, the
 patched install stays pristine, and `apply.py --verify` stays green.
 
@@ -106,16 +113,16 @@ Base: GOG 1.10 for both games (the applier verifies canonical hashes from
 Patched `GPLDATA.GFF` SHA-256, for cross-referencing QA reports:
 
 - DS1 (12-fix composition, this machine): `a8b07f534c703b9eb46cf82614f22dda9160b4353d8e5a73a62ba1249c33742e`
-- DS2: `316bbe66b5a0cee9ab7b5451a59b9295115e925369e4a02bf12aaaa11f7a393a` — **byte-exact match** to the hash pinned in `ds2-patch/fixes/001-deadtriggers.md` (the applier selftest value), so the DS2 apply is bit-identical to the tested artifact.
+- DS2: `316bbe66b5a0cee9ab7b5451a59b9295115e925369e4a02bf12aaaa11f7a393a`: **byte-exact match** to the hash pinned in `ds2-patch/fixes/001-deadtriggers.md` (the applier selftest value), so the DS2 apply is bit-identical to the tested artifact.
 
 ## Launcher
 
 `darksun` in `~/.zshrc` (added 2026-11-20):
 
-- `darksun` — interactive picker; prints each install's patch identity
+- `darksun`: interactive picker; prints each install's patch identity
   (tool, version, journal status, fix count, read live from
   `darkfix-applied.json`).
-- `darksun ds1` / `darksun ds2` — straight in.
+- `darksun ds1` / `darksun ds2`: straight in.
 - Seeds any missing factory files into the overlay (never clobbers saves),
   then launches DOSBox with the layered mounts above.
 - Saves live in `.testing_facility/<game>-saves/`; backup a save set by

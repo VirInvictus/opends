@@ -1,4 +1,9 @@
-# PROMPT: mine-out — the prompt for finishing the games' mining
+# PROMPT: finish the games' mining (mine-out)
+
+> **Historical (closed 2026-10-07).** The campaign this prompt drove is
+> finished; [mining-complete.md](mining-complete.md) is its record. Paths
+> and rules below are as they were in September 2026, so some no longer
+> exist. Do not treat this as a task.
 
 Read this whole file before doing anything. It is the mission, the
 completion bar, the open work, and the rules. Today (2026-09-21) the
@@ -142,7 +147,7 @@ The 2026-09-04 report's undocumented kinds (regenerate first; RNME
 was documented after that report, so expect it gone):
 
 - `DATA` (1292 chunks, 4 files incl. .games/ds2 and archive-org
-  extractions) — the single biggest unknown.
+  extractions), the single biggest unknown.
 - `MAP` (60), `PLYL` (24), `ALL` (15), `GREQ` (10), `VECT` (5),
   `CMAT` (2), `CPAL` (2), `PREF` (2, prefs chunk already known from
   prefs screen work: verify the doc covers its on-disk layout).

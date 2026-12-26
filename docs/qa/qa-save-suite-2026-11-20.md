@@ -154,8 +154,8 @@ Branch off the main run:
 
 `DS1-GEMFIELDS-domes-pre`. The triage doc (row 1) narrowed the item
 limit to data: the 3-gem ceiling matches the three shared opened-dome
-records (2007/2026/2027, count 1 each) — same-id domes may share one
-count — and the lost-gem case matches the unchecked clone ladder
+records (2007/2026/2027, count 1 each): same-id domes may share one
+count. The lost-gem case matches the unchecked clone ladder
 (GPL-164@0x2e1-0x340 consuming the count even when the clone fails).
 One observation picks between the two data fixes:
 

@@ -1,7 +1,7 @@
 """fix.ds1.script-repairs: three same-length script repairs from the
 2026-10-07 DS1 sweep triage (docs/reports/ds1-sweep-triage-2026-10-07.md):
 the Lava Rifts hermit/ranger occlusion, the Linara conversation
-dead-end, and the final-battle stage-gate strand. See
+dead-end, and the final-battle stage-gate pause. See
 002-script-repairs.md for the full analysis and the safety
 arguments. Disabled by default: this fix targets GPLDATA.GFF, and
 spec 5 allows only one enabled fix per target file (001-deadtriggers
@@ -48,10 +48,9 @@ REPAIRS = [
         "expect": "10f9",
         "replace": "00ef",
     },  # GPL-62@0x10f1 noorderstrigger entry 4345 -> 239: the
-    # inter-stage time gate 4345 exits without re-arming when a
-    # stage is cleared inside its window, stranding the final
-    # battle permanently; arming the driver 239 directly removes
-    # the strand (and the intended inter-stage pause).
+    # inter-stage time gate 4345 exits and retries while a stage
+    # cleared early is still inside its window; arming the driver
+    # 239 directly removes that (intended) inter-stage pause.
 ]
 
 

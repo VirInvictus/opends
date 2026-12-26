@@ -290,8 +290,8 @@ reference these ids (negated). Layout (`gff_ojff_t`):
 | 8 | i16 | pack_index (0 on disk) | VB |
 | 10 | i16 | item_index into the IT1R base-stat table (see 4.3); EXE stride `imul ax,20` | VB |
 | 12 | i16 | icon (rarely nonzero) | H |
-| 14 | u8 | charges | VB+XC (shop wands match the clue book treasure guide) |
-| 15 | u8 | quantity mirror | VB |
+| 14 | u8 | charges, or the size of a stat bonus | VB+XC (shop wands match the clue book treasure guide) |
+| 15 | u8 | power id, 1-based (0 none; scrolls 1..67 match the spell list; 250..255 are the INCREASE STRENGTH..CHARISMA powers); equals the quantity on some stacks | VB (2026-12-26, 251 of 755 items set it; 64 equal the quantity) |
 | 16 | u8 | special class (4 mundane, 5 container/wand, 6 magic/shop-stock tendency) | VB pattern, semantics partial |
 | 17 | u8 | slot (0xFF = unequipped) | VB |
 | 18 | u8 | name index into the NAME pool (GPLDATA.GFF NAME id 1, 322 x 25-byte records) | VB (hundreds of coherent joins) |
@@ -323,8 +323,8 @@ price over 65,535 therefore wraps modulo 65,536.
 | 8 | u16 | 9999 sentinel (pack_index per libgff) | H |
 | 10 | i16 | stats index: matches the header `index` of the chunk's (la=3, type=4, 15-byte) template block | VB 1,931/1,931 |
 | 12 | i16 | 0 (icon per libgff) | H |
-| 14 | u16 | charges-ish (0..9 observed; 9 on Life Stealer) | H |
-| 16 | u16 | quantity/charges mirror (equals quantity on named weapons) | partial |
+| 14 | u16 | charges, or the size of a stat bonus (0..9 observed; 9 on Life Stealer) | engine for the bonus, H otherwise |
+| 16 | u16 | power id, 1-based; 320..327 are the stat and move bonuses in 4.4; equals the quantity on some stacks | engine (`0x77CED`, `0x854B6`; 159 of the 223 set values equal the quantity) |
 | 18 | u8 | special class (same 4/5/6 scheme as DS1) | VB pattern |
 | 19 | u8 | slot (0xFF = unequipped) | VB pattern |
 | 20 | u8 | name index into RESOURCE.GFF TEXT id 1000 (a CRLF-separated pool, 1-based) | VB (100+ verified joins) |
@@ -360,7 +360,7 @@ DS1: `GPLDATA.GFF` chunk `IT1R` id 1 (the corpus's only IT1R),
 | 4 | u16 | weight, tenths of a pound (dagger 10, longsword 30, shield 50, two-hander 70, door 3000); "heavy weapon" threshold > 30 | engine-proven 2026-09-20 |
 | 6 | u8 | never read (authoring residue) | engine-proven |
 | 7 | u8 | never read (authoring residue) | engine-proven |
-| 8 | u8 | material (0..5, 64, 69, 80, 96, 128, 131..133; bit7 = metal/jewel variant flag?) | VB, semantics H |
+| 8 | u8 | material (0..5, 64, 69, 80, 96, 128, 131..133). The low four bits index Wooden, Bone, Stone, Obsidian, Metal, Leather; 0x40 suppresses the name; bit 7 is a separate flag | engine-proven (file `0x6E22A`..`0x6E276`), bit 7 H |
 | 9 | u8 | placement/slot (1 chest, 3 arm, 5 hand/shield, 6 head, 7 neck, 8 cloak, 9 finger, 10 legs, 11 ammo, 12 missile weapon) | VB |
 | 10 | u8 | range (launcher and ammo rows use different scales) | VB, units H |
 | 11 | u8 | attacks (sling 2, bow 4) | VB |
@@ -389,7 +389,7 @@ port-digs-2026-10-07.md 7). Layout:
 | 1 | u8 | damage type bits | VB |
 | 2 | u8 | weight (confirmed 2026-10-07, port-digs-2026-10-07.md 7: the backstab gate requires <= 40, the dual-wield gate rejects > 30 with "Cannot use two heavy weapons"; melee-only getter; sparse: only weight-relevant rows carry values) | engine |
 | 3 | u8 | breakage/damage threshold (resolved 2026-10-07: the damage service damages the item only when the amount strictly exceeds +3; domain {0,5,10,20,40,50,80,250,255}; Arrows 5, Quarterstaff 10, Door 40, Bracer/Sling 50, Trikal/Lotulis 80, most weapons/armor 250, Chest/Boots 255 = unbreakable; DSO names BreakItem/BreakWeapon in the family; equals DS1 IT1R +6, the column DS1's engine never read) | engine |
-| 4 | u8 | material | VB (import mapping preserves it) |
+| 4 | u8 | material (same six names; the flag bits are set on different items than in DS1) | VB |
 | 5 | u8 | placement/slot | VB |
 | 6/7 | u8 x2 | range / attacks-per-slot-in-half-rounds (resolved 2026-10-07: +6 is compared against tile distance in the targeting predicates; +7 is rendered by the damage formatter as value/2 with a ".5" suffix for odd values, and melee weapons with range <= 1 substitute caster level; equal DS1 IT1R +10/+11 row for row) | engine |
 | 8 | u8 | die sides | VB+XC |
@@ -412,9 +412,35 @@ tables before anything consumes it.
 
 `.games/ds2/ITEMS.BIN` (936 bytes) is 234 (u16, u16) pairs
 mapping DS1 item ids to DS2 successors for party import
-(1010 Chatkcha -> 704 Chatchka, 1014 -> 603 Longsword, material
-byte preserved). Not referenced by DSUN.EXE strings; loaded by
-the import screen.
+(1010 Chatkcha -> 704 Chatchka, 1014 -> 603 Longsword). No EXE in
+either game contains the file name as plain text.
+
+The successor is a different item record, so nothing guarantees that
+its properties match. The full read of the 51 weapons in the table
+(2026-12-26, issue #68;
+[weapon-transfer.md](../catalogues/weapon-transfer.md)) found 23 that
+change material: 11 to another named material (the bone Long Sword
+becomes obsidian, the metal Dag's Dagger stone) and 12 to none
+(mostly wooden bows and arrows). Six change damage and five lose or
+change their plus. The earlier note here, "material byte preserved",
+rested on two pairs and was wrong as a general rule.
+
+**Stat bonuses change too.** DS2 handles power ids 320 to 327 apart
+from the power table. When it recomputes a character's stats
+(`0x8527B`, jump table `0x85776`), 320 to 325 add the item's +14 word
+to STR, DEX, CON, INT, WIS or CHA (0x10 to 0x1F sets a minimum instead,
+and 0x20 up subtracts), 326 does nothing, and 327 adds it to the
+current move (combat record +19). Three armors (802, 803, 804) are
+hardcoded to take 2 or 3 off the move instead. The rings match their
+DS1 powers (El's Ring DEX, Steadfast Ring CON, Ring of Insight WIS),
+but two weapons do not:
+
+| Item | DS1 power | DS2 power | Effect |
+|---|---|---|---|
+| Draketooth (30002 -> 685) | 250 INCREASE STRENGTH, 3 | 323, 3 | Strength +3 becomes Intelligence +3 |
+| Dag's Dagger (30005 -> 688) | 255 INCREASE CHARISMA, 1 | 327, 1 | Charisma +1 becomes move +1 |
+
+Read from the bytes; not yet seen in play.
 
 ## 5. Names
 

@@ -201,6 +201,5 @@ behavior.
 - **Permissions on extracted files**: `innoextract` may emit
   files owned by your user with `0644`: that's fine. Don't
   run with `sudo`.
-- **NTFS mount**: per `~/CLAUDE.md`, `/mnt/SharedData` is NTFS
-  and permissions are advisory. If you keep extracted games
-  there, expect spurious mode/owner weirdness.
+- **NTFS mount**: permissions on an NTFS partition are advisory. If you
+  keep extracted games on one, expect spurious mode/owner weirdness.

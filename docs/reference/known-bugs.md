@@ -228,16 +228,19 @@ the game is unwinnable. Known trigger conditions and variants:
    ROOT CAUSE + FIXED 2026-10-07 (darkfix-ds1 0.1.2,
    `fix.ds1.script-repairs`, default-on from 0.1.3): the stage gate GPL-62@4323
    arms entry 4345, which exits without re-arming when the window
-   has not elapsed, stranding the chain; the fix arms the driver
-   239 directly. See the triage doc 3.1(5). MECHANISM REFINEMENT
-   offered 2026-12-22 by Arkana (email; their Fixed mode runs the
-   game, verify-first on our side): in the original engine a
-   no-orders script STAYS REGISTERED and re-runs on the creature's
-   next idle call, so the early exit at 4345 RETRIES rather than
-   strands -- the symptom is the pause between stages, not a
-   permanent break. Our fix already does what they suggest (arm
-   239 directly, skipping the retry loop); the scheduler-side
-   trace that decides strand vs retry is not yet ours.
+   has not elapsed; the fix arms the driver 239 directly. See the
+   triage doc 3.1(5).
+   MECHANISM SETTLED 2026-12-26 (issue #109): the early exit
+   RETRIES, as Arkana read it (email, 2026-12-22); our first
+   reading, that it strands the chain, was wrong. A no-orders
+   script stays registered: the idle dispatcher (DS1 file
+   `0x20D37`) runs it and never clears it, so entry 4345 runs again
+   on the object's next idle pass until the window has elapsed, then
+   arms 239 itself. What a fast clear causes is a pause between
+   stages. The fix removes that pause, which the script intended; it
+   does not repair a permanent break. The pause can be long, because
+   the game clock only advances with the walk cursor, out of combat.
+   See [exploration-flow.md](exploration-flow.md#61-idle-scripts-no-orders-and-line-of-sight).
 6. **"Army still gathering" with all alliances formed.** Recent
    report, same family; the thread also warns against wandering back
    and forth at the well quest after the sands shift. Source:
@@ -568,7 +571,7 @@ file base 0x78BA0, pinned by the image's unique `cmp ax,0x4B`
 landing at exactly +0x1A2D; 6698/612E/8640 calibrated the same way,
 each against multiple fingerprints from Calvin's reference).
 
-1. **Mirror Image eats the caster's side's spells — CONFIRMED.**
+1. **Mirror Image eats the caster's side's spells: CONFIRMED.**
    The image-block test (ovr32, file 0x7A539; the d100 gate at
    0x7A5CD: RND(1,100), `cmp ax,0x4b; jg` survives on > 75) has no
    caster-allegiance or self-cast exception: any spell landing on a
@@ -607,7 +610,7 @@ each against multiple fingerprints from Calvin's reference).
    0x598:0x89 router (0x58BF2); only the blow's own damage call,
    hardcoding id -1 at 0x58B19, never rolls. The consumed image
    effect is 0x19 = 25, matching OE's "effect 25".
-2. **Protective effects burn on every landing — CONFIRMED, with
+2. **Protective effects burn on every landing: CONFIRMED, with
    corrected semantics.** The landing routine decrements the
    Armor-effect countdown (effect 2) for ANY spell landing on a
    protected character -- a friend's Bless included, even when the
@@ -622,7 +625,7 @@ each against multiple fingerprints from Calvin's reference).
    with spell id FFFF, which is the unit a blow costs. Their
    notes decode "charges" as the effect record's +8 word /
    timed event kind 7 at DS:2FBEh.
-3. **Share Strength's end removes the wrong records — CONFIRMED
+3. **Share Strength's end removes the wrong records: CONFIRMED
    (Arkana corroborates: their ORIGINAL_BUGS names the remover
    function sub_66F8D, exe 0x5CEBD = our file offset, independently)
    (re-traced 2026-11-23; OE's reading vindicated).** The ending
@@ -654,7 +657,7 @@ each against multiple fingerprints from Calvin's reference).
    notes asserted removal and the caster-as-owner mechanism
    first; the re-trace was prompted by their primary-source
    claim in the 2026-11-23 cross-read.
-4. **Thri-kreen claws are crushing — CONFIRMED.** The natural-attack
+4. **Thri-kreen claws are crushing: CONFIRMED.** The natural-attack
    branch (combat module, file 0x581DF: `c7 46 ec 08 00`) forces
    every weaponless blow's element word to 8 (bludgeoning) with no
    race or creature branch; crushing-immune creatures (mastyrials)
@@ -668,7 +671,7 @@ each against multiple fingerprints from Calvin's reference).
    combatant < 4, and their mod's fix converts crushing to
    slashing (0x10) for party thri-kreen only, monsters kept
    crushing.
-5. **A click on the Effects screen ends a spell — CONFIRMED.** Both
+5. **A click on the Effects screen ends a spell: CONFIRMED.** Both
    relayed bytes (ovr36, files 0x7F226 `7C 51` and 0x7F236
    `7D 41`) are the spell-vs-psionics band branch in the
    click-removal path: spells (id < 0x8A) take the jump straight to
@@ -679,7 +682,7 @@ each against multiple fingerprints from Calvin's reference).
    2026-11-23): the psionics band is 0x8A-0xAB specifically, the
    click-removal handler sits at 7F19Dh, and OE ships these same
    two bytes as its EFFECTS_KEPT switch.
-6. **Scare's elf/half-elf exception never fires — CONFIRMED.** The
+6. **Scare's elf/half-elf exception never fires: CONFIRMED.** The
    situational save modifier (effects module, file 0x79FA4-0x7A01B):
    spell id 21 (Scare) gives +100 to the save roll at target level
    >= 6 and -100 below 6, and its only no-modifier escape requires
@@ -691,7 +694,7 @@ each against multiple fingerprints from Calvin's reference).
    `[BP+14h]` spell, `[BP+16h]` caster level, target level read
    via 508h:2Ah (5E85Fh), with classless creatures reading 0
    despite carrying HD at sheet +0x24.
-7. **Preserver's Dispel Magic sets the no-spells bit — CONFIRMED
+7. **Preserver's Dispel Magic sets the no-spells bit: CONFIRMED
    (data).** Spell record 26 (SPIN 27, preserver Dispel) carries
    effect byte +0x19 = 0x32 = 50, the spell-blocking status the
    Insect Plague handler applies; the priest Dispel (SPIN 99,
@@ -705,7 +708,7 @@ each against multiple fingerprints from Calvin's reference).
    work also fixes the record stride at 0x20 bytes with a flags
    word at +0x11 (their Cloak of Bravery fear-flag patch edits
    spells 21/43/78/132 at 0x42222+(spell-21)*0x20).
-8. **Cause Serious/Critical Wounds roll d9s — CONFIRMED (data).**
+8. **Cause Serious/Critical Wounds roll d9s: CONFIRMED (data).**
    SPIN 114 damage word 0xa0091100 = 2d9 and SPIN 129 0xa0091900 =
    3d9, while the matching Cure handlers pay 2d8+1 / 3d8+3
    (corrected 2026-12-19: the earlier "3d8+1 + a text-vs-code
@@ -718,13 +721,13 @@ each against multiple fingerprints from Calvin's reference).
    their dice-word decode is +0x1C steps' dice<<5|flat bonus,
    +0x1D base dice<<3|levels-per-step, +0x1E adj<<4|sides, and
    their fix patches 0x42DAC and 0x42F8C.
-9. **The elf Cilla draws the half-elf woman's figure — CONFIRMED
+9. **The elf Cilla draws the half-elf woman's figure: CONFIRMED
    (data).** Both her creature row (307) and pregen template (32003)
    carry base-figure index 7 = the half-elf female sprite while her
    character record says race 3 (elf). Corpus controls agree (elf
    female Saria carries 5, thri-kreen K'ratchek 13, human male
    Cermak 0).
-10. **The acid corrosion checks — CONFIRMED, with the sites
+10. **The acid corrosion checks: CONFIRMED, with the sites
     swapped.** The relay had the two rules at each other's
     addresses. The weapon check (file 0x7AA5A) rolls d20 against
     8 minus the item-template enchantment plus (+0x14) and destroys
@@ -742,7 +745,7 @@ each against multiple fingerprints from Calvin's reference).
     7AA5Ah/7ABC4h acid pair is two of them, and 58D61h from
     7AAEBh is Detonate, which identifies our third branch
     (d20 < 15 - plus on the worn item that breaks most easily).
-11. **Hold Undead holds only the undead — REFUTED.** The relayed
+11. **Hold Undead holds only the undead: REFUTED.** The relayed
     claim is contradicted by the code: the whom-it-takes filter
     (a 14-spell table in the effects module) routes Hold Undead and
     Turn Undead to a predicate testing character race == 9
@@ -1154,17 +1157,20 @@ entries are counted 0-based.
     while the other calls pass handles. Their claim on "kept-bug
     entries 16 to 18" (their own list's numbering; the printf
     trio): the original's custom formatter at 0x5E09 REFUTES all
-    three -- %n consumes a near/far pointer at 0x6220 and prints
+    three on the script-print path -- %n consumes a near/far pointer
+    at 0x6220 and prints
     no 'n', the right-pad loop loads a literal space at 0x6216,
     and the precision caps the string length at 0x60D3..0x60D8 --
-    all three byte-confirmed by us same day. Arkana's three
-    Format/Pad entries are therefore refuted at the bytes (they
-    were verify-first in the ledger report and never folded; now
-    settled the other way) -- NARROWED 2026-12-22: 0x5E09 is the
-    script-print path; the custom sprintf at 0x22932 (screen-flow
-    8.5) is a second formatter Arkana's entries could model, so
-    "refuted" is proven for the script-print path only and the
-    0x22932 read is filed as issue #108. Row 14 (multi-shot cancel, 0x1AE37 a
+    all three byte-confirmed by us same day. SETTLED 2026-12-26
+    (issue #108): the second formatter, the screens' sprintf at DS1
+    file 0x22932 (DS2 0x2670E), HAS all three quirks, so Arkana's
+    entries are right about that path and Preserver's verdict is
+    right about 0x5E09. The bytes are in
+    [screen-flow.md 8.5](screen-flow.md#85-print-formats-the-screens-reuse).
+    One refinement: 0x22932's %n does store the count, and then
+    prints the 'n' as well. No format string in either `DSUN.EXE`
+    uses %n, a left-justified field or a string precision, so none
+    of this shows in the shipped games. Row 14 (multi-shot cancel, 0x1AE37 a
     switch on targeting mode DS:11B8) needs a run of the original
     per Preserver; our #18 runtime QA is the natural place.
 12. **The region-exit table** (their item 9, delivered as

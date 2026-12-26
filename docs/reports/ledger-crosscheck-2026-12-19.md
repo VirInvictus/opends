@@ -57,6 +57,13 @@ already ours). The catalog folds below are deduped on those flags.
    lost their STR +3 / CHA +1. Ours: "material byte preserved" from
    TWO sample pairs. Their census is the stronger evidence; our
    claim should be treated as under-sampled until a full pair read.
+   **RESOLVED 2026-12-26 for OE (issue #68).** The full read
+   ([weapon-transfer.md](../catalogues/weapon-transfer.md)) finds 23
+   of 51 weapons changing material, 11 of them to another named
+   material and 12 to none. The examples OE names all check out. Our
+   count is not their 20, and their list is not in our checkout, so
+   the two selections could not be compared row by row. Both lost
+   bonuses are confirmed and explained in object-formats 4.4.
 4. **Half-blow display (Arkana) vs our formula note
    (screen-flow).** Arkana: only a count above two is told, so a
    slowed character's single half blow reads as a whole attack;
@@ -244,7 +251,8 @@ several Arkana rows, which may bear on 1.
   object-formats) the "never rolled" mechanism is verified end to
   end: Arkana's framing describes the executed path, our
   situational-modifier framing describes the code the gate
-  shields. Contradiction 3 (ITEMS.BIN census) remains open.
+  shields. Contradiction 3 (ITEMS.BIN census) stayed open until
+  2026-12-26; its row above has the result.
 - **The Arkana verify-first rows without coordinates are now
   settled.** Preserver delivered byte verdicts for §3.8 rows 1-3,
   5-13, 15-20 (all AGREE; details in known-bugs §3.8's header
@@ -254,7 +262,9 @@ several Arkana rows, which may bear on 1.
   pointer at 0x6220, pads load a literal space at 0x6216, the
   precision caps length at 0x60D3..0x60D8; all byte-confirmed by
   us). They had been carried as never-folded verify-first; they
-  now close as refuted.
+  now close as refuted. *(Corrected 2026-12-26, issue #108: refuted
+  for the script-print path only. The screens' formatter at 0x22932
+  has all three; see screen-flow 8.5.)*
 - **Row 14 (multi-shot cancel) -- CONFIRMED 2026-12-21 late and
   removed from the QA list.** Preserver round 3 verified it by
   code and played it on the GOG copy: the slot spends only on the

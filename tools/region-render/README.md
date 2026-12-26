@@ -16,10 +16,12 @@ from the scripts. PNG output uses the `png` crate.
 ## What it renders
 
 - **Tiles** (`RMAP`/`MAP ` + `TILE`): the background terrain.
-- **Walls** (`GMAP` lower 5 bits + `WALL` chunks, `--walls`):
-  the occluding wall sprites, composited per row.
-- **Entities** (`ETAB` + `OJFF`/`BMP `, `--entities`): the
-  region's placed objects and monsters at their coordinates.
+- **Walls** (`GMAP` lower 5 bits + `WALL` chunks): the
+  occluding wall sprites, composited per row. `--walls-from <gff>`
+  picks the source file, `--no-walls` skips the layer.
+- **Entities** (`ETAB` + `OJFF`/`BMP `): the region's placed
+  objects and monsters at their coordinates. `--entities-from <gff>`
+  picks the source file, `--no-entities` skips the layer.
 - **Animation** (`--animate-entities`, `--frame-count N`):
   renders the entity layer as a frame sequence; `--gif` bundles
   it into a single animated GIF via `ffmpeg` (default 8 fps,
@@ -103,8 +105,8 @@ GOG 1.10 corpus (53 region GFFs total):
 
 | Game | Regions | Default palette source             | Notes                                            |
 |------|--------:|------------------------------------|--------------------------------------------------|
-| DS1  | 35      | `RESOURCE.GFF:CPAL:200`, else `PAL :1000` | See palette caveat below.                 |
-| DS2  | 18      | Inline `PAL ` (id `1`)             | Renders cleanly with recognisable terrain.       |
+| DS1  | 33      | `RESOURCE.GFF:CPAL:200`, else `PAL :1000` | See palette caveat below.                 |
+| DS2  | 20      | Inline `PAL ` (id `1`)             | Renders cleanly with recognisable terrain.       |
 
 The corpus smoke test ran `RegionMap::from_gff` + `render_indexed`
 on every region: 0 missing-tile bytes across the full corpus
@@ -128,8 +130,8 @@ colours.
 Curators chasing DS1 region screenshots should try the
 `--palette` overrides above; `CPAL:200` and `CPAL:300` give a
 more uniformly Athasian look at the cost of less colour
-variation. Per-region palette selection is a known unknown for
-v0.2+.
+variation. Which palette the engine picks per region is still
+open ([#53](https://github.com/VirInvictus/opends/issues/53)).
 
 ## Library
 

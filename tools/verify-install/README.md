@@ -17,7 +17,8 @@ installer.
 ### Verify (default mode)
 
 ```sh
-# Verify the DS1 install at its default Wine GOG Games path.
+# With no --path, it looks where Wine puts a GOG install:
+# ~/.wine/drive_c/GOG Games/Dark Sun (or "Dark Sun 2").
 python3 verify-install.py --game ds1
 
 # Verify a custom path.

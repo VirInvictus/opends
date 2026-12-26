@@ -25,7 +25,7 @@ authoring fixes is plumbing, not archaeology.
 Each phase ships a deliverable that is useful on its own,
 independent of whether later phases happen.
 
-## Where we are (snapshot 2026-11-17)
+## Where we are (snapshot 2026-12-26)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
 The patch program is live: darkfix-ds1 0.2.0-beta.6 carries ten
@@ -36,9 +36,16 @@ round. The community lane is fully adopted (yuan-ti catalog
 complete; DarkSunTools Apache-2.0 with three ports shipped:
 string codec, FONT codec, GPLDocument editing layer). The 2026
 audit/mining campaigns are closed; their records live in
-patchnotes.md and docs/. Open work: the backlog below, phase 7-10
-(runtime-gated), and the issue queue (#18 QA, #21 held, #13/#14
-threads).
+patchnotes.md and docs/. December's tracker sweep released every
+tool that had an open bug (versions in
+[`tools/README.md`](tools/README.md)) and corrected the reference.
+Open work: the backlog below, phases 7 to 10 (they need the game
+running), and the issue queue:
+
+- needs the game running: #18 (the QA that gates 0.2.0 final), #21,
+  #53, #67, #69;
+- waits for the DS2 translation data: #54;
+- community threads: #13, #14, #49, #66.
 
 ## Phases 0-5.7 (shipped, condensed)
 
@@ -98,7 +105,7 @@ superseded: the answer became yes (Phase 5.7 shipped), and
 nothing in the patch program waits on binary knowledge anymore.
 
 
-## Phase 7 — DS2 mines elevator (the headline)
+## Phase 7: DS2 mines elevator (the headline)
 
 **Goal**: fix the most famous DS2 bug, the one that broke the
 late game in 1994 and has never been fixed.
@@ -134,7 +141,7 @@ shipped the dead-trigger round).
 region, with a full party, on a clean install with the patch
 applied.
 
-## Phase 8 — DS2 sweep
+## Phase 8: DS2 sweep
 
 **Goal**: every bug in [`docs/reference/known-bugs.md`](docs/reference/known-bugs.md)
 section 2 (community-reported, post-1.10) has either a fix or an
@@ -170,7 +177,7 @@ explicit "won't fix" note with rationale.
       the full rationale. Residual: one in-game launch
       confirm, rides the Phase 10 playthrough.)
 
-## Phase 9 — DS1 sweep
+## Phase 9: DS1 sweep
 
 **Goal**: same as Phase 8, for DS1's known issues.
 
@@ -197,7 +204,7 @@ explicit "won't fix" note with rationale.
       (TRIAGED 2026-10-07: every catalogued entry carries a verdict
       in docs/reports/ds1-sweep-triage-2026-10-07.md: three FIXED via
       darkfix-ds1 0.1.2's `fix.ds1.script-repairs` (hermit/ranger
-      occlusion, Linara dead-end, final-battle stage-gate strand;
+      occlusion, Linara dead-end, final-battle stage-gate pause;
       shipped toggled off under the old one-enabled-fix-per-file
       rule, ENABLED by default same-day in 0.1.3 when Brandon
       approved the spec 5 composition amendment: disjoint
@@ -206,11 +213,12 @@ explicit "won't fix" note with rationale.
       on chunk growth, one runtime capture each, or content
       decisions, and the rest closed as engine-side or
       no-static-site verdicts with evidence. The headline: the
-      final-battle family's stage-strand is a proven faulty datum
-      with a shipped repair; the scroll (variant 1) and the
+      final-battle family's stage gate is a proven delay (it
+      retries until its window elapses, #109) that the shipped fix
+      removes; the scroll (variant 1) and the
       early-exit race (variant 2) have NO static site at all.)
 
-## Phase 10 — v1.0 for both games
+## Phase 10: v1.0 for both games
 
 **Goal**: the patches reach a state where they can be
 recommended to fellow Dark Sun players in good conscience.
@@ -231,9 +239,6 @@ The [Godot spike](port-spike/) is historical. A replacement engine is not
 a later phase of this roadmap. Keep the existing patch and runtime QA
 gates, but spend new effort on the toolkit and the evidence behind it:
 
-- Fix and test sprite output against the original game:
-  [span lengths #51](https://github.com/VirInvictus/opends/issues/51)
-  before [transparent gaps #52](https://github.com/VirInvictus/opends/issues/52).
 - Check [the DS1 region palette hypothesis #53](https://github.com/VirInvictus/opends/issues/53)
   independently and record what matches, what does not, and who found it.
 - Keep the [documentation index](docs/README.md) useful as the reference
@@ -261,7 +266,7 @@ abandoned; nothing here is scheduled.
       (Decided 2026-09-04: tags are cut, forward-only. First
       two: `ovr-map-v0.3.0` and `save-inspect-v0.9.5` at their
       release commits. Backfilling the 14 tools' older
-      releases stays open as an optional one-off; the audit's
+      releases stays open as an optional one-off; the
       audit's tag-policy ruling is satisfied by forward-only
       tagging.)
 - [ ] **`gff-edit` segmented-type build.** Builder covers
@@ -320,8 +325,8 @@ abandoned; nothing here is scheduled.
       > the README palette-precedence table, stale since the
       > v0.5.0 preset flag and CPAL:200-first fallback, is
       > repaired in the same release.)
-- [x] **`region-render --annotate`.** Entity-name overlays on
-      rendered maps. SHIPPED in region-render 0.9.0 (2026-11-17)
+- [x] **`region-render --annotate`.** ETAB index numbers on
+      rendered maps (not names: entities have no static name join). SHIPPED in region-render 0.9.0 (2026-11-17)
       after the embedded-font blocker fell away; the box was
       left unticked against the ledger below until the
       2026-11-22 docs sweep caught it.

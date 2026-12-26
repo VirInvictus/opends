@@ -6,9 +6,15 @@ The Phase 5 tool that closes the GPL reverse-engineering arc.
 `gpl-disasm` reads GPL bytecode; `gpl-asm` writes it; this tool
 runs swapped-in test chunks under DOSBox-Staging to **observe**
 what individual opcodes do, turning "guess from context" into
-"watch the engine react." v0.1.0 shipped the chunk-patchwork
-pipeline; v0.2.0 added the run + observe loop; v0.3.0 ships
-the boot-chunk discovery half.
+"watch the engine react."
+
+| Command | Purpose |
+|---|---|
+| `extract <gff> <kind> <id> -o <work-dir>` | Stage a chunk for editing. |
+| `pack <work-dir> -o <gff>` | Encode the edited chunk into a patched GFF. |
+| `run <work-dir>` | Pack, launch DOSBox through `repro`, and print what changed in `DARKRUN.GFF`. |
+| `roundtrip <gff>` | Check that every GPL/MAS chunk extracts, reassembles and replaces back byte-identical. |
+| `boot-chunks <gff>` | List the chunks the engine calls directly (below). |
 
 ## Boot-chunk discovery (`boot-chunks`)
 

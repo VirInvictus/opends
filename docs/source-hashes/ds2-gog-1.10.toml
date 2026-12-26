@@ -1,6 +1,6 @@
 # Canonical source-hash manifest. Schema version 1.
 # Captured by tools/verify-install v0.1.0 (capture mode).
-# Source path: /home/bdkl/.gitrepos/opends/.games/ds2
+# Source path: .games/ds2
 # Hand-edit only the [runtime_state] block; the [files] block is
 # regenerated each capture and should not be hand-edited.
 

@@ -917,9 +917,11 @@ like `flic` may suffice. `*.VOC` is Creative's spec, also well-known.
   byte-identical from floppy 1.0 through GOG 1.10.
 - **ITEMS.BIN** (936 B): exactly 234 little-endian u16 pairs, both
   columns from one id space (603..31990) in long consecutive runs,
-  unchanged floppy through GOG. Most plausible reading: an item-id
-  cross-reference for the character-transfer path (CHARTRAN.EXE);
-  the literal name appears in no EXE, so exact semantics stay open.
+  unchanged floppy through GOG. It maps each DS1 item id to its DS2
+  successor for character transfer
+  ([object-formats.md 4.4](object-formats.md#44-ds1-to-ds2-import-table)).
+  The literal name appears in no EXE, so the code that reads it is
+  still untraced.
 - **game.gog / game.ins**: raw MODE2/2352 image of the Wake of the
   Ravager data track (ISO9660, volume `WAKE1_0`, 46,400 sectors,
   90.7 MiB, no audio inside). game.ins maps TRACK 01 to game.gog and

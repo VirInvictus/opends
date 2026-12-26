@@ -71,7 +71,7 @@ Shipped fixes (001 + 002, enabled by default in this beta):
   end), and Jasmine's spellbook topic is discussable.
 - **D6. Final battle stages**: clear a stage of the final battle
   quickly (inside the inter-stage time window). Pass: the next
-  stage still starts (unpatched: the battle strands).
+  stage still starts (unpatched: it starts only after a pause).
 
 Beta fixes (turn on with `--enable`):
 

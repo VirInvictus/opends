@@ -6,7 +6,7 @@ The fix appends the follow to MAS-9's post-raid ordering block
 (@0x9e-0xbe), which runs at region load once the raid flag
 (GF[5]) is set -- the same window that already orders the two
 departed elves. Beta: UNTESTED at runtime; disabled by default
-per the beta QA gate (issue #18). Finding: docs/ds1-sweep-triage
+per the beta QA gate (issue #18). Finding: docs/reports/ds1-sweep-triage-2026-10-07.md
 row 1b; authoring: gpl-asm 0.10.x movable pipeline, no
 relocations (straight-line body).
 """

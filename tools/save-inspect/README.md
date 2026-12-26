@@ -21,6 +21,14 @@ file instead.
 
 ## Subcommands
 
+Comparing saves and writing a whole edited dump back:
+
+| Subcommand | Purpose |
+|---|---|
+| `diff <a> <b>` | What changed between two `CHARSAVE.GFF` files, as JSON |
+| `save-diff <a> <b>` | The same for `DARKRUN.GFF` / `SAVE0N.SAV`: byte differences per SAVE chunk (`--all-chunks` for the rest) |
+| `save-edit <json> <original>` | Write an edited `--pretty` dump back to the save. Keeps a `.bak.<timestamp>` copy unless `--no-backup`; `--dry-run` writes nothing |
+
 The high-leverage common cases, without hand-editing the JSON
 tree of a full `save-edit`:
 

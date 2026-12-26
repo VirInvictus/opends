@@ -6,8 +6,8 @@ the Lava Rifts occludes the ranger's own handler with the hermit's
 (the endless-dialog-loop and duplicate Iron Necklace bug); a
 Linara conversation route dead-ends with no menu after the extract
 delivery (the Jasmine spellbook topic never becomes discussable);
-and the final battle's inter-stage time gate strands the battle
-permanently when a stage is cleared too quickly.
+and the final battle's inter-stage time gate holds the next stage back
+when a stage is cleared too quickly.
 
 **Repro**: the static proofs are in the triage doc (byte-level
 readings of the three sites plus the flag/registration censuses
@@ -41,19 +41,21 @@ the fingerprint):
    observable delta is the full menu appearing where a dead end
    stood; the thank-you line is the only content lost.
 
-3. **Final-battle stage-gate strand** (`GPL-62@0x10f1`): each
+3. **Final-battle stage gate** (`GPL-62@0x10f1`): each
    stage-advance handler records the clock and arms `noorder-
    strigger 4345, 62, -1297`; entry 4345 checks whether a full
    window (clock/20) has elapsed and, if not, executes
-   `gpl exit gpl` WITHOUT re-arming anything: the driver chain is
-   dead and the next stage never spawns. This matches the
-   community mechanism exactly ("dragging out each fight works
-   around it": a slow clear fires the gate after the window, and
-   the re-arm happens). Fix: the arm's entry 4345 -> 239, the very
-   driver handler the gate would eventually re-arm, so the chain
-   advances immediately and the stranding path is unreachable.
-   Safety: if the bug theory were wrong, the observable delta is
-   the loss of the intended inter-stage pause. This repair is the
+   `gpl exit gpl`. The script stays registered, so the engine runs
+   4345 again on the object's next idle pass until the window has
+   elapsed, and only then does the next stage spawn. This matches
+   the community report ("dragging out each fight works around it":
+   a slow clear leaves no window to wait for). Fix: the arm's entry
+   4345 -> 239, the driver handler the gate would eventually arm, so
+   the chain advances immediately. What changes in play is the loss
+   of the intended inter-stage pause. *(Corrected 2026-12-26, issue
+   #109: this file said the early exit killed the chain for good.
+   The engine trace in `docs/reference/exploration-flow.md` 6.1
+   shows it retries. The patched bytes are unchanged.)* This repair is the
    one member of the final-battle family with a proven faulty
    datum; the other five variants are triaged in the sweep doc
    (two no-static-site negatives, one engine-side, one text-only,

@@ -44,6 +44,7 @@ reason = "example: retarget the immediate after the label"
 
 ```sh
 gpl-asm <input> [-o <output>]           # assemble text or JSON to bytecode
+gpl-asm <input> --validate-only         # check a listing, write nothing
 gpl-asm --patch fix.patch chunk.bin -o new.bin   # apply a patch script
 gpl-asm --patch fix.patch chunk.bin --dry-run    # validate without writing
 ```
@@ -51,6 +52,11 @@ gpl-asm --patch fix.patch chunk.bin --dry-run    # validate without writing
 `--dry-run` validates every edit in the patch script (fingerprint
 check, address resolution) and prints `dry-run: N edit(s) would
 apply cleanly` without writing any output.
+
+Every chunk is checked before it is encoded (branch targets, 14-bit
+immediates, return-value nesting), and an error stops the run before
+anything is written. `--validate-only` runs just that check and exits 0
+or 1. `--no-validate` skips it, for chunks that are wrong on purpose.
 
 ### Preprocessor directives
 

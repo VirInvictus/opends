@@ -140,6 +140,10 @@ image-extract <file> --all -o out-dir/
 # (via ffmpeg; --gif-fps sets the frame rate, default 8):
 image-extract RESOURCE.GFF --kind ICON --id 100 \
     --frames-all --gif -o out-dir/
+
+# Put every frame side by side in one PNG strip:
+image-extract RESOURCE.GFF --kind ICON --id 100 \
+    --spritesheet -o strip.png
 ```
 
 CLI defaults:

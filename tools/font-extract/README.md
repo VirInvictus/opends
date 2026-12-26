@@ -31,6 +31,9 @@ widths, and a `preview.png` grid of all 256 glyphs):
 font-extract /path/to/RESOURCE.GFF --output font-out
 ```
 
+`--id` picks another FONT chunk (default 100, the shipped one) and
+`--scale` sets the preview's pixel size (default 2).
+
 Preview translated text through a transliteration rules file
 (`data/cyrillic_rules.txt` ships with the tool; the rules map game
 glyph codes to the characters they display, and rendering walks the

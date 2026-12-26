@@ -16,7 +16,7 @@ Read [`spec.md`](spec.md) before changing semantics, and [`roadmap.md`](roadmap.
 
 ## Repository layout
 
-- **Cargo workspace** at the repo root. Members live under `tools/<name>/` for Rust tools (`font-extract`, `gff-edit`, `gpl-asm`, `gpl-disasm`, `gpl-text`, `image-extract`, `opends`, `region-render`). `Cargo.toml` defines the shared dependency set (`clap`, `anyhow`, `thiserror`, `serde`, `serde_json`, `toml`, `png`); new workspace deps need per-tool justification per spec §7a.
+- **Cargo workspace** at the repo root. Members live under `tools/<name>/` for Rust tools (`font-extract`, `gff-edit`, `gpl-asm`, `gpl-disasm`, `gpl-text`, `image-extract`, `opends`, `ovr-carve`, `region-render`). `Cargo.toml` defines the shared dependency set (`clap`, `anyhow`, `thiserror`, `serde`, `serde_json`, `toml`, `png`); new workspace deps need per-tool justification per spec §7a.
 - **Python tools** under `tools/<name>/` are single-file scripts, stdlib-only by default. Python target is 3.11+ (uses `tomllib`). Pre-approved exceptions: none (the `bsdiff4` exception was retired 2026-09-06; the applier is pure stdlib and assembly goes through system nasm).
 - **Hand-curated TOML catalogues** live alongside the tool that consumes them: `tools/gpl-disasm/syms/{opcodes,functions,variables,locals}.toml`, `tools/ovr-map/syms/{ds1,ds2}.toml`, `tools/save-inspect/syms/{items,save-fields}.toml`, `tools/dialog-extract/syms/speakers.toml`, and `docs/source-hashes/{ds1,ds2}-gog-1.10.toml`.
 - **`docs/reference/`** is the canonical reference for formats (`file-formats.md`), opcodes (`gpl-opcodes.md`), the bug catalog (`known-bugs.md`), and upstream attribution (`upstream-projects.md`).
@@ -111,7 +111,7 @@ The Rust tools form a stack; later tools consume earlier ones via the workspace:
 - `gff-edit` is the foundation; every GFF read/write goes through it.
 - `gpl-disasm` reads GPL/MAS chunks via `gff-edit` and emits JSON or annotated text. Its `--json` output is the contract that `gpl-asm`, `dialog-extract`, and `opcode-fuzz` consume.
 - `gpl-asm` round-trips `gpl-disasm` output back to bytecode. 600/600 corpus chunks are byte-identical; preserve that invariant.
-- `image-extract` decodes bitmap chunks; `region-render` composites tiles + walls + entity sprites and (as of v0.6.0) animates entities via `image-extract`'s multi-frame decoder; as of v0.8.0 it also animates the VGA colour-cycle palette (`--animate-palette`, the decoded DS1 boot ranges), and as of v0.9.0 overlays entity names (`--annotate`).
+- `image-extract` decodes bitmap chunks; `region-render` composites tiles + walls + entity sprites and (as of v0.6.0) animates entities via `image-extract`'s multi-frame decoder; as of v0.8.0 it also animates the VGA colour-cycle palette (`--animate-palette`, the decoded DS1 boot ranges), and as of v0.9.0 overlays ETAB index numbers (`--annotate`).
 - Python tools (`dialog-extract`, `save-inspect`, `opcode-fuzz`) consume Rust JSON output where they interface with the disassembler.
 - `exe-patch` resolves `ovr:`/symbol addresses by consuming `ovr-map --json` (subprocess, the same contract pattern); it never parses the FBOV chain itself, so the descriptor walk keeps one implementation.
 
@@ -123,6 +123,6 @@ Commit and push verified work (the standing push grant in the global file;
 force-pushes still need approval), wait for CI to go green, then tag the
 touched tool: `<tool>-vX.Y.Z`, annotated, message = that tool's
 `patchnotes.md` entry verbatim (`--cleanup=verbatim`; the full tag
-procedure lives in `~/.zcode/AGENTS.md`). Tagging is forward-only from
+procedure lives in the maintainer's global agent guidance). Tagging is forward-only from
 2026-09-04 per `tools/README.md`; the umbrella repo itself is never
 versioned.

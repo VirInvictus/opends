@@ -28,7 +28,12 @@ xdg-open /tmp/opends-atlas/index.html
 or a single game install. Each detected game gets its own
 section.
 
-## What v0.1.0 ships
+`build` has no other options. It renders DS1 regions with
+`region-render --palette-preset ds1-pink` and reads dialog with
+`dialog-extract --text-source`; run those tools yourself for other
+settings.
+
+## What it builds
 
 **Three sections per game**: sprite gallery, region maps, and
 dialog browser. Cross-section nav bar threaded through every
@@ -72,15 +77,14 @@ reported on stderr and on that section's page.
 `atlas.py --selftest` builds a site from stub tools and follows
 every link.
 
-## What v0.1.0 does NOT ship
+## What it does not do yet
 
 - **Cross-references between sections** (a sprite's page
   linking to which regions use it, a dialog NPC linking to
-  their portrait). The per-section pages are independent in
-  v0.1.0. Cross-references need the entity-table / OJFF /
-  speaker catalogues to align, which is a v0.2.0 piece.
-- **Search**. v0.1.0 is static (no JS); a JS-only search index
-  is on the v0.2.0 candidate list.
+  their portrait). The per-section pages are independent.
+  Cross-references need the entity-table / OJFF /
+  speaker catalogues to align first.
+- **Search**. The site is static, with no JavaScript.
 - **Save-state inspector**. Will consume `save-inspect`
   output once a played-save corpus exists for both games.
 - **GPL chunk index**. Will consume `gpl-disasm --json` plus

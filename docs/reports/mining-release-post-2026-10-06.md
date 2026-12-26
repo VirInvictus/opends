@@ -31,7 +31,9 @@ a claim is still open or a guess, the document says so in those
 words; this guide preserves those flags.
 
 All documents live in the repo at the tag this release points to;
-links below resolve to that exact tree.
+links below resolve to that exact tree. (The files have since moved
+into `docs/reference/`, `docs/catalogues/` and `docs/reports/`; paths
+in this text are the ones at the tag.)
 
 ---
 
@@ -39,23 +41,23 @@ links below resolve to that exact tree.
 
 | Document | Tags | One line |
 |---|---|---|
-| [`docs/port-digs-2026-10-06.md`](../../../../blob/mining-completion-2026-10-06/docs/port-digs-2026-10-06.md) | NEW · dig record | The campaign's lab notebook: ten sections, one per closed question, each with the decisive offsets. |
-| [`docs/audio-cues.md`](../../../../blob/mining-completion-2026-10-06/docs/audio-cues.md) | NEW · audio | Which script requests which sound: 684 call sites across both games, with durations and context-derived meaning guesses. |
-| [`docs/format-coverage.md`](../../../../blob/mining-completion-2026-10-06/docs/format-coverage.md) | NEW · regenerated | The completion bar itself: machine-generated, gap list empty, 57/78 kinds in corpus. |
-| [`docs/file-formats.md`](../../../../blob/mining-completion-2026-10-06/docs/file-formats.md) | EXTENDED · CORRECTED | The format reference. Twelve new or rewritten sections; two long-standing claims corrected. |
-| [`docs/audio-routing.md`](../../../../blob/mining-completion-2026-10-06/docs/audio-routing.md) | CORRECTED | The id-to-sound routing model; DJ.DAT's layout description fixed. |
-| [`docs/object-formats.md`](../../../../blob/mining-completion-2026-10-06/docs/object-formats.md) | EXTENDED · CORRECTED | The record layouts; the combat block's special-attack machinery resolved on both sides. |
-| [`docs/rules-tables.md`](../../../../blob/mining-completion-2026-10-06/docs/rules-tables.md) | EXTENDED | The AD&D-rules layer; the derived-stats question closed and overlay 46 named. |
-| [`docs/bestiary-ds1.md`](../../../../blob/mining-completion-2026-10-06/docs/bestiary-ds1.md), [`docs/bestiary-ds2.md`](../../../../blob/mining-completion-2026-10-06/docs/bestiary-ds2.md) | CORRECTED | The per-creature catalogues; their "enum candidates, not shown" era ends. |
-| [`docs/spell-effects.md`](../../../../blob/mining-completion-2026-10-06/docs/spell-effects.md) | EXTENDED · CORRECTED | The spell engine; gains the corrected special list and DS2's fire gate. |
-| [`docs/combat-flow.md`](../../../../blob/mining-completion-2026-10-06/docs/combat-flow.md) | EXTENDED | The combat loop; the "behind the frame wall" note resolves into named code. |
-| [`docs/screen-flow.md`](../../../../blob/mining-completion-2026-10-06/docs/screen-flow.md) | CORRECTED | The screens; the 14-byte PREF claim fixed at 11/9 bytes. |
-| [`docs/exploration-flow.md`](../../../../blob/mining-completion-2026-10-06/docs/exploration-flow.md) | CORRECTED | The movement layer; the trigger-table cells are list heads, not function pointers. |
-| [`docs/dso-symbols.md`](../../../../blob/mining-completion-2026-10-06/docs/dso-symbols.md) | EXTENDED | The Dark Sun Online symbol index; coverage snapshot and the adoption ledger. |
-| [`tools/audio-extract/`](../../../../blob/mining-completion-2026-10-06/tools/audio-extract/) | NEW · tool v0.1.0 | Opens every audio box: WAVs, payload dumps, inventories, and the cue sweep. |
-| [`tools/xmi2mid/`](../../../../blob/mining-completion-2026-10-06/tools/xmi2mid/) | NEW · tool v0.1.0 | Branch-aware XMI-to-MIDI conversion with the adaptive-music sidecar. |
-| [`tools/gff-edit/`](../../../../blob/mining-completion-2026-10-06/tools/gff-edit/) | tool v0.6.3 | The container foundation; its kind catalogue now matches the corpus exactly. |
-| [`tools/ovr-map/`](../../../../blob/mining-completion-2026-10-06/tools/ovr-map/) | tool v0.3.5 | The overlay mapper; twelve new verified DS1 symbols from the trigger digs. |
+| [`docs/port-digs-2026-10-06.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/port-digs-2026-10-06.md) | NEW · dig record | The campaign's lab notebook: ten sections, one per closed question, each with the decisive offsets. |
+| [`docs/audio-cues.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/audio-cues.md) | NEW · audio | Which script requests which sound: 684 call sites across both games, with durations and context-derived meaning guesses. |
+| [`docs/format-coverage.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/format-coverage.md) | NEW · regenerated | The completion bar itself: machine-generated, gap list empty, 57/78 kinds in corpus. |
+| [`docs/file-formats.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/file-formats.md) | EXTENDED · CORRECTED | The format reference. Twelve new or rewritten sections; two long-standing claims corrected. |
+| [`docs/audio-routing.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/audio-routing.md) | CORRECTED | The id-to-sound routing model; DJ.DAT's layout description fixed. |
+| [`docs/object-formats.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/object-formats.md) | EXTENDED · CORRECTED | The record layouts; the combat block's special-attack machinery resolved on both sides. |
+| [`docs/rules-tables.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/rules-tables.md) | EXTENDED | The AD&D-rules layer; the derived-stats question closed and overlay 46 named. |
+| [`docs/bestiary-ds1.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/bestiary-ds1.md), [`docs/bestiary-ds2.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/bestiary-ds2.md) | CORRECTED | The per-creature catalogues; their "enum candidates, not shown" era ends. |
+| [`docs/spell-effects.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/spell-effects.md) | EXTENDED · CORRECTED | The spell engine; gains the corrected special list and DS2's fire gate. |
+| [`docs/combat-flow.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/combat-flow.md) | EXTENDED | The combat loop; the "behind the frame wall" note resolves into named code. |
+| [`docs/screen-flow.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/screen-flow.md) | CORRECTED | The screens; the 14-byte PREF claim fixed at 11/9 bytes. |
+| [`docs/exploration-flow.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/exploration-flow.md) | CORRECTED | The movement layer; the trigger-table cells are list heads, not function pointers. |
+| [`docs/dso-symbols.md`](https://github.com/VirInvictus/opends/blob/mining-completion-2026-10-06/docs/dso-symbols.md) | EXTENDED | The Dark Sun Online symbol index; coverage snapshot and the adoption ledger. |
+| [`tools/audio-extract/`](https://github.com/VirInvictus/opends/tree/mining-completion-2026-10-06/tools/audio-extract/) | NEW · tool v0.1.0 | Opens every audio box: WAVs, payload dumps, inventories, and the cue sweep. |
+| [`tools/xmi2mid/`](https://github.com/VirInvictus/opends/tree/mining-completion-2026-10-06/tools/xmi2mid/) | NEW · tool v0.1.0 | Branch-aware XMI-to-MIDI conversion with the adaptive-music sidecar. |
+| [`tools/gff-edit/`](https://github.com/VirInvictus/opends/tree/mining-completion-2026-10-06/tools/gff-edit/) | tool v0.6.3 | The container foundation; its kind catalogue now matches the corpus exactly. |
+| [`tools/ovr-map/`](https://github.com/VirInvictus/opends/tree/mining-completion-2026-10-06/tools/ovr-map/) | tool v0.3.5 | The overlay mapper; twelve new verified DS1 symbols from the trigger digs. |
 
 ---
 

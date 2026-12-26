@@ -4,14 +4,32 @@
 
 Drives a per-bug fixture under `bugs/<id>/` against a working
 DOS install, validates pass/fail by elapsed time and scratch-dir
-artifacts, and never writes to the game install: the "any bug
-reproducible in five minutes" plumbing from
-
-Drives a per-bug fixture under `bugs/<id>/` against a working
-DOS install, validates pass/fail by elapsed time and scratch-dir
 artifacts, and never writes to the game install. The "any bug
 reproducible in five minutes" plumbing from
 [`roadmap.md`](../../roadmap.md) Phase 2.
+
+```sh
+python3 repro.py --list                     # the fixtures
+python3 repro.py ds1-smoke                  # run one; exit 0 is a pass
+python3 repro.py ds1-smoke --play           # play it yourself, no time limit
+```
+
+## Playing with the harness's setup (`--play`)
+
+`--play` starts the game with the fixture's mounts, sound setup and
+DOSBox config, skips the pass/fail check, and ends when you quit the
+game. The install is still never written.
+
+Saves are kept between runs in a session. `--session <name>` picks one
+(the default is the fixture id), `--list-sessions` shows them, and
+`--reset-session <name>` deletes one after asking; it needs the fixture
+id too. Sessions live under
+`${XDG_STATE_HOME:-~/.local/state}/opends-repro/`.
+
+```sh
+python3 repro.py ds1-smoke --play --session main
+python3 repro.py ds1-smoke --reset-session main
+```
 
 ## Input automation and video capture
 
@@ -65,7 +83,7 @@ record_video = true
 
 `ffmpeg -f x11grab` captures `$DISPLAY` to
 `<scratch>/repro.mp4` (libx264, 24fps, mute, `veryfast`
-preset). GNOME-Wayland users get capture via DOSBox-Staging's
+preset). Wayland users get capture via DOSBox-Staging's
 XWayland surface automatically; no Wayland-native screencast
 portal needed.
 

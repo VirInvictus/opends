@@ -452,7 +452,11 @@ Three levels:
    fire.
 3. **Manual**: Brandon plays the game.
 
-CI runs unit tests only. In-game and manual run locally.
+CI runs the first level plus the static checks: `cargo fmt`, `clippy`
+and `cargo test`; `ruff`, `compileall` and every Python tool's
+`--selftest` on Python 3.11 and 3.14. It has no game files, so the
+corpus tests skip there and run locally, as do the in-game and manual
+levels.
 
 ## 12. Engine scope and the historical spike
 

@@ -12,7 +12,7 @@ dead-trigger family: enemies in the endgame that refuse to engage
 and look text that stops working). v0.1.2 adds
 `fix.ds1.script-repairs` (the Lava Rifts hermit/ranger loop, the
 Linara conversation dead-end, and the final-battle stage-gate
-strand), shipped disabled for one day under the old
+pause), shipped disabled for one day under the old
 one-enabled-fix-per-file rule, then enabled by default when spec 5
 was amended to compose disjoint same-file fixes (v0.1.3;
 [`fixes/002-script-repairs.md`](fixes/002-script-repairs.md)).

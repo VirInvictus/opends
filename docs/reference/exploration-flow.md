@@ -163,6 +163,32 @@ explains the known bug "walk through a firewall twice in one move, take
 the damage twice". Doors: GMAP bit pairs (clear 0x40 + clear 0x80) at
 0x23d58/0x23d8b etc.; GPL Lockdoor sets the VM flag consumed there.
 
+### 6.1 Idle scripts: no-orders and line of sight
+
+Two script registrations live in the object's 19-byte ORDER record, not
+in the trigger table. `gpl noorderstrigger` (handler 0xBA26, setter
+0x1F9DE) writes the entry offset at +0x8ae and the chunk id at +0x8b2.
+
+The all-slots mover loop calls two dispatchers for each object it
+visits, after the movement step (0x20A3E and 0x20A45):
+
+- **No orders** (0x20D37): if the order kind at +0x8aa is 0, the slot is
+  4 or higher, and the chunk id is not 0, it runs the script through
+  RunGplScript.
+- **Line of sight** (0x20DB4): compares the distance to the leader and
+  LOS with the mode at +0x8ac and the range at +0x8b6, then runs
+  +0x8b0/+0x8b4.
+
+**A no-orders script stays registered after it runs.** The dispatcher
+only reads the two cells. The code that writes them is the setter, the
+slot reset at 0x1FBE3 (which this path reaches only when no script is
+registered), and a remap in the loading overlay (0x69A7E, 0x69C6F,
+0x69C93) that rewrites the values without clearing them. So a script that exits early runs again on
+the next idle pass. It stops when a script registers another one, or
+`0, 0`, for the object. The DS2 dispatcher at 0x24601 reads its cells
+(+0x8ab, +0x8af) the same way. (Read 2026-12-26, issue #109; it
+confirms Arkana's account.)
+
 ## 7. Region transitions and encounters
 
 Party Tport = ovr22 local 0x857 (file 0x6ac07): if [0x117c] != region ->
@@ -241,7 +267,7 @@ records, 0xbc00..0xc500).
    with a "was negated" flag that skips arrival processing): producer and
    exact meaning open (presumably "run").
 3. The DS2 Tport twin's extra 0x30:0xee call.
-4. The full per-object script-trigger record layout beyond +0x8b0/+0x8b4.
+4. The unnamed bytes of the ORDER record (the script cells are in 6.1).
 5. GMAP-reload semantics on same-region Tport (do reservations persist?).
 6. Whether STATE slots 48..319 ever receive movement orders.
 7. Walk speed / animation timing / scroll margins (BSS, runtime-installed).

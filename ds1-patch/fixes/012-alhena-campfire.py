@@ -9,7 +9,7 @@ is exactly this. The fix guards the exit: it fires only when
 GF[123] == 1 AND GF[138] == 0 (war not won), so a post-war arrival
 falls through to the registration/spawn path. Beta: UNTESTED at
 runtime; disabled by default per the beta QA gate (issue #18).
-Finding: docs/ds1-sweep-triage row 2; authoring: gpl-asm movable
+Finding: docs/reports/ds1-sweep-triage-2026-10-07.md row 2; authoring: gpl-asm movable
 pipeline with both branch words relocated by the applier.
 """
 

@@ -18,7 +18,7 @@ env:
 
 jobs:
   rust:
-    name: rust — fmt + clippy + test
+    name: rust, fmt + clippy + test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Pure-Rust workspace: clap/anyhow/serde/toml/png (png pulls flate2 +
@@ -50,7 +50,7 @@ jobs:
         run: cargo test --workspace
 
   python:
-    name: python — ruff + compile (${{ matrix.python-version }})
+    name: python, ruff + compile (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

@@ -375,7 +375,27 @@ chunks; name and description are one blob.
 
 ### 8.5 Print formats the screens reuse
 
-Custom sprintf at 0x22932 (%d %u %s %2d %+d %03d %C %Fs); EBOX text
+Custom sprintf at 0x22932 (DS2 0x2670E). It parses the flags
+`- + space # 0`, a width and a precision (either may be `*`), the size
+letters `F L h l`, and the conversions `X c d i n o p s u x` (table at
+0x22F99). It departs from C in three ways (read 2026-12-26, issue #108;
+DS2 carries the same code):
+
+- **`%n` stores the count and also prints `n`.** The store (0x22ECF)
+  jumps to the loop test at 0x22F7F, past the fetch of the next
+  character, so the `n` still held in `[bp-0xc]` is printed as text.
+  The pointer is always near; `F` is ignored.
+- **Left-justified fields are padded with the conversion letter.** The
+  loop at 0x22F5C writes `[bp-0xc]`, not a space: `%-5d` of 42 gives
+  `42ddd`. Right-justified fields pad with spaces (0x22F21).
+- **A string precision does not cut the string.** 0x22E85 finds the
+  limited length, but the copy loop (0x22F36..0x22F54) runs to the NUL.
+  The precision only changes how much padding is added.
+
+The script-print formatter at 0x5E09 has none of the three. No format
+string in either `DSUN.EXE` would trigger them.
+
+Formats in use: `%d %u %s %2d %+d %03d %C %Fs`; EBOX text
 draw 0x30D0D `(win, x, y, fmt, %C-args..., str, [0x3270], 0x14,
 [0x326E])`; universal scratch buffer 0x348:0x4B; width measure
 0x1E9F1. Stat-block helpers (OVR16 stubs): HP '%d/%d' (0x497BA) via
