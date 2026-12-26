@@ -50,9 +50,9 @@ The Python gate (what CI runs, and what you should run before
 pushing) is:
 
 ```sh
-ruff check tools ds1-patch
-ruff format --check tools ds1-patch
-python -m compileall -q tools ds1-patch
+ruff check tools ds1-patch ds2-patch
+ruff format --check tools ds1-patch ds2-patch
+python -m compileall -q tools ds1-patch ds2-patch
 ```
 
 Ruff is pinned by the root `ruff.toml` to the exact version CI

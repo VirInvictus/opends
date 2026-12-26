@@ -19,6 +19,7 @@ import json
 import struct
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -849,6 +850,9 @@ def selftest(paths: list[Path]) -> int:
         selftest_bad_headers()
         checked += 1
         print("OK   truncated and malformed headers raise OvrError")
+        selftest_synthetic_exe()
+        checked += 1
+        print("OK   synthetic overlaid EXE maps end to end")
     except AssertionError as e:
         failures.append(str(e))
     for path in paths:
@@ -1015,6 +1019,100 @@ def selftest_bad_headers() -> None:
     report = {"file_size": 0x100, "mz": {"image_end": 0x80}}
     refuses("a negative offset", verify, report, -1)
     refuses("an offset past the end", verify, report, 0x100)
+
+
+def synthetic_exe() -> bytes:
+    """A 0x118-byte overlaid MZ: two live segments and an empty one.
+
+    Segment 0's second stub has entry offset 0, which makes it
+    byte-identical to a descriptor prefix (see parse_table).
+    """
+    b = bytearray(0x118)
+    b[0:2] = b"MZ"
+    struct.pack_into("<4H", b, 2, 0xE0, 1, 3, 4)  # image ends 0xE0, header 0x40
+    struct.pack_into("<H", b, 0x18, 0x1C)
+    # Relocated words: both segment-table paragraphs and one far call.
+    for i, target in enumerate((0x40, 0x48, 0x55)):
+        struct.pack_into("<HH", b, 0x1C + 4 * i, target - 0x40, 0)
+    struct.pack_into("<8H", b, 0x40, 0x10, 0x100, 1, 0, 0x11, 0x80, 3, 0)
+    # A far call to the first stub, and the same bytes unrelocated.
+    b[0x52:0x57] = b[0x58:0x5D] = b"\x9a" + struct.pack("<HH", 0x80 - 0x40, 0)
+    for pos, payload, size, relocs, stubs in (
+        (0x60, 0x00, 0x10, 4, (4, 0)),
+        (0x90, 0x20, 0x08, 0, (0,)),
+        (0xC0, 0x28, 0x00, 0, ()),
+    ):
+        struct.pack_into("<4sIHHI", b, pos, DESC_SIG, payload, size, relocs, len(stubs))
+        for k, entry in enumerate(stubs):
+            at = pos + DESC_SIZE + STUB_SIZE * k
+            struct.pack_into("<2sHB", b, at, b"\xcd\x3f", entry, 0)
+    struct.pack_into("<4sIII", b, 0xE0, FBOV_SIG, 0x28, 0x40, 2)
+    return bytes(b)
+
+
+def selftest_synthetic_exe() -> None:
+    """The whole parse on synthetic_exe(), so CI covers it without games."""
+
+    def check(got: Any, want: Any, what: str) -> None:
+        if got != want:
+            raise AssertionError(f"synthetic EXE, {what}: got {got!r}, want {want!r}")
+
+    data = synthetic_exe()
+    with tempfile.TemporaryDirectory(prefix="ovr-map-selftest-") as tmp:
+        exe = Path(tmp) / "DSUN.EXE"
+        exe.write_bytes(data)
+        rep = build(exe)
+        broken = bytearray(data)
+        broken[0x85] = 0x90  # the second stub's INT 3Fh
+        exe.write_bytes(broken)
+        try:
+            build(exe)
+        except OvrError as e:
+            check("malformed stub 1" in str(e), True, "malformed stub message")
+        else:
+            raise AssertionError("synthetic EXE: a malformed stub was accepted")
+
+    check(rep["mz"]["image_end"], 0xE0, "image end")
+    check(rep["fbov"]["overlay_base"], 0xF0, "overlay base")
+    check(
+        [tuple(r.values()) for r in rep["segtab"]],
+        [(0x10, 0x100, 1, 0), (0x11, 0x80, 3, 0)],
+        "segment table",
+    )
+    check(
+        [
+            (s["file_start"], s["file_end"], s["relocation_count"], s["empty"])
+            for s in rep["segments"]
+        ],
+        [(0xF0, 0x100, 4, False), (0x110, 0x118, 0, False), (0x118, 0x118, 0, True)],
+        "segments",
+    )
+    check(
+        [[e["file_offset"] for e in s["entries"]] for s in rep["segments"]],
+        [[0xF4, 0xF0], [0x110], []],
+        "entry points",
+    )
+    check(rep["summary"]["segments"], 2, "live segment count")
+    check(rep["summary"]["coverage_pct"], 60.0, "coverage")
+
+    for offset, region in (
+        (0x50, "resident"),
+        (0xE4, "fbov_header"),
+        (0xF6, "overlay_segment"),
+        (0x108, "overlay_padding"),
+    ):
+        check(verify(rep, offset)["region"], region, f"region of 0x{offset:x}")
+    syms = {(0, 4): {"name": "draw_map", "confidence": "verified"}}
+    hit = verify(rep, 0xF4, syms)
+    check((hit["is_entry_point"], hit["name"]), (True, "draw_map"), "named entry")
+    check(verify(rep, 0xF6)["distance_from_entry"], 2, "distance from the entry")
+
+    graph = callgraph(data, rep, syms)
+    check(
+        [(e["call_site"], e["target_stub"], e["callee_name"]) for e in graph["edges"]],
+        [(0x52, 0x80, "draw_map")],
+        "far calls (only the relocated one counts)",
+    )
 
 
 def human(report: dict[str, Any]) -> str:

@@ -1087,6 +1087,86 @@ pub fn write_png(path: &Path, frame: &Frame, palette: &Palette) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// One PLAN frame: header, bits per symbol, dictionary, symbols.
+    fn plan(bits: u8, dictionary: &[u8], symbols: &[u8]) -> Vec<u8> {
+        let mut frame = b"\x05\0\x02\0\0PLAN".to_vec();
+        frame.push(bits);
+        frame.extend_from_slice(dictionary);
+        frame.extend_from_slice(symbols);
+        frame
+    }
+
+    #[test]
+    fn plan_symbols_cross_bytes_high_bits_first() {
+        // 5x2 pixels of 3 bits: 1 2 3 4 5 / 6 7 0 1 2.
+        let dictionary = [0u8, 11, 12, 13, 0, 15, 16, 17];
+        let symbols = [0b0010_1001, 0b1100_1011, 0b1011_1000, 0b0010_1000];
+        let frame = plan(3, &dictionary, &symbols);
+        let want = [11, 12, 13, 0, 15, 16, 17, 0, 11, 12];
+        assert_eq!(decode_plan(&frame, 0, 5, 2).unwrap(), want);
+
+        // The same frame inside a chunk, through the public entry point.
+        let mut chunk = (10 + frame.len() as u32).to_le_bytes().to_vec();
+        chunk.extend_from_slice(&1u16.to_le_bytes());
+        chunk.extend_from_slice(&10u32.to_le_bytes());
+        chunk.extend_from_slice(&frame);
+        let decoded = Bitmap::from_bytes(&chunk).unwrap().decode_frame(0).unwrap();
+        assert_eq!((decoded.width, decoded.height), (5, 2));
+        assert_eq!(decoded.indices, want);
+    }
+
+    #[test]
+    fn plan_refuses_short_and_oversized_input() {
+        assert_eq!(decode_plan(&plan(0, &[], &[]), 0, 5, 2).unwrap(), [0; 10]);
+        let whole = plan(1, &[0, 9], &[0xAA, 0x80]);
+        assert_eq!(
+            decode_plan(&whole, 0, 5, 2).unwrap(),
+            [9, 0, 9, 0, 9, 0, 9, 0, 9, 0]
+        );
+        for len in [5, 9, 11, 13] {
+            assert!(
+                matches!(
+                    decode_plan(&whole[..len], 0, 5, 2),
+                    Err(ImageError::FrameOutOfBounds { .. })
+                ),
+                "{len} bytes"
+            );
+        }
+        assert!(matches!(
+            decode_plan(&plan(9, &[0; 512], &[0; 32]), 0, 5, 2),
+            Err(ImageError::UnsupportedFrameType { .. })
+        ));
+    }
+
+    #[test]
+    fn strips_place_frames_side_by_side_from_the_top() {
+        let frame = |width, height, indices: &[u8]| Frame {
+            width,
+            height,
+            frame_type: FrameType::Ds1Rle,
+            indices: indices.to_vec(),
+        };
+        let strip = composite_horizontal_strip(&[
+            frame(2, 1, &[1, 2]),
+            frame(1, 3, &[3, 4, 5]),
+            frame(2, 2, &[6, 7, 8, 9]),
+        ])
+        .unwrap();
+        assert_eq!((strip.width, strip.height), (5, 3));
+        assert_eq!(strip.frame_type, FrameType::Unknown(*b"STRP"));
+        #[rustfmt::skip]
+        assert_eq!(strip.indices, [
+            1, 2, 3, 6, 7,
+            0, 0, 4, 8, 9,
+            0, 0, 5, 0, 0,
+        ]);
+
+        assert!(composite_horizontal_strip(&[]).is_none());
+        assert!(composite_horizontal_strip(&[frame(0, 0, &[])]).is_none());
+        let wide = frame(40_000, 1, &vec![1; 40_000]);
+        assert!(composite_horizontal_strip(&[wide.clone(), wide]).is_none());
+    }
+
     #[test]
     fn rle_runs_may_not_leave_their_span() {
         // Row 0: startx 0, last-span flag, pixel count, payload length,

@@ -89,6 +89,12 @@ jobs:
         # runnable on its own, so the two copies must never drift.
         run: diff -r --exclude=__pycache__ ds1-patch/scripts ds2-patch/scripts
 
+      - name: justfile runs the same selftests
+        run: |
+          selftests() { grep -E '^ +(python3 )?[a-z0-9./-]+selftest(\.py)?$|^ +(python3 )?[a-z0-9./-]+ --selftest$' "$1" | sed 's/^ *//'; }
+          test "$(selftests justfile | wc -l)" -gt 10
+          diff <(selftests justfile) <(selftests .github/workflows/ci.yml)
+
       - name: tool selftests
         # The --selftest flag is the repo's Python test idiom (decided
         # 2026-09-06, backlog: each tool's selftest runs its synthetic
@@ -110,3 +116,5 @@ jobs:
           python3 tools/audio-extract/audio-extract.py --selftest
           python3 tools/xmi2mid/xmi2mid.py --selftest
           python3 tools/save-inspect/scripts/save-inspect-selftest.py
+          python3 tools/dialog-extract/dialog-extract.py --selftest
+          python3 tools/opcode-fuzz/opcode-fuzz.py --selftest

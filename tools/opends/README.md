@@ -11,9 +11,8 @@ magic; never reimplements logic.
 
 Shells out to the existing toolkit (`gff-cat`, `gpl-disasm`,
 `save-inspect.py`, `dialog-extract.py`, `region-render`,
-`image-pack`). Prefers in-tree `target/release/` binaries over
-`$PATH`, so a contributor running `cargo build --release` lands
-on their own builds automatically.
+`image-pack`). Prefers the workspace's own builds over `$PATH`, so
+a contributor lands on them automatically.
 
 ## Day 1 walkthrough
 
@@ -54,23 +53,28 @@ Other subcommands are thin wrappers:
 
 | Subcommand                       | Wrapper for                                   |
 |----------------------------------|----------------------------------------------|
-| `opends render <gff> -o <png>`   | `region-render <gff> -o <png>`               |
+| `opends render <gff> -o <png>`   | `region-render --output=<png> -- <gff>`        |
 | `opends find <pattern> <gff>`    | `dialog-extract.py` with a literal, case-sensitive query       |
-| `opends extract <gff> -o <dir>`  | `gff-cat extract <gff> --all -o <dir>`     |
+| `opends extract <gff> -o <dir>`  | `gff-cat extract --all --output=<dir> -- <gff>` |
 | `opends tools`                   | reads every `tools/*/VERSION` and prints     |
+
+A path that starts with `-` works after `--`, for example
+`opends inspect -- -odd-name.gff`.
 
 ## Tool discovery
 
 `opends` looks for each underlying binary in this order:
 
-1. `<workspace-root>/target/release/<name>`
-2. `<workspace-root>/target/debug/<name>`
-3. `$PATH`
+1. The folder `opends` itself runs from, so a debug `opends` uses
+   debug tools and a release one uses release tools.
+2. `<workspace-root>/target/release/<name>`
+3. `<workspace-root>/target/debug/<name>`
+4. `$PATH`
 
 Workspace root = nearest ancestor of the running `opends` binary
 that contains both `Cargo.lock` and a `tools/` directory. If
 none is found (e.g. `opends` installed via a system package),
-only `$PATH` is consulted.
+only its own folder and `$PATH` are consulted.
 
 Python tools (`*.py`) resolve to `<workspace-root>/tools/<crate>/<name>.py`
 directly and are invoked via `python3`. For `opends find`, the

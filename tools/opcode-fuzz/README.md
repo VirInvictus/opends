@@ -6,12 +6,6 @@ The Phase 5 tool that closes the GPL reverse-engineering arc.
 `gpl-disasm` reads GPL bytecode; `gpl-asm` writes it; this tool
 runs swapped-in test chunks under DOSBox-Staging to **observe**
 what individual opcodes do, turning "guess from context" into
-"watch the engine react."
-
-The Phase 5 tool that closes the GPL reverse-engineering arc.
-`gpl-disasm` reads GPL bytecode; `gpl-asm` writes it; this tool
-runs swapped-in test chunks under DOSBox-Staging to **observe**
-what individual opcodes do, turning "guess from context" into
 "watch the engine react." v0.1.0 shipped the chunk-patchwork
 pipeline; v0.2.0 added the run + observe loop; v0.3.0 ships
 the boot-chunk discovery half.
@@ -97,14 +91,15 @@ The eventual `opcode-fuzz` flow:
 
 ## Adding a new manual edit
 
-Workflow today (without the run-and-observe parts):
+Workflow:
 
 ```sh
 # Stage a chunk for editing.
 python3 tools/opcode-fuzz/opcode-fuzz.py extract \
     .games/ds1/GPLDATA.GFF "GPL " 199 -o /tmp/chunk-199
 
-# Edit /tmp/chunk-199/chunk.json (or .asm) by hand.
+# Edit /tmp/chunk-199/chunk.json or chunk.asm by hand, not both:
+# pack and run encode the one you changed and refuse if both did.
 # `gpl-asm validate` is your friend; the pack step runs it
 # automatically and aborts on validation errors.
 
@@ -114,14 +109,18 @@ python3 tools/opcode-fuzz/opcode-fuzz.py pack \
 ```
 
 The patched GFF is suitable for staging into a `repro`
-overlay via the bug fixture's `[setup].copy_files`. End-to-end
-"swap and run" automation lands in v0.2.0.
+overlay via the bug fixture's `[setup].copy_files`. `run <work-dir>`
+does that for you and prints the `DARKRUN.GFF` changes. It continues
+the named session; `--reset-session` deletes that session, saves
+included, and starts from the factory install.
 
 ## Requirements
 
 - Python 3.11+ (uses `tomllib` indirectly through the shared
   driver patterns).
-- The release builds of `gff-cat`, `gpl-disasm`, and `gpl-asm`
-  under `target/release/`. Run `cargo build --release` from
-  the repo root if missing; opcode-fuzz checks and bails with
-  a clear error.
+- `gff-cat`, `gpl-disasm`, and `gpl-asm`: the newer of
+  `target/release/` and `target/debug/`, then `$PATH`. Run
+  `cargo build` from the repo root if they are missing.
+
+`--selftest` checks every command against small stand-ins, with no
+game files, Rust build or DOSBox needed.

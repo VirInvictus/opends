@@ -1,6 +1,7 @@
 # The full pre-push gate (what CI runs), one command. Ruff is pinned
 # by the root ruff.toml; the uvx calls honor the pin regardless of
-# the system ruff version.
+# the system ruff version. CI fails when its selftest list and the
+# one below differ.
 
 gate: rust python
     @echo "gate: all green"
@@ -27,3 +28,8 @@ python:
     python3 tools/gpl-disasm/scripts/global-state-sweep.py --selftest
     python3 tools/gpl-disasm/scripts/dead-trigger-sweep.py --selftest
     python3 tools/verify-install/verify-install.py --selftest
+    python3 tools/audio-extract/audio-extract.py --selftest
+    python3 tools/xmi2mid/xmi2mid.py --selftest
+    python3 tools/save-inspect/scripts/save-inspect-selftest.py
+    python3 tools/dialog-extract/dialog-extract.py --selftest
+    python3 tools/opcode-fuzz/opcode-fuzz.py --selftest

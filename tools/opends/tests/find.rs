@@ -51,7 +51,7 @@ import sys
 
 for i, value in enumerate(("[Magnolia", "Magnolia.", "Field", "magnolia", r"back\slash", "-option"), 1):
     instruction = {"offset": 0, "opcode": 0x4F, "params": [[{"kind": "immediate_string", "value": value}]]}
-    (Path(sys.argv[4]) / f"GPL-{i}.json").write_text(json.dumps({"instructions": [instruction]}))
+    (Path(sys.argv[sys.argv.index("-o") + 1]) / f"GPL-{i}.json").write_text(json.dumps({"instructions": [instruction]}))
 "#,
         )
         .unwrap();
@@ -66,6 +66,30 @@ for i, value in enumerate(("[Magnolia", "Magnolia.", "Field", "magnolia", r"back
             .args(args)
             .output()
             .unwrap()
+    }
+
+    /// A stand-in tool that prints its own path and arguments.
+    fn echo_tool(&self, dir: &str, name: &str) {
+        let path = self.0.join(dir).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "#!/usr/bin/env python3\nimport sys\nprint(*sys.argv, sep='|')\n",
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Runs opends and returns the echoed arguments.
+    fn echoed(&self, args: &[&str]) -> Vec<String> {
+        let result = self.opends(args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        stdout.trim_end().split('|').map(String::from).collect()
     }
 
     fn assert_matches(&self, query: &str, ids: &[u8]) {
@@ -101,6 +125,94 @@ fn find_matches_literal_punctuation_and_case() {
     workspace.assert_matches("\\", &[5]);
     workspace.assert_matches("Magnolia", &[1, 2]);
     workspace.assert_matches("-option", &[6]);
+}
+
+#[test]
+fn paths_starting_with_a_dash_stay_paths() {
+    let workspace = Workspace::new("dash");
+    workspace.echo_tool("target/debug", "gff-cat");
+    workspace.echo_tool("target/debug", "region-render");
+    workspace.echo_tool("tools/save-inspect", "save-inspect.py");
+    fs::write(workspace.0.join("--json"), "GFFI").unwrap();
+    fs::create_dir(workspace.0.join("-saves")).unwrap();
+    fs::write(workspace.0.join("-saves/DARKRUN.GFF"), "GFFI").unwrap();
+    for (args, want) in [
+        (
+            &["inspect", "--", "--json"][..],
+            &["info", "--", "--json"][..],
+        ),
+        (
+            &["inspect", "--", "-saves/DARKRUN.GFF"],
+            &["--", "-saves/DARKRUN.GFF"],
+        ),
+        (
+            &["render", "-o=-map.png", "--", "--json"],
+            &["--output=-map.png", "--", "--json"],
+        ),
+        (
+            &["extract", "--", "-x.gff"],
+            &["extract", "--all", "--output=-x-extracted", "--", "-x.gff"],
+        ),
+    ] {
+        assert_eq!(workspace.echoed(args)[1..], *want, "{args:?}");
+    }
+
+    // The real dialog-extract, down to the disassembler.
+    let workspace = Workspace::new("debug-dash");
+    let disasm = workspace.0.join("target/debug-dash/gpl-disasm");
+    fs::rename(disasm, workspace.0.join("target/debug/gpl-disasm")).unwrap();
+    fs::write(workspace.0.join("--json"), "").unwrap();
+    let result = workspace.opends(&["find", "Field", "--", "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("GPL-3"));
+}
+
+#[test]
+fn truncated_png_headers_are_not_a_crash() {
+    let workspace = Workspace::new("png");
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x07\0\0\0\x05\x08\x03".to_vec();
+    assert_eq!(png.len(), 26);
+    for len in [23, 24, 25] {
+        fs::write(workspace.0.join("cut.png"), &png[..len]).unwrap();
+        let result = workspace.opends(&["inspect", "cut.png"]);
+        let stdout = String::from_utf8_lossy(&result.stdout).into_owned();
+        assert!(result.status.success(), "{len} bytes");
+        assert!(stdout.contains("unrecognised magic bytes: 89 50 4e 47"));
+    }
+    png.extend([0u8; 100]);
+    fs::write(workspace.0.join("ok.png"), &png).unwrap();
+    let result = workspace.opends(&["inspect", "ok.png"]);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("PNG: 7x5, ColorType::Indexed"));
+}
+
+#[test]
+fn tools_beside_opends_win_over_the_other_build() {
+    let workspace = Workspace::new("both");
+    workspace.echo_tool("target/debug", "gff-cat");
+    workspace.echo_tool("target/release", "gff-cat");
+    fs::copy(
+        workspace.0.join("target/debug/opends"),
+        workspace.0.join("target/release/opends"),
+    )
+    .unwrap();
+    for profile in ["debug", "release"] {
+        let output = Command::new(workspace.0.join("target").join(profile).join("opends"))
+            .args(["extract", "x.gff"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let want = workspace.0.join("target").join(profile).join("gff-cat");
+        assert_eq!(stdout.split('|').next().unwrap(), want.to_string_lossy());
+    }
+    // Only the other build has it.
+    workspace.echo_tool("target/release", "gpl-text");
+    let stdout = String::from_utf8(workspace.opends(&["tools"]).stdout).unwrap();
+    let row = stdout.lines().find(|l| l.starts_with("gpl-text")).unwrap();
+    assert!(row.ends_with("target/release/gpl-text"), "{row}");
 }
 
 #[test]

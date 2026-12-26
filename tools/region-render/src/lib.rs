@@ -1149,6 +1149,87 @@ mod tests {
     }
 
     #[test]
+    fn walls_sit_on_their_cell_and_keep_gaps_transparent() {
+        // Region 2: GMAP wall index 5 is WALL 204; index 6 has no chunk
+        // and index 7 a broken one. The high bits are not part of it.
+        let mut gmap = vec![0u8; REGION_MAP_BYTES];
+        gmap[3 * REGION_TILE_WIDTH + 4] = 0xE5;
+        gmap[3 * REGION_TILE_WIDTH + 6] = 6;
+        gmap[3 * REGION_TILE_WIDTH + 8] = 7;
+        let wall = image_extract::Frame {
+            width: 4,
+            height: 2,
+            frame_type: image_extract::FrameType::Ds1Rle,
+            indices: vec![1, 0, 1, 1, 2, 2, 0, 2],
+        };
+        let wall = image_extract::encode_bitmap_rle_in(&[wall], RowOrder::BottomUp).unwrap();
+        let gff = region_gff(
+            2,
+            &[
+                (b"GMAP", 2, gmap),
+                (b"WALL", 204, wall),
+                (b"WALL", 206, vec![0; 6]),
+            ],
+        );
+        let mut region = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
+        region.tiles.insert(0, solid_tile(9));
+        region.with_walls_from(&gff).unwrap();
+        assert_eq!(region.missing_wall_ids, [205, 206]);
+        assert_eq!(region.wall_decode_failures.len(), 1);
+
+        // Centred in cell (4, 3), bottom rows of the cell; index 0 lets
+        // the tile through.
+        let image = region.render_indexed();
+        let mut want = vec![9u8; image.len()];
+        let at = |y: usize| y * REGION_PIXEL_WIDTH + 4 * 16 + 8 - 2;
+        want[at(62)..][..4].copy_from_slice(&[1, 9, 1, 1]);
+        want[at(63)..][..4].copy_from_slice(&[2, 2, 9, 2]);
+        assert!(image == want, "wall pixels are misplaced");
+    }
+
+    #[test]
+    fn mirrored_and_animated_entities_composite_in_place() {
+        // x=100, y=50, y_offset=3, flags 0x80 (mirrored), OJFF 7, whose
+        // own offsets are (2, 1).
+        let mut etab = Vec::new();
+        etab.extend_from_slice(&100i16.to_le_bytes());
+        etab.extend_from_slice(&50i16.to_le_bytes());
+        etab.extend_from_slice(&[3, 0x80]);
+        etab.extend_from_slice(&7i16.to_le_bytes());
+        let frame = |indices: [u8; 4]| image_extract::Frame {
+            width: 4,
+            height: 1,
+            frame_type: image_extract::FrameType::Ds1Rle,
+            indices: indices.to_vec(),
+        };
+        let bitmap = image_extract::encode_bitmap_rle_in(
+            &[frame([1, 2, 0, 3]), frame([4, 5, 0, 6])],
+            RowOrder::TopDown,
+        )
+        .unwrap();
+        let mut ojff = vec![0u8; 0x0E];
+        ojff[2] = 2; // x offset
+        ojff[4] = 1; // y offset
+        ojff[0x0C] = 9;
+        let gff = region_gff(
+            2,
+            &[(b"ETAB", 2, etab), (b"OJFF", 7, ojff), (b"BMP ", 9, bitmap)],
+        );
+        let mut region = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
+        region.tiles.insert(0, solid_tile(9));
+        region.with_animated_entities_from(&gff).unwrap();
+        for (index, want) in [[3, 9, 2, 1], [6, 9, 5, 4], [3, 9, 2, 1]]
+            .iter()
+            .enumerate()
+        {
+            let image = region.render_indexed_frame(index);
+            let start = (50 - 1 - 3) * REGION_PIXEL_WIDTH + 100 - 2;
+            assert_eq!(image[start..][..4], *want, "frame {index}");
+            assert_eq!(image.iter().filter(|&&p| p != 9).count(), 3);
+        }
+    }
+
+    #[test]
     fn unresolved_entities_are_recorded_not_fatal() {
         let mut etab = Vec::new();
         for id in [1i16, 2, 3, 4] {

@@ -4,6 +4,39 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## opends v0.2.0 (2026-12-26): Find sibling tools and pass paths safely
+
+- `opends` runs the tools that sit beside it first, so a debug build no
+  longer picks up an old release build (#96).
+- `opends tools` lists `gpl-text` (#96).
+- A file name that starts with `-` reaches the wrapped tool as a file,
+  not as an option (#77).
+- A PNG cut off after 24 or 25 bytes no longer crashes `opends inspect`,
+  which now reads only the first 32 bytes of a file (#77).
+
+## dialog-extract v0.7.2 (2026-12-26): Find debug builds and add a selftest
+
+- `gpl-disasm` and `gff-cat` are the newer of `target/release` and
+  `target/debug`, then `$PATH`. Debug builds were never found, and an
+  old copy on `$PATH` won over the workspace (#96).
+- A `--gpl-disasm` or `--gff-cat` path that does not exist is an error.
+  Another build used to run instead.
+- File names that start with `-` work (#77).
+- New `--selftest`, which needs no game files (#107).
+
+## opcode-fuzz v0.3.2 (2026-12-26): Find debug builds and add a selftest
+
+- Finds `gff-cat`, `gpl-disasm` and `gpl-asm` in `target/debug` and on
+  `$PATH` too, not only in `target/release` (#96).
+- `pack` and `run` use `chunk.asm` when that is the file you edited.
+  Edits to it used to be ignored. Editing both files is refused (#107).
+- `run --reset-session` exists. It was described but missing (#107).
+- `repro.py` runs under the same Python as opcode-fuzz (#96).
+- New `--selftest`, which needs no game files, Rust build or DOSBox
+  (#107).
+- Remove `opcode-fuzz.sh`, a wrapper that only called `opcode-fuzz.py`
+  (#105).
+
 ## gpl-disasm v0.11.0 (2026-12-26): Locate every string and name requests
 
 - `parse_string_operand_spans` reports where each string really is.

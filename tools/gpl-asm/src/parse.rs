@@ -2181,27 +2181,20 @@ mod tests {
 
     #[test]
     fn define_substitutes_in_params() {
-        // A %define replaces the named token in a param position.
-        // Use opcode 0x12 (gpl jump) which takes a single
-        // branch-target param; this is the most direct test of
-        // identifier substitution in the params area.
-        let with_define = "\
-            %define EXIT_POINT 0042\n\
+        // Parameters are decimal. No label is in play, so only the
+        // substitution can turn EXIT_POINT into a number.
+        let src = "\
+            %define EXIT_POINT 66\n\
             0000  12  gpl jump              EXIT_POINT\n\
-            EXIT_POINT:\n\
-            0042  00  gpl zero\n";
-        let without = "\
-            0000  12  gpl jump              0042\n\
-            label_0x0042:\n\
-            0042  00  gpl zero\n";
-        let a = parse(with_define).expect("define version parses");
-        let b = parse(without).expect("plain version parses");
-        // The branch-target encoding is the same in both: an
-        // Immediate14 pointing at the same offset.
+            0003  00  gpl zero\n";
+        let parsed = parse(src).expect("define version parses");
         assert_eq!(
-            a.instructions[0].params, b.instructions[0].params,
-            "branch target after %define should match plain form"
+            parsed.instructions[0].params,
+            [[Expression::Immediate14 { value: 66 }]]
         );
+        // The same line without the %define must not parse.
+        let undefined = src.split_once('\n').unwrap().1;
+        assert!(parse(undefined).is_err());
     }
 
     #[test]

@@ -80,8 +80,6 @@ pub enum EncodeError {
         "instruction at offset {offset}: the string contains 0x03, which ends a packed string; the game would read the rest as code"
     )]
     TerminatorInString { offset: usize },
-    #[error("encoded output is {actual} bytes but DisasmResult reported {expected}")]
-    LengthMismatch { expected: usize, actual: usize },
     #[error(
         "uncompressed (0x02) string at offset {offset}: the original engine's kind-2 reader cannot terminate (its helper shifts instead of rotating, so no byte decodes to the 0x03 terminator; gpl-vm.md, opends #59), so any payload this encoder emitted would read as garbage under the game. Support for a Recompiled-dialect encoder is the open #54 decision; refuse for now"
     )]

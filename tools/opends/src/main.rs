@@ -10,7 +10,9 @@
 //! Never reimplements logic; always shells to the underlying tool.
 
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -81,6 +83,7 @@ const WRAPPED_TOOLS: &[(&str, &str)] = &[
     ("gff-cat", "gff-edit"),
     ("gpl-disasm", "gpl-disasm"),
     ("gpl-asm", "gpl-asm"),
+    ("gpl-text", "gpl-text"),
     ("image-extract", "image-extract"),
     ("image-pack", "image-extract"),
     ("region-render", "region-render"),
@@ -125,7 +128,10 @@ fn cmd_inspect(path: &Path) -> Result<()> {
                 "opends: {} looks like a GFF container; dispatching to gff-cat info",
                 path.display()
             );
-            run_tool("gff-cat", &["info".as_ref(), path.as_os_str()])
+            run_tool(
+                "gff-cat",
+                &["info".as_ref(), "--".as_ref(), path.as_os_str()],
+            )
         }
         FileKind::Save { name } => {
             eprintln!(
@@ -133,7 +139,11 @@ fn cmd_inspect(path: &Path) -> Result<()> {
                 path.display(),
                 name
             );
-            run_python_tool("save-inspect", "save-inspect.py", &[path.as_os_str()])
+            run_python_tool(
+                "save-inspect",
+                "save-inspect.py",
+                &["--".as_ref(), path.as_os_str()],
+            )
         }
         FileKind::Png {
             width,
@@ -181,8 +191,16 @@ fn cmd_inspect(path: &Path) -> Result<()> {
 fn cmd_render(file: &Path, output: &Path) -> Result<()> {
     run_tool(
         "region-render",
-        &[file.as_os_str(), "-o".as_ref(), output.as_os_str()],
+        &[&output_flag(output), "--".as_ref(), file.as_os_str()],
     )
+}
+
+/// `--output=<path>` as one argument, so a path starting with `-`
+/// cannot be read as another flag.
+fn output_flag(path: &Path) -> OsString {
+    let mut flag = OsString::from("--output=");
+    flag.push(path);
+    flag
 }
 
 fn cmd_find(pattern: &str, gff: &Path) -> Result<()> {
@@ -202,6 +220,7 @@ fn cmd_find(pattern: &str, gff: &Path) -> Result<()> {
             grep.as_ref(),
             "--gpl-disasm".as_ref(),
             disasm.as_os_str(),
+            "--".as_ref(),
             gff.as_os_str(),
         ],
     )
@@ -222,19 +241,19 @@ fn cmd_extract(file: &Path, output: Option<&Path>) -> Result<()> {
         }
     };
     let args = extract_args(file, out_path);
-    let arg_refs: Vec<&std::ffi::OsStr> = args.iter().map(|s| s.as_os_str()).collect();
+    let arg_refs: Vec<&OsStr> = args.iter().map(|s| s.as_os_str()).collect();
     run_tool("gff-cat", &arg_refs)
 }
 
 /// The gff-cat invocation behind `opends extract`: every chunk to
 /// `<out>/<kind>-<id>.bin` via `extract --all`.
-fn extract_args(file: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+fn extract_args(file: &Path, out: &Path) -> Vec<OsString> {
     vec![
         "extract".into(),
-        file.as_os_str().to_owned(),
         "--all".into(),
-        "-o".into(),
-        out.as_os_str().to_owned(),
+        output_flag(out),
+        "--".into(),
+        file.as_os_str().to_owned(),
     ]
 }
 
@@ -293,8 +312,10 @@ fn detect(path: &Path) -> Result<FileKind> {
         }
     }
 
-    let bytes =
-        fs::read(path).with_context(|| format!("reading first bytes of {}", path.display()))?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(32).read_to_end(&mut bytes))
+        .with_context(|| format!("reading first bytes of {}", path.display()))?;
     if bytes.len() < 4 {
         return Ok(FileKind::Other {
             magic: [0, 0, 0, 0],
@@ -316,7 +337,7 @@ fn parse_png_header(bytes: &[u8]) -> Option<FileKind> {
     // PNG: 8-byte signature, then IHDR chunk: length(4) + "IHDR"(4)
     // + width(4) + height(4) + bit_depth(1) + color_type(1) + ...
     // Width/height are big-endian. ColorType 3 == Indexed.
-    if bytes.len() < 24 {
+    if bytes.len() < 26 {
         return None;
     }
     if &bytes[12..16] != b"IHDR" {
@@ -334,7 +355,7 @@ fn parse_png_header(bytes: &[u8]) -> Option<FileKind> {
 
 // ---------- subprocess plumbing ----------
 
-fn run_tool(binary: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
+fn run_tool(binary: &str, args: &[&OsStr]) -> Result<()> {
     let path = resolve_tool(binary).with_context(|| format!("locating {binary}"))?;
     let status = Command::new(&path)
         .args(args)
@@ -356,7 +377,7 @@ fn run_tool(binary: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
     Ok(())
 }
 
-fn run_python_tool(crate_dir: &str, script_name: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
+fn run_python_tool(crate_dir: &str, script_name: &str, args: &[&OsStr]) -> Result<()> {
     let root = workspace_root().ok_or_else(|| anyhow!("can't locate the opends workspace root"))?;
     let script = root.join("tools").join(crate_dir).join(script_name);
     if !script.is_file() {
@@ -385,9 +406,9 @@ fn run_python_tool(crate_dir: &str, script_name: &str, args: &[&std::ffi::OsStr]
 
 // ---------- tool discovery ----------
 
-/// Find the path to a wrapped binary. Prefer in-tree
-/// `target/release/<name>` (a contributor running `cargo build
-/// --release` lands here), then `target/debug/<name>`, then
+/// Find the path to a wrapped binary. Prefer the folder `opends`
+/// itself runs from (a debug `opends` gets debug tools), then
+/// `target/release/<name>`, then `target/debug/<name>`, then
 /// `$PATH`. Python scripts (`*.py`) resolve to
 /// `tools/<crate>/<name>` directly.
 fn resolve_tool(binary: &str) -> Result<PathBuf> {
@@ -407,13 +428,15 @@ fn resolve_tool(binary: &str) -> Result<PathBuf> {
         ));
     }
 
-    let root = workspace_root();
-    if let Some(root) = root.as_ref() {
-        for profile in ["release", "debug"] {
-            let candidate = root.join("target").join(profile).join(binary);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    dirs.extend(env::current_exe()?.parent().map(Path::to_path_buf));
+    if let Some(root) = workspace_root() {
+        dirs.extend(["release", "debug"].map(|profile| root.join("target").join(profile)));
+    }
+    for dir in dirs {
+        let candidate = dir.join(binary);
+        if candidate.is_file() {
+            return Ok(candidate);
         }
     }
     // Fall back to $PATH.
@@ -426,7 +449,7 @@ fn resolve_tool(binary: &str) -> Result<PathBuf> {
         }
     }
     Err(anyhow!(
-        "{} not found in target/release/, target/debug/, or $PATH; \
+        "{} not found beside opends, in target/release/, target/debug/, or $PATH; \
          build with `cargo build --release` from the workspace root",
         binary
     ))
@@ -470,6 +493,9 @@ mod tests {
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(strs, ["extract", "GPLDATA.GFF", "--all", "-o", "out"]);
+        assert_eq!(
+            strs,
+            ["extract", "--all", "--output=out", "--", "GPLDATA.GFF"]
+        );
     }
 }

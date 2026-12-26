@@ -544,7 +544,7 @@ pub fn fixture() -> Vec<u8> {
         }
         d
     };
-    b[0x60..0x60 + 37].copy_from_slice(&desc(0x000, 0x10, 2, &[0]));
+    b[0x60..0x60 + 37].copy_from_slice(&desc(0x000, 0x10, 4, &[0]));
     b[0x90..0x90 + 37].copy_from_slice(&desc(0x020, 0x08, 0, &[0]));
 
     b[0x200..0x204].copy_from_slice(b"FBOV");

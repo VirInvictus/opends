@@ -106,21 +106,33 @@ MAX_TREE_DEPTH = 32
 
 
 def locate_binary(name: str, hint: str | None) -> str | None:
-    """Find `name` on $PATH, at the optional hint path, or in
-    `<workspace>/target/release/`."""
-    candidates = []
+    """The explicit path, else the newer workspace build, else $PATH.
+
+    An explicit path that does not exist is an error, not a reason to
+    run some other build.
+    """
     if hint is not None:
-        candidates.append(hint)
-    candidates.append(name)
-    for c in candidates:
-        if c and shutil.which(c):
-            return c
-        if c and Path(c).is_file():
-            return c
-    candidate = HERE.parent.parent / "target" / "release" / name
-    if candidate.is_file():
-        return str(candidate)
-    return None
+        return shutil.which(hint)
+    target = HERE.parent.parent / "target"
+    built = [target / p / name for p in ("release", "debug")]
+    built = [p for p in built if p.is_file()]
+    if built:
+        return str(max(built, key=lambda p: p.stat().st_mtime))
+    return shutil.which(name)
+
+
+def missing_binary(name: str, hint: str | None) -> int:
+    """Report a binary `locate_binary` could not find."""
+    if hint is not None:
+        print(f"error: --{name} {hint}: not an executable", file=sys.stderr)
+    else:
+        crate = "gff-edit" if name == "gff-cat" else name
+        print(
+            f"error: {name} not found in target/release, target/debug or $PATH "
+            f"(build it: cargo build -p {crate}, or pass --{name} <path>)",
+            file=sys.stderr,
+        )
+    return 2
 
 
 def run_gpl_disasm(file: Path, gpl_disasm: str, tmpdir: Path) -> list[dict]:
@@ -128,7 +140,7 @@ def run_gpl_disasm(file: Path, gpl_disasm: str, tmpdir: Path) -> list[dict]:
     every emitted JSON file. Each file describes one GPL/MAS
     chunk. Returns a list of `(chunk_kind, chunk_id, DisasmResult)`."""
     result = subprocess.run(
-        [gpl_disasm, str(file), "--all", "-o", str(tmpdir), "--json"],
+        [gpl_disasm, "--all", "-o", str(tmpdir), "--json", "--", str(file)],
         capture_output=True,
         text=True,
     )
@@ -164,7 +176,7 @@ def load_text_chunks(resource_gff: Path, gff_cat: str) -> dict[int, str]:
     texts: dict[int, str] = {}
     with tempfile.TemporaryDirectory(prefix="dialog-extract-text-") as tmpdir:
         result = subprocess.run(
-            [gff_cat, "extract", "--all", "-o", tmpdir, str(resource_gff)],
+            [gff_cat, "extract", "--all", "-o", tmpdir, "--", str(resource_gff)],
             capture_output=True,
             text=True,
         )
@@ -1557,13 +1569,239 @@ def render_html(summary: dict[str, Any], speakers: dict[int, dict[str, Any]]) ->
     return "\n".join(parts)
 
 
+def _fixture_disasm() -> dict[str, dict]:
+    """Two GPL chunks and one MAS chunk in gpl-disasm's JSON shape.
+    GPL 2 sets LSTR[3] and calls GPL 1, which prints it."""
+
+    def text(value: str) -> list[dict]:
+        return [{"kind": "immediate_string", "sub_type": "compressed", "value": value}]
+
+    def var(kind: str, id_: int) -> list[dict]:
+        return [{"kind": "variable", "var_kind": kind, "id": id_}]
+
+    def num(value: int) -> list[dict]:
+        return [{"kind": "immediate14", "value": value}]
+
+    def op(offset: int, opcode: int, *params: list[dict]) -> dict:
+        return {"offset": offset, "opcode": opcode, "params": list(params)}
+
+    def block(start: int, end: int, terminator: str, *targets: int) -> dict:
+        return {
+            "start_offset": start,
+            "end_offset": end,
+            "terminator": terminator,
+            "successors": [{"target_offset": t} for t in targets],
+        }
+
+    def chunk(instructions: list[dict], blocks: list[dict], calls=()) -> dict:
+        return {
+            "aligned": True,
+            "instructions": instructions,
+            "cross_chunk_calls": [{"target_file_id": c} for c in calls],
+            "cfg": {
+                "blocks": blocks,
+                "entry_points": [0],
+                "labels": {"0": "entry_0x0000"},
+            },
+        }
+
+    return {
+        "GPL-1": chunk(
+            [
+                op(0, 0x4F, num(0), text('<Hail> & "well met"')),
+                op(10, 0x0A, var("lstring", 0), text("Stored line")),
+                op(20, 0x4F, num(0), var("lstring", 0)),
+                op(30, 0x4F, num(0), var("gstring", 5)),
+                op(35, 0x4F, num(0), var("lstring", 3)),
+                op(40, 0x3E, num(60)),
+                op(50, 0x4F, num(0), text("Only if true")),
+                op(60, 0x31),
+            ],
+            [
+                block(0, 50, "Conditional", 50, 60),
+                block(50, 60, "Fallthrough", 60),
+                block(60, 61, "Return"),
+            ],
+        ),
+        "GPL-2": chunk(
+            [
+                op(0, 0x0A, var("lstring", 3), text("From the caller")),
+                op(10, 0x14, num(0), num(1)),
+                op(20, 0x31),
+            ],
+            [block(0, 21, "Return")],
+            calls=[1],
+        ),
+        "MAS-1": chunk(
+            [op(0, 0x4F, num(0), text("Magnolia"))], [block(0, 5, "Return")]
+        ),
+    }
+
+
+def selftest() -> int:
+    """Synthetic checks: no game files and no Rust build needed. Small
+    Python stand-ins play gpl-disasm and gff-cat."""
+    import contextlib
+    import io
+    import os
+
+    global HERE
+    failures: list[str] = []
+    checked = 0
+
+    def check(got: Any, want: Any, what: str) -> None:
+        nonlocal checked
+        checked += 1
+        if got != want:
+            failures.append(f"{what}: got {got!r}, want {want!r}")
+
+    def run(*argv: Any) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = main([str(a) for a in argv])
+            except SystemExit as e:
+                code = int(e.code or 0)
+        return code, out.getvalue(), err.getvalue()
+
+    def script(path: Path, body: str, mtime: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!{sys.executable}\nimport sys\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+        os.utime(path, (mtime, mtime))
+
+    real_here, real_path, cwd = HERE, os.environ.get("PATH", ""), Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="dialog-extract-selftest-") as tmp:
+        root = Path(tmp)
+        HERE = root / "tools" / "dialog-extract"
+        target, on_path = root / "target", root / "bin"
+        os.environ["PATH"] = str(on_path)
+        try:
+            # Lookup order: explicit path, newer workspace build, $PATH.
+            check(locate_binary("tool", None), None, "nothing installed")
+            script(on_path / "tool", "", 1)
+            check(locate_binary("tool", None), str(on_path / "tool"), "$PATH")
+            for only, other in (("debug", "release"), ("release", "debug")):
+                script(target / only / "tool", "", 100)
+                found = locate_binary("tool", None)
+                check(found, str(target / only / "tool"), f"{only}-only build")
+                script(target / other / "tool", "", 200)
+                found = locate_binary("tool", None)
+                check(found, str(target / other / "tool"), f"newer {other} build")
+                shutil.rmtree(target)
+            check(locate_binary("tool", str(root / "no")), None, "bad explicit path")
+
+            os.chdir(root)
+            fixture = root / "fixture.json"
+            fixture.write_text(json.dumps(_fixture_disasm()), encoding="utf-8")
+            # Both stand-ins take the input file after `--`.
+            script(
+                target / "debug" / "gpl-disasm",
+                "import json, pathlib\n"
+                "dash = sys.argv.index('--')\n"
+                "if sys.argv[dash + 1] == 'broken.gff': sys.exit('bad file')\n"
+                "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                f"for k, v in json.load(open({str(fixture)!r})).items():\n"
+                "    (out / (k + '.json')).write_text(json.dumps(v))\n",
+                100,
+            )
+            script(
+                target / "debug" / "gff-cat",
+                "import pathlib\n"
+                "assert sys.argv[-2] == '--'\n"
+                "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                "(out / 'TEXT-5.bin').write_bytes(b'Shared\\r\\ntext\\r\\n')\n"
+                "(out / 'GPL-5.bin').write_bytes(b'x')\n",
+                100,
+            )
+            for name in ("-game.gff", "text.gff", "broken.gff"):
+                Path(name).touch()
+
+            code, out, err = run("--text-source", "text.gff", "--", "-game.gff")
+            check(code, 0, f"JSON run ({err.strip()})")
+            report = json.loads(out)
+            chunks = {c["chunk"]: c for c in report["chunks"]}
+            check(sorted(chunks), ["GPL-1", "GPL-2", "MAS-1"], "chunks")
+            values = [s["value"] for s in chunks["GPL-1"]["strings"]]
+            want = ['<Hail> & "well met"', "Stored line", "Stored line"]
+            want += ["Shared\ntext", None, "Only if true"]
+            check(values, want, "GPL-1 strings")
+            stats = {"total_reads": 2, "exact_resolved": 1}
+            stats |= {"possible_resolved": 1, "no_writers": 0}
+            check(report["lstr_stats"], stats, "local string counts")
+            unresolved = chunks["GPL-1"]["strings"][4]
+            writers = unresolved["possible_writers"]
+            got = [(w["chunk"], w["distance"], w["value"]) for w in writers]
+            check(got, [("GPL-2", 1, "From the caller")], "possible writers")
+
+            tree = chunks["GPL-1"]["dialog_tree"][0]["tree"]
+            check([n["offset"] for n in tree], [0, 60], "tree blocks")
+            branch = tree[0]["children"][0]
+            then = [line["value"] for line in branch["then"][0]["lines"]]
+            check((branch["kind"], then), ("if", ["Only if true"]), "if branch")
+            call = chunks["GPL-2"]["dialog_tree"][0]["tree"][0]["children"][0]
+            check(call["target_chunk"], "GPL-1", "call into another chunk")
+            lines = call["subtree"][0]["lines"]
+            check(lines[4]["value"], "From the caller", "string set by the caller")
+
+            code, out, _ = run("text.gff", "--grep", "^Magnolia$")
+            got = [c["chunk"] for c in json.loads(out)["chunks"]]
+            check((code, got), (0, ["MAS-1"]), "--grep")
+            check(run("text.gff", "--grep", "[")[0], 2, "bad --grep")
+
+            Path("speakers.toml").write_text(
+                '[[speaker]]\nchunk_id = 1\nname = "A <b>"\nnotes = "A & B"\n'
+            )
+            common = ("text.gff", "--speakers", "speakers.toml", "--format")
+            code, out, _ = run(*common, "transcript")
+            check(code, 0, "transcript")
+            for line in (
+                "## GPL-1: A <b>",
+                "  (A & B)",
+                "  A <b>: Stored line",
+                "  [unresolved] A <b>: ?",
+                "## GPL-2",
+                "  GPL chunk 2: From the caller",
+            ):
+                check(line in out.splitlines(), True, f"transcript line {line!r}")
+            code, _, _ = run(*common, "html", "-o", "page.html")
+            page = Path("page.html").read_text(encoding="utf-8")
+            check(code, 0, "HTML")
+            check("&lt;Hail&gt; &amp; &quot;well met&quot;" in page, True, "HTML text")
+            check("A &lt;b&gt;:" in page, True, "HTML speaker")
+            check("<Hail>" in page or "<b>" in page, False, "raw markup in HTML")
+            check("(unresolved reference)" in page, True, "HTML unresolved line")
+
+            check(run()[0], 2, "no file")
+            check(run("absent.gff")[0], 2, "missing file")
+            check(run("broken.gff")[0], 2, "gpl-disasm failure")
+            code, _, err = run("text.gff", "--gpl-disasm", "absent")
+            check((code, "--gpl-disasm absent" in err), (2, True), "bad --gpl-disasm")
+        finally:
+            os.chdir(cwd)
+            HERE = real_here
+            os.environ["PATH"] = real_path
+
+    for f in failures:
+        print(f"FAIL {f}", file=sys.stderr)
+    print(f"dialog-extract selftest: {checked - len(failures)}/{checked} passed")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="dialog-extract",
         description=__doc__.strip().splitlines()[0],
     )
     p.add_argument("--version", action="version", version=f"dialog-extract {VERSION}")
-    p.add_argument("file", type=Path, help="GFF file (typically GPLDATA.GFF)")
+    p.add_argument(
+        "file", type=Path, nargs="?", help="GFF file (typically GPLDATA.GFF)"
+    )
+    p.add_argument(
+        "--selftest",
+        action="store_true",
+        help="run the synthetic checks (no game files needed) and exit",
+    )
     p.add_argument(
         "-o",
         "--output",
@@ -1592,13 +1830,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--gpl-disasm",
         default=None,
-        help="path to gpl-disasm binary (default: $PATH or ../../target/release/gpl-disasm)",
+        help="path to gpl-disasm binary (default: the newer of target/release and "
+        "target/debug, then $PATH)",
     )
     p.add_argument(
         "--gff-cat",
         default=None,
         help="path to gff-cat binary, used only with --text-source "
-        "(default: $PATH or ../../target/release/gff-cat)",
+        "(default: the newer of target/release and target/debug, then $PATH)",
     )
     p.add_argument(
         "--quick-resolve",
@@ -1626,16 +1865,14 @@ def main(argv: list[str] | None = None) -> int:
         "HTML emitters use it to label speakers.",
     )
     args = p.parse_args(argv)
+    if args.selftest:
+        return selftest()
+    if args.file is None:
+        p.error("the following arguments are required: file")
 
     gpl_disasm = locate_binary("gpl-disasm", args.gpl_disasm)
     if gpl_disasm is None:
-        print(
-            "error: gpl-disasm not found; tried PATH and "
-            f"{HERE.parent.parent / 'target' / 'release' / 'gpl-disasm'}. "
-            "Pass --gpl-disasm <path> or build it (cargo build -p gpl-disasm --release).",
-            file=sys.stderr,
-        )
-        return 2
+        return missing_binary("gpl-disasm", args.gpl_disasm)
 
     if not args.file.is_file():
         print(f"error: file not found: {args.file}", file=sys.stderr)
@@ -1650,13 +1887,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         gff_cat = locate_binary("gff-cat", args.gff_cat)
         if gff_cat is None:
-            print(
-                "error: gff-cat not found; tried PATH and "
-                f"{HERE.parent.parent / 'target' / 'release' / 'gff-cat'}. "
-                "Pass --gff-cat <path> or build gff-edit.",
-                file=sys.stderr,
-            )
-            return 2
+            return missing_binary("gff-cat", args.gff_cat)
         try:
             text_chunks = load_text_chunks(args.text_source, gff_cat)
         except RuntimeError as e:
