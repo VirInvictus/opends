@@ -4,6 +4,14 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Release script fix (2026-12-26): Keep compiled Python files out of player zips
+
+- `tools/build-release.sh` now removes the caches its own checks write,
+  and refuses to build if any are left. On GitHub's Ubuntu machines the
+  cleanup failed silently, so published darkfix zips such as
+  darkfix-ds1 0.2.0-beta.6 and 0.2.0-beta.7 carry unneeded `.pyc` files.
+  Their patch files are correct, and they are left as published.
+
 ## darkfix-ds1 v0.2.0-beta.7 (2026-12-26): Make the final-battle edit an option
 
 - The final battle keeps its original wait between stages by default.

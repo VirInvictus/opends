@@ -219,7 +219,7 @@ cp -R "$patch_dir/scripts/darkfix" "$stage/darkfix"
 (cd "$patch_dir" && find fixes -type f \
     ! -path '*__pycache__*' ! -name '*.pyc' ! -name '.gitkeep' \
     -exec cp --parents {} "$stage/" \;)
-find "$stage" -name '__pycache__' -type d -exec command rm -rf {} + 2>/dev/null || true
+find "$stage" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 echo "staging $game-patch at $version:"
 
@@ -242,7 +242,11 @@ python3 "$stage/apply.py" --status "$stage" > /dev/null
 
 # The gates byte-compile the tree, so sweep the caches they wrote
 # before anything is zipped.
-find "$stage" -name '__pycache__' -type d -exec command rm -rf {} + 2>/dev/null || true
+find "$stage" -name '__pycache__' -type d -prune -exec rm -rf {} +
+if [ -n "$(find "$stage" -name '*.pyc' -print -quit)" ]; then
+    echo "build-release.sh: compiled Python files left in the staged tree" >&2
+    exit 1
+fi
 
 out="${out:-$root/scratch/releases}"
 mkdir -p "$out"
