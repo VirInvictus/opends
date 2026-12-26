@@ -31,7 +31,7 @@ the **darkfix fix script**, below.
 One Python file per fix, at `dsN-patch/fixes/NNN-<short-id>.py`,
 plus a markdown writeup beside it (`NNN-<short-id>.md`: symptom,
 root cause, the fix, evidence). Python 3, stdlib-only. Live
-example: [`../../ds1-patch/fixes/000-noop.py`](../../ds1-patch/fixes/000-noop.py).
+example: [`../../ds1-patch/fixes/001-deadtriggers.py`](../../ds1-patch/fixes/001-deadtriggers.py).
 
 ```python
 """fix.ds1.<short-id>: one-line summary"""

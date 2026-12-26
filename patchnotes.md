@@ -4,6 +4,60 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.6 (2026-12-26): Recover cleanly and choose fixes by flag
+
+- Choose fixes without editing the manifest: `--enable <fix-id>` and
+  `--disable <fix-id>` apply to one run, and `--dry-run` runs every
+  check and lists what would be patched without writing (#106). QA
+  testers no longer need to change the release they downloaded.
+- Stop touching `DSUN.EXE`. `fix.ds1.noop` was pipeline scaffolding
+  that made every player back up and rewrite an unchanged file, and
+  refused anyone with a modified one. It is removed; all twelve
+  remaining fixes target `GPLDATA.GFF` (#104).
+- Refuse to run over an install patched by a different release. The
+  applier used to compare only fix ids, so a newer release reported
+  "already applied" and left the old bytes in place (#75). To
+  upgrade: `--unapply`, then apply.
+- Recover from more interruptions. Backups and restores are written
+  atomically, backups are deleted only once every file is back, a
+  half-copied backup of an untouched file no longer blocks
+  `--unapply`, and a restore that failed partway can be run again
+  (#74).
+- `--verify` refuses a pending journal instead of printing
+  `VERIFY OK` (#70), and reports a missing file or a failing
+  `gff-cat` as a `FAIL` line instead of crashing (#71).
+- Chunk repairs are staged outside the game folder, so a refusal
+  leaves nothing behind, and a negative relocate index is refused
+  instead of silently changing a detour's return address (#71).
+- Find target files whatever their filename case, and refuse a folder
+  holding two names that differ only by case (#106).
+- The patched bytes of the default fix set are unchanged from beta.5.
+
+## darkfix-ds2 v0.2.0 (2026-12-26): Match the DS1 applier
+
+- The DS2 applier is now byte-identical to the DS1 one, and CI fails
+  if they drift again (#100). Its older copy accepted fixes written
+  as `REPAIRS`, applied nothing, and recorded success (#78). No
+  shipped DS2 fix used that form.
+- It gains everything in darkfix-ds1 v0.2.0-beta.6: `--enable`,
+  `--disable` and `--dry-run` (#106), upgrade refusal (#75), safer
+  backup and restore (#74), a `--verify` that refuses interrupted
+  applies (#70), and filename-case handling (#106).
+- `tools/build-release.sh` refuses to build a zip whose enabled fixes
+  have overlapping `REPAIRS`, for either game (#78).
+- The patched `GPLDATA.GFF` is unchanged from v0.1.2.
+
+## verify-install v0.4.0 (2026-12-26): Report repairs truthfully and accept any filename case
+
+- `--repair` verifies the install again afterwards and exits 0 when it
+  matches; it used to return the result from before the repair (#73).
+  `--rollback` exits 0 when the restore succeeds, and can no longer be
+  combined with `--repair`.
+- Match filenames in any case. A lowercase copy verifies, is not also
+  listed as an extra, and is repaired in place instead of gaining an
+  uppercase twin. Two names that differ only by case are refused
+  (#106).
+
 ## xmi2mid v0.1.2 (2026-12-23)
 
 - Raise `XmiError` with the offset for truncated `TIMB`, `RBRN`, meta,

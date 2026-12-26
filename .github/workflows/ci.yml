@@ -84,6 +84,11 @@ jobs:
         # they ship in every zip and gate like the tools do.
         run: python -m compileall -q tools ds1-patch ds2-patch
 
+      - name: darkfix appliers identical
+        # Both patches ship the same engine and each tree stays
+        # runnable on its own, so the two copies must never drift.
+        run: diff -r --exclude=__pycache__ ds1-patch/scripts ds2-patch/scripts
+
       - name: tool selftests
         # The --selftest flag is the repo's Python test idiom (decided
         # 2026-09-06, backlog: each tool's selftest runs its synthetic
@@ -95,6 +100,7 @@ jobs:
           python3 tools/repro/repro.py --selftest
           python3 ds1-patch/scripts/apply.py --selftest
           python3 ds2-patch/scripts/apply.py --selftest
+          tools/build-release.sh --selftest
           python3 tools/gpl-disasm/scripts/global-state-sweep.py --selftest
           python3 tools/gpl-disasm/scripts/dead-trigger-sweep.py --selftest
           python3 tools/verify-install/verify-install.py --selftest

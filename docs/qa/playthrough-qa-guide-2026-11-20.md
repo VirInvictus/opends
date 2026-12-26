@@ -39,7 +39,9 @@ darksun ds2      # Wake of the Ravager, straight in
   launch log); DS1 music rides the primary conf.
 
 **The enabled-fix inventory (the regression-vs-untested reference).**
-The DS1 install carries 13 journal entries, in manifest order:
+The DS1 install carries 13 journal entries, in manifest order
+(beta.4; `fix.ds1.noop` was scaffolding and is gone from beta.6, so
+a refreshed install carries 12):
 `fix.ds1.noop`, `fix.ds1.deadtriggers`, `fix.ds1.script-repairs`,
 `fix.ds1.halfling-race`, `fix.ds1.tracking`, `fix.ds1.grate-hack`,
 `fix.ds1.serf-follow`, `fix.ds1.messenger-trigger`,

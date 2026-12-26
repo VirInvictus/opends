@@ -12,7 +12,7 @@ game-breaking bugs that even SSI's 1.02 and 1.10 patches did not
 fully resolve. There has never been a public unofficial patch.
 This will be the first.
 
-Status: v0.1.2 ships `fix.ds2.deadtriggers`
+Status: v0.2.0 ships `fix.ds2.deadtriggers`
 (37 dead-trigger registrations repointed to their objects' working
 handlers; the 2 provably handlerless pickup rows are documented as
 left; see [`fixes/001-deadtriggers.md`](fixes/001-deadtriggers.md)).
@@ -23,10 +23,12 @@ see [`../roadmap.md`](../roadmap.md).
 The applier machinery is proven on the DS1 side
 ([`../ds1-patch/`](../ds1-patch/): the distribution format and
 no-op round-trip landed in v0.0.1, and v0.1.0 shipped the first
-real fix, `fix.ds1.deadtriggers`, 2026-09-11). Per the 2026-09-15
-decision, `scripts/` is a COPY of the proven DS1 applier (adapted
-for ds2), not shared tooling: each patch ships isolated, and any
-promotion to shared tooling waits for a third consumer.
+real fix, `fix.ds1.deadtriggers`, 2026-09-11). `scripts/` is a
+byte-identical copy of the DS1 applier: each patch tree and zip
+stays self-contained, everything specific to a game comes from its
+`manifest.toml`, and CI fails if the two copies differ
+(2026-12-26, after the DS2 copy fell behind and silently ignored
+`REPAIRS` fixes).
 
 ## Layout
 
@@ -50,7 +52,8 @@ the release, run `py apply.py "C:\GOG Games\Dark Sun 2"` from
 the unzipped folder, and launch the game normally. The applier
 verifies your install hash, backs up touched files to
 `darkfix-backup/`, applies the enabled fixes, and journals;
-`--unapply` reverts. GOG 1.10 is the only supported base by
+`--unapply` reverts, `--dry-run` previews, and `--enable` /
+`--disable` pick fixes for one run. GOG 1.10 is the only supported base by
 policy; a non-canonical install gets a hard refusal
 ([`../docs/reference/install-variants.md`](../docs/reference/install-variants.md)
 section 7).

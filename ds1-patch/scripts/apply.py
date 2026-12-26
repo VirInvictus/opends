@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-r"""apply.py: the darkfix-ds1 applier.
+r"""apply.py: the darkfix applier.
+
+ds1-patch/scripts/ and ds2-patch/scripts/ hold byte-identical copies
+(CI compares them); everything specific to one game comes from the
+manifest.toml beside this script. Change both together.
 
 Verifies the install against the patch manifest, backs up every
 touched file to darkfix-backup/ next to it, applies each enabled
@@ -8,6 +12,8 @@ restores the pre-patch state from those backups.
 
 Usage:
     python3 apply.py /path/to/GOG/Dark\ Sun\ Shattered\ Lands
+    python3 apply.py /path/to/install --dry-run
+    python3 apply.py /path/to/install --enable fix.ds1.tracking
     python3 apply.py /path/to/install --unapply
     python3 apply.py /path/to/install --verify
     python3 apply.py /path/to/install --status
@@ -30,7 +36,6 @@ import os
 import shutil
 import struct
 import re
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -139,7 +144,42 @@ def check_fix_contract(module, entry: dict, target_files: dict[str, str]) -> str
     return target
 
 
-def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
+def select_fixes(
+    manifest: dict, enable: list[str], disable: list[str]
+) -> tuple[list[dict], list[dict]]:
+    """Split the fix list into (enabled, disabled), in manifest order.
+
+    --enable/--disable override the manifest for this run only, so
+    nobody has to edit the shipped manifest to try a fix. The journal
+    records the set that was actually applied.
+    """
+    known = [e["id"] for e in manifest["fixes"]]
+    unknown = [fid for fid in [*enable, *disable] if fid not in known]
+    if unknown:
+        raise P.PatchError(
+            f"unknown fix id {', '.join(unknown)}; this patch has: {', '.join(known)}"
+        )
+    both = sorted(set(enable) & set(disable))
+    if both:
+        raise P.PatchError(f"{', '.join(both)}: both enabled and disabled")
+    enabled, disabled = [], []
+    for entry in manifest["fixes"]:
+        on = entry["id"] in enable or (
+            entry.get("enabled", True) and entry["id"] not in disable
+        )
+        (enabled if on else disabled).append(entry)
+    return enabled, disabled
+
+
+def cmd_apply(
+    layout: Layout,
+    install: Path,
+    *,
+    check_all: bool = False,
+    enable: list[str] | None = None,
+    disable: list[str] | None = None,
+    dry_run: bool = False,
+) -> int:
     if not install.is_dir():
         raise P.PatchError(f"not a directory: {install}")
     manifest = P.load_manifest(layout.manifest_path)
@@ -149,14 +189,14 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
     if check_all:
         _check_all(layout, install, manifest)
 
-    enabled = [e for e in manifest["fixes"] if e.get("enabled", True)]
-    disabled = [e for e in manifest["fixes"] if not e.get("enabled", True)]
+    enabled, disabled = select_fixes(manifest, enable or [], disable or [])
     if not enabled:
         # Refusing (instead of "applying" zero fixes) avoids writing
         # an empty journal that --unapply could never consume.
         raise P.PatchError(
             "no enabled fixes: the manifest's fix list is empty or"
-            " every fix is disabled; nothing to apply"
+            " every fix is disabled; nothing to apply (--enable <fix-id>"
+            " turns one on)"
         )
     journal = P.read_journal(install)
     if journal is not None:
@@ -165,6 +205,14 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
                 f"an interrupted apply left a pending {P.JOURNAL_NAME} in"
                 f" {install}; darkfix-backup/ holds the pristine copies of"
                 f" the files it reached; run --unapply to restore them"
+            )
+        have = f"{journal.get('tool', 'darkfix')} {journal.get('version', '?')}"
+        if have != f"{name} {version}":
+            # The same fix ids can carry different bytes in another
+            # release, so matching ids alone prove nothing.
+            raise P.AlreadyApplied(
+                f"{have} is applied to this install and this is"
+                f" {name} {version}; run --unapply first, then apply again"
             )
         applied_ids = [f.get("id") for f in journal.get("fixes", [])]
         if applied_ids == [e["id"] for e in enabled]:
@@ -176,7 +224,7 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
             return 0
         raise P.AlreadyApplied(
             f"{install / P.JOURNAL_NAME} records {applied_ids}, which does"
-            f" not match the manifest's enabled set"
+            f" not match the enabled set"
             f" {[e['id'] for e in enabled]}; run --unapply first"
         )
 
@@ -184,13 +232,13 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
     print(f"darkfix: {name} {version}")
     print(f"install: {install}")
     prepared = []
-    records = []
     # spec 5 composition (2026-10-07 amendment): enabled fixes may
     # share a target file when their edit ranges are disjoint; the
     # write phase composes them into one write per file. Overlapping
     # ranges refuse here, before any write, with the offending
     # offsets named.
     ranges_by_target: dict[str, list[tuple[int, int, str]]] = {}
+    repairs_by_target: dict[str, list[tuple[str, P.GplRepair]]] = {}
     for entry in enabled:
         module = load_fix_module(layout.patch_root / entry["path"])
         target_rel = check_fix_contract(module, entry, target_files)
@@ -213,7 +261,7 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
         ranges_by_target.setdefault(target_rel, []).extend(
             (e.offset, e.offset + len(e.replace), module.ID) for e in edits
         )
-        target = install / target_rel
+        target = P.resolve_install_path(install, target_rel)
         if not target.is_file():
             raise P.PatchError(f"{module.ID}: target file not found: {target}")
         current = P.sha256_file(target)
@@ -231,10 +279,14 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
             P.GplRepair.from_dict(d, what=f"{module.ID} repair {i}")
             for i, d in enumerate(getattr(module, "REPAIRS", []))
         ]
+        owned = repairs_by_target.setdefault(target_rel, [])
+        owned.extend((module.ID, r) for r in repairs)
+        P.check_repair_overlaps(owned)
         source_bytes = target.read_bytes()
         prepared.append((module, target_rel, source_bytes, edits, repairs))
     for entry in disabled:
-        print(f"  skipped {entry['id']} (disabled in manifest)")
+        why = "by --disable" if entry["id"] in (disable or []) else "in manifest"
+        print(f"  skipped {entry['id']} (disabled {why})")
 
     # Compose per target: each enabled fix contributes its
     # (disjoint, fingerprint-checked) edits to one merged result;
@@ -245,9 +297,9 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
     # an absolute edit inside a repaired chunk is already in place
     # when the repair's fingerprints are checked, and the gff-edit
     # chunk replacement carries both. All extraction and chunk math
-    # happens on a staging copy before the journal, so every refusal
-    # above is pre-write and a crash mid-staging leaves the target
-    # untouched with no journal at all.
+    # happens on a staging copy outside the install, before the
+    # journal, so every refusal is pre-write and leaves no trace.
+    # gff-cat resolves lazily: a pure-EDITS apply never needs it.
     composed: dict[str, dict] = {}
     for module, target_rel, source_bytes, edits, repairs in prepared:
         entry_c = composed.setdefault(
@@ -256,56 +308,23 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
                 "source_hash": module.SOURCE_SHA256,
                 "patched": source_bytes,
                 "ids": [],
-                "repairs": {},
+                "repairs": [],
             },
         )
         entry_c["patched"] = P.apply_edits(entry_c["patched"], edits, what=module.ID)
-        for repair in repairs:
-            key = (repair.kind, repair.chunk_id)
-            entry_c["repairs"].setdefault(key, []).append(repair)
+        entry_c["repairs"].extend(repairs)
         entry_c["ids"].append(module.ID)
-
-    # Chunk-repair staging, once per target: extract every repaired
-    # chunk from the edit-composed bytes, apply all its repairs, and
-    # rebuild the file through the gff-edit writer. Refusals here are
-    # still pre-write (the target is untouched); a crash mid-staging
-    # leaves stray staging files and no journal, which apply.py's
-    # pending path and --unapply both treat as nothing-happened.
-    # gff-cat resolves lazily: a pure-EDITS apply never needs it.
-    gff_cat = None
     for target_rel, entry_c in composed.items():
-        if not entry_c["repairs"]:
-            continue
-        if gff_cat is None:
-            gff_cat = P._gff_cat(None)
-        staged = install / (target_rel.replace("/", "_") + ".compose" + P.STAGED_SUFFIX)
-        staged.write_bytes(entry_c["patched"])
-        cursor = staged
-        for n, ((kind, chunk_id), chunk_repairs) in enumerate(
-            sorted(entry_c["repairs"].items())
-        ):
-            code = P._extract_chunk(cursor, kind, chunk_id, gff_cat)
-            patched_chunk = P.compute_patched_chunk(
-                code,
-                chunk_repairs,
-                what=f"{target_rel} {kind} {chunk_id}",
+        if entry_c["repairs"]:
+            entry_c["patched"] = P.repair_gff_bytes(
+                entry_c["patched"],
+                entry_c["repairs"],
+                gff_cat=P._gff_cat(None),
+                name=target_rel,
             )
-            chunk_file = staged.with_suffix(f".chunk{n}")
-            chunk_file.write_bytes(patched_chunk)
-            nxt = staged.with_suffix(f".pass{n}")
-            P.apply_gff_chunk(cursor, nxt, kind, chunk_id, chunk_file, gff_cat=gff_cat)
-            chunk_file.unlink()
-            if cursor is not staged:
-                cursor.unlink()
-            cursor = nxt
-        entry_c["final_bytes"] = cursor.read_bytes()
-        cursor.unlink()
-        staged.unlink()
 
     records = []
     for module, target_rel, source_bytes, edits, repairs in prepared:
-        entry_c = composed[target_rel]
-        final_bytes = entry_c.get("final_bytes", entry_c["patched"])
         records.append(
             {
                 "id": module.ID,
@@ -313,13 +332,21 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
                     {
                         "path": target_rel,
                         "original_sha256": P.sha256_bytes(source_bytes),
-                        "patched_sha256": P.sha256_bytes(final_bytes),
+                        "patched_sha256": P.sha256_bytes(
+                            composed[target_rel]["patched"]
+                        ),
                     }
                 ],
             }
         )
-        n_sites = len(edits) + sum(len(r) for r in entry_c["repairs"].values())
+        n_sites = len(edits) + len(repairs)
         print(f"  checked {module.ID} ({target_rel}, {n_sites} site(s))")
+
+    if dry_run:
+        for target_rel, entry_c in composed.items():
+            print(f"  would patch {target_rel}: {', '.join(entry_c['ids'])}")
+        print(f"\nDRY RUN: {len(records)} fix(es) would apply; nothing was written.")
+        return 0
 
     # Pending journal first: if the write phase dies between the
     # first write and the last, what is on disk says so, and
@@ -336,16 +363,13 @@ def cmd_apply(layout: Layout, install: Path, *, check_all: bool = False) -> int:
 
     # Write phase: one backup and one atomic write per target file,
     # carrying every fix composed onto it.
-    backed_up: set[str] = set()
     for target_rel, entry_c in composed.items():
-        target = install / target_rel
+        target = P.resolve_install_path(install, target_rel)
         if P.sha256_file(target) != entry_c["source_hash"]:
             raise P.HashMismatch(f"{target_rel} changed during apply; aborting")
-        if target_rel not in backed_up:
-            P.backup_file(install, target_rel)
-            backed_up.add(target_rel)
-        tmp = target.with_name(target.name + P.STAGED_SUFFIX)
-        tmp.write_bytes(entry_c.get("final_bytes", entry_c["patched"]))
+        P.backup_file(install, target_rel)
+        tmp = P.staged_path(target)
+        tmp.write_bytes(entry_c["patched"])
         os.replace(tmp, target)
         print(f"  applied {', '.join(entry_c['ids'])} -> {target_rel}")
 
@@ -411,6 +435,14 @@ def cmd_verify(layout: Layout, install: Path) -> int:
     journal = P.read_journal(install)
     if journal is None:
         raise P.NotApplied(f"no {P.JOURNAL_NAME} in {install}; nothing to verify")
+    if journal.get("status", "applied") == "pending":
+        # The files may all match (a crash after the last write), but
+        # apply and --status both call this state interrupted.
+        raise P.PatchError(
+            f"an apply was interrupted and left a pending {P.JOURNAL_NAME} in"
+            f" {install}; run --unapply to restore the originals, then apply"
+            " again"
+        )
     modules: dict[str, object] = {}
     for entry in manifest["fixes"]:
         try:
@@ -422,7 +454,7 @@ def cmd_verify(layout: Layout, install: Path) -> int:
         fid = fix.get("id", "?")
         for f in fix.get("files", []):
             rel = f["path"]
-            target = install / rel
+            target = P.resolve_install_path(install, rel)
             if not target.is_file():
                 failures.append(f"{fid}: {rel} is missing")
                 continue
@@ -458,7 +490,9 @@ def cmd_verify(layout: Layout, install: Path) -> int:
         has_repairs = any(getattr(m, "REPAIRS", None) for _f, m in items)
         if not has_repairs:
             continue
-        target = install / rel
+        target = P.resolve_install_path(install, rel)
+        if not target.is_file():
+            continue  # already reported missing above
         backup = P.backup_root(install) / rel
         try:
             gff_cat = P._gff_cat(None)
@@ -469,12 +503,18 @@ def cmd_verify(layout: Layout, install: Path) -> int:
             print(f"  note: {rel}: repair sites checked by hash only ({reason})")
             continue
         locs: dict[tuple[str, int], tuple[int, int]] = {}
-        listing = subprocess.run(
-            [gff_cat, "list", str(backup)],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
+        try:
+            listed = P.run_gff_cat(gff_cat, "list", str(backup))
+        except P.PatchError as e:
+            failures.append(f"{rel}: {e}")
+            continue
+        if listed.returncode != 0:
+            failures.append(
+                f"{rel}: gff-cat could not list the backup"
+                f" ({P.output_tail(listed)}); repair sites not checked"
+            )
+            continue
+        listing = listed.stdout.decode("utf-8", errors="replace")
         row_re = re.compile(r"^'([^']+)'\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
         for row in listing.splitlines():
             m_row = row_re.match(row)
@@ -499,21 +539,20 @@ def cmd_verify(layout: Layout, install: Path) -> int:
                 r = P.GplRepair.from_dict(d, what=f"{fid2} repair {i}")
                 chunk_repairs.setdefault((r.kind, r.chunk_id), []).append(r)
         for (kind, cid), repairs_for_chunk in sorted(chunk_repairs.items()):
-            off, length = locs[(kind, cid)]
-            pristine = P._extract_chunk(backup, kind, cid, gff_cat)
-            base = bytearray(pristine)
-            for chunk_off, e in sorted(chunk_edits.get((kind, cid), [])):
-                base[chunk_off : chunk_off + len(e.replace)] = e.replace
             try:
+                base = bytearray(P._extract_chunk(backup, kind, cid, gff_cat))
+                edits_here = chunk_edits.get((kind, cid), [])
+                for chunk_off, e in sorted(edits_here, key=lambda x: x[0]):
+                    base[chunk_off : chunk_off + len(e.replace)] = e.replace
                 expected = P.compute_patched_chunk(
                     bytes(base),
                     repairs_for_chunk,
                     what=f"{rel} {kind} {cid}",
                 )
+                current = P._extract_chunk(target, kind, cid, gff_cat)
             except P.PatchError as e:
                 failures.append(f"{rel}: {kind} {cid}: {e}")
                 continue
-            current = P._extract_chunk(target, kind, cid, gff_cat)
             if current != expected:
                 failures.append(
                     f"{rel}: {kind} {cid} does not match the composed"
@@ -597,7 +636,7 @@ def _check_all(layout: Layout, install: Path, manifest: dict) -> None:
     for rel, want in expected.items():
         if any(fnmatch.fnmatchcase(rel, pat) for pat in patterns):
             continue
-        target = install / rel
+        target = P.resolve_install_path(install, rel)
         if not target.is_file():
             missing.append(rel)
         elif P.sha256_file(target) != want:
@@ -616,6 +655,14 @@ def _check_all(layout: Layout, install: Path, manifest: dict) -> None:
 
 
 # --------------------------------------------------------------- selftest
+
+
+# GPLDATA.GFF after each patch's default enabled set. Update it in the
+# commit that changes a default-on fix, never to quiet a failure.
+SHIPPED_GPLDATA_SHA256 = {
+    "ds1": "2c851deeaafcde86d5eba118e1d62f5d7320a3c6f47cffdb719b2590a9fa315f",
+    "ds2": "316bbe66b5a0cee9ab7b5451a59b9295115e925369e4a02bf12aaaa11f7a393a",
+}
 
 
 def _synth_bytes(n: int) -> bytes:
@@ -745,7 +792,7 @@ def _make_multi_patch(
     manifest = (
         "[meta]\n"
         "schema_version = 1\n"
-        f'game = "ds1"\n'
+        'game = "ds1"\n'
         f'name = "{name}"\n'
         'license = "MIT"\n'
         "\n"
@@ -763,6 +810,265 @@ def _make_multi_patch(
     )
     (root / "manifest.toml").write_text(manifest)
     return root
+
+
+def _quiet(argv: list[str], root: Path) -> tuple[int, str]:
+    """run() with its output captured: (exit code, stdout + stderr)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        rc = run(argv, patch_root=root)
+    return rc, out.getvalue()
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _two_file_patch(tmp: Path, name: str) -> tuple[Path, Path, dict[str, bytes]]:
+    """A two-target patch plus a pristine install for it."""
+    pristine = {"A.DAT": _synth_bytes(1024), "B.DAT": _synth_bytes(2048)}
+    install = tmp / f"inst-{name}"
+    install.mkdir()
+    targets = []
+    for rel, data in pristine.items():
+        (install / rel).write_bytes(data)
+        edit = P.Edit(offset=4, expect=data[4:6], replace=b"\x55\x66")
+        targets.append((rel, P.sha256_bytes(data), [edit]))
+    return _make_multi_patch(tmp, name, targets), install, pristine
+
+
+def _selftest_recovery(ok) -> None:
+    """Backups and restores survive being cut short (issue #74)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-recovery-") as td:
+        tmp = Path(td)
+
+        # A backup copy cut short before the game file was touched,
+        # as an older applier could leave it, plus a stray staged copy.
+        root, install, pristine = _two_file_patch(tmp, "cutbackup")
+        _quiet([str(install)], root)
+        journal = P.read_journal(install)
+        _quiet([str(install), "--unapply"], root)
+        journal["status"] = "pending"
+        P.write_journal(install, journal)
+        backups = P.backup_root(install)
+        backups.mkdir()
+        (backups / "A.DAT").write_bytes(pristine["A.DAT"][:100])
+        P.staged_path(backups / "B.DAT").write_bytes(b"half")
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("a truncated backup does not block recovery", rc == 0)
+        ok("recovery leaves only the pristine files", _tree(install) == pristine)
+
+        # The same truncated backup must still refuse when the game
+        # file is NOT the original: nothing good is left to keep.
+        P.write_journal(install, journal)
+        backups.mkdir()
+        (backups / "A.DAT").write_bytes(pristine["A.DAT"][:100])
+        (install / "A.DAT").write_bytes(b"patched")
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("a truncated backup of a patched file refuses", rc == 1)
+        ok("that refusal keeps the backup", (backups / "A.DAT").is_file())
+
+        # A restore that fails on the second file keeps every backup,
+        # and a second --unapply finishes the job.
+        root, install, pristine = _two_file_patch(tmp, "midrestore")
+        _quiet([str(install)], root)
+        (install / "B.DAT").unlink()
+        (install / "B.DAT").mkdir()
+        rc, text = _quiet([str(install), "--unapply"], root)
+        backups = P.backup_root(install)
+        ok(
+            "a failed restore refuses and keeps every backup",
+            rc == 1
+            and "could not restore B.DAT" in text
+            and (backups / "A.DAT").is_file()
+            and (backups / "B.DAT").is_file(),
+        )
+        (install / "B.DAT").rmdir()
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("a second unapply completes it", rc == 0 and _tree(install) == pristine)
+
+        # Killed between deleting backups and deleting the journal.
+        _quiet([str(install)], root)
+        (install / "A.DAT").write_bytes(pristine["A.DAT"])
+        (backups / "A.DAT").unlink()
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("an already restored file counts as restored", rc == 0)
+        ok("nothing is left over", _tree(install) == pristine)
+
+
+def _selftest_selection(ok) -> None:
+    """--enable, --disable and --dry-run (issue #106)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-select-") as td:
+        root, install, pristine = _two_file_patch(Path(td), "select")
+        manifest = root / "manifest.toml"
+        text = manifest.read_text()
+        head, _, tail = text.rpartition("enabled = true")
+        manifest.write_text(head + "enabled = false" + tail)
+        before = _tree(root)
+        first, second = "fix.selftest.select.0", "fix.selftest.select.1"
+
+        rc, out = _quiet([str(install), "--enable", second, "--dry-run"], root)
+        ok(
+            "dry run lists both files",
+            rc == 0 and "would patch A.DAT" in out and "would patch B.DAT" in out,
+        )
+        ok("dry run writes nothing", _tree(install) == pristine)
+
+        rc, _ = _quiet([str(install), "--enable", second, "--disable", first], root)
+        ids = [f["id"] for f in P.read_journal(install)["fixes"]]
+        ok("flags choose the applied set", rc == 0 and ids == [second])
+        ok(
+            "the unselected file is untouched",
+            _tree(install)["A.DAT"] == pristine["A.DAT"],
+        )
+        rc, _ = _quiet([str(install), "--verify"], root)
+        ok("verify follows the journal, not the manifest", rc == 0)
+        rc, _ = _quiet([str(install)], root)
+        ok("a different set over that journal refuses", rc == 1)
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("a flag-selected apply reverts", rc == 0 and _tree(install) == pristine)
+        ok("the manifest was never edited", _tree(root) == before)
+
+        rc, out = _quiet([str(install), "--enable", "fix.selftest.nope"], root)
+        ok(
+            "an unknown fix id refuses and lists the known ones",
+            rc == 1 and first in out,
+        )
+        rc, _ = _quiet([str(install), "--enable", first, "--disable", first], root)
+        ok("enabling and disabling one fix refuses", rc == 1)
+
+        # A dry run is only worth something if it fails where a real
+        # run would.
+        (install / "A.DAT").write_bytes(b"wrong")
+        rc, _ = _quiet([str(install), "--dry-run"], root)
+        ok("dry run still refuses a wrong file", rc == 1)
+
+
+def _selftest_filename_case(ok) -> None:
+    """Lowercase installs work; ambiguous ones refuse (issue #106)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-case-") as td:
+        root, install, pristine = _two_file_patch(Path(td), "case")
+        (install / "A.DAT").rename(install / "a.dat")
+        lower = {"a.dat": pristine["A.DAT"], "B.DAT": pristine["B.DAT"]}
+        rc, _ = _quiet([str(install)], root)
+        ok("a lowercase target applies", rc == 0)
+        ok(
+            "the patch lands on the existing file",
+            (install / "a.dat").read_bytes() != pristine["A.DAT"]
+            and "A.DAT" not in {e.name for e in install.iterdir()},
+        )
+        rc, _ = _quiet([str(install), "--verify"], root)
+        ok("verify finds a lowercase target", rc == 0)
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("unapply restores under the same name", rc == 0 and _tree(install) == lower)
+
+        if (install / "A.dat").exists():
+            print("  SKIP: case-insensitive filesystem; collision not testable")
+            return
+        (install / "A.DAT").write_bytes(pristine["A.DAT"])
+        rc, out = _quiet([str(install)], root)
+        ok("two names differing only by case refuse", rc == 1 and "a.dat" in out)
+
+
+def _selftest_repair_failures(ok) -> None:
+    """REPAIRS refuse cleanly when gff-cat cannot help (issue #71).
+
+    The Python interpreter stands in for a gff-cat that always fails:
+    asked to run a script called "extract" or "list", it exits
+    non-zero with a message, on every platform.
+    """
+    broken = sys.executable
+    try:
+        P._extract_chunk(Path("missing.gff"), "GPL", 1, broken)
+        ok("a failing gff-cat extract refuses", False)
+    except P.PatchError as e:
+        ok("a failing gff-cat extract refuses, quoting it", "extract" in str(e))
+    try:
+        P._extract_chunk(Path("missing.gff"), "GPL", 1, "/nonexistent/gff-cat")
+        ok("an unrunnable gff-cat refuses", False)
+    except P.PatchError:
+        ok("an unrunnable gff-cat refuses", True)
+
+    base = {"kind": "GPL", "chunk_id": 1, "offset": 0, "expect": "102030"}
+    for label, bad in [
+        ("negative relocate index", {"replace": "99999999", "relocate": [-2]}),
+        ("relocate index past the end", {"replace": "99999999", "relocate": [3]}),
+        ("shorter replace", {"replace": "9999"}),
+        ("detour over fewer than 3 bytes", {"expect": "10", "replace": "9999"}),
+    ]:
+        try:
+            P.GplRepair.from_dict({**base, **bad})
+            ok(f"{label} refused before any chunk is read", False)
+        except P.PatchError:
+            ok(f"{label} refused before any chunk is read", True)
+    try:
+        repair = P.GplRepair("GPL", 1, 0, b"\x10\x20\x30", b"\x99" * 4, (-2,))
+        P.compute_patched_chunk(b"\x10\x20\x30\x40", [repair])
+        ok("negative relocate refused by the chunk math too", False)
+    except P.PatchError:
+        ok("negative relocate refused by the chunk math too", True)
+
+    saved = os.environ.get("DARKFIX_GFF_CAT")
+    os.environ["DARKFIX_GFF_CAT"] = broken
+    try:
+        with tempfile.TemporaryDirectory(prefix="darkfix-badcat-") as td:
+            tmp = Path(td)
+            chunk = _synth_bytes(64)
+            data = _minimal_gff([("GPL", 1, chunk)])
+            want = P.sha256_bytes(data)
+            one = P.GplRepair("GPL", 1, 0, chunk[:3], b"\xaa\xbb\xcc")
+            two = P.GplRepair("GPL", 1, 2, chunk[2:5], b"\x01\x02\x03")
+            install = tmp / "inst"
+            install.mkdir()
+            (install / "T.GFF").write_bytes(data)
+            clean = _tree(install)
+
+            root = _make_multi_patch(tmp, "badcat", [("T.GFF", want, [], [one])])
+            rc, _ = _quiet([str(install)], root)
+            ok(
+                "a failed repair leaves nothing in the game folder",
+                rc == 1 and _tree(install) == clean,
+            )
+            source, dest = install / "T.GFF", install / "OUT.GFF"
+            try:
+                P.apply_gpl_repairs(source, dest, [one])
+                ok("standalone repair refuses", False)
+            except P.PatchError:
+                ok("standalone repair leaves nothing either", _tree(install) == clean)
+
+            both = _make_multi_patch(
+                tmp, "clash", [("T.GFF", want, [], [one]), ("T.GFF", want, [], [two])]
+            )
+            rc, out = _quiet([str(install)], both)
+            ok("overlapping repairs refuse by name", rc == 1 and "overlaps" in out)
+
+            # An applied install whose repair sites cannot be read.
+            P.backup_file(install, "T.GFF")
+            files = [{"path": "T.GFF", "original_sha256": want, "patched_sha256": want}]
+            fixes = [{"id": "fix.selftest.badcat.0", "files": files}]
+            P.write_journal(
+                install, {"tool": "badcat", "version": "0.0.1", "fixes": fixes}
+            )
+            rc, out = _quiet([str(install), "--verify"], root)
+            ok(
+                "verify reports a failing gff-cat list",
+                rc == 1 and "FAIL: T.GFF: gff-cat could not list" in out,
+            )
+            (install / "T.GFF").unlink()
+            rc, out = _quiet([str(install), "--verify"], root)
+            ok(
+                "verify reports a missing repaired file",
+                rc == 1 and "T.GFF is missing" in out,
+            )
+    finally:
+        if saved is None:
+            del os.environ["DARKFIX_GFF_CAT"]
+        else:
+            os.environ["DARKFIX_GFF_CAT"] = saved
 
 
 def selftest() -> int:
@@ -817,6 +1123,22 @@ def selftest() -> int:
         )
         rc = run([str(install), "--verify"], patch_root=root)
         ok("verify passes on the patched install", rc == 0)
+
+        # Same fix ids, newer release: the bytes may differ, so this
+        # must refuse and name both versions instead of claiming the
+        # new version is applied.
+        (root / "VERSION").write_text("0.0.2\n")
+        err_out = io.StringIO()
+        with contextlib.redirect_stderr(err_out):
+            rc = run([str(install)], patch_root=root)
+        ok(
+            "a newer version over an old journal refuses, naming both",
+            rc == 1
+            and "0.0.1" in err_out.getvalue()
+            and "0.0.2" in err_out.getvalue()
+            and "--unapply" in err_out.getvalue(),
+        )
+        (root / "VERSION").write_text("0.0.1\n")
 
         rc = run([str(install), "--unapply"], patch_root=root)
         ok("unapply succeeds", rc == 0)
@@ -940,6 +1262,15 @@ def selftest() -> int:
         ok(
             "pending-journal install left untouched by the refusal",
             t2.read_bytes() == p2,
+        )
+        out, err_out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err_out):
+            rc = run([str(inst2), "--verify"], patch_root=root2)
+        ok(
+            "verify refuses a pending journal even when the bytes match",
+            rc == 1
+            and "VERIFY OK" not in out.getvalue()
+            and "--unapply" in err_out.getvalue(),
         )
         rc = run([str(inst2), "--unapply"], patch_root=root2)
         ok("unapply recovers a pending-journal install", rc == 0)
@@ -1086,6 +1417,11 @@ def selftest() -> int:
         ok("all-disabled manifest refused", rc == 1)
         ok("all-disabled refusal wrote no journal", P.read_journal(inst6) is None)
         ok("all-disabled refusal left the target untouched", t6.read_bytes() == data4)
+
+    _selftest_recovery(ok)
+    _selftest_selection(ok)
+    _selftest_filename_case(ok)
+    _selftest_repair_failures(ok)
 
     # Detour repairs (docs/reference/detour-repairs.md): the pure chunk math
     # first, then the gff-cat end-to-end when the binary is
@@ -1361,11 +1697,14 @@ def selftest() -> int:
                 (inst_m / "MIXED.GFF").read_bytes() == gff3,
             )
 
-    exe = DEFAULT_PATCH_ROOT.parent / ".games" / "ds1" / "DSUN.EXE"
+    own = P.load_manifest(DEFAULT_PATCH_ROOT / "manifest.toml")
+    game = own["meta"]["game"]
+    gamedir = DEFAULT_PATCH_ROOT.parent / ".games" / game
+    exe = gamedir / "DSUN.EXE"
     if exe.is_file():
         with tempfile.TemporaryDirectory(prefix="darkfix-noop-") as td:
             tmp = Path(td)
-            install = tmp / "ds1"
+            install = tmp / game
             install.mkdir()
             shutil.copy2(exe, install / "DSUN.EXE")
             original = P.sha256_file(install / "DSUN.EXE")
@@ -1384,34 +1723,26 @@ def selftest() -> int:
             )
     else:
         print(
-            "  SKIP: .games/ds1/DSUN.EXE not present; real-binary no-op cycle not run"
+            f"  SKIP: .games/{game}/DSUN.EXE not present;"
+            " real-binary no-op cycle not run"
         )
 
     # Real-install cycle for the shipped fixes: apply the actual
-    # repo patch tree (every enabled fix) against a temp install
-    # holding copies of every [target.files] entry, then verify the
-    # journaled patched hashes and unapply byte-identically. This is
-    # the regression test for the shipped GPLDATA.GFF fixes
-    # (deadtriggers + script-repairs composed, the default enabled
-    # set): the patched hash below pins all seven edit sites; any
-    # accidental EDITS change fails here. (fix-workflow 5.1 hash
-    # test; the composition behavior is the composed-write path
-    # itself.)
-    gamedir = DEFAULT_PATCH_ROOT.parent / ".games" / "ds1"
-    real_files = {"DSUN.EXE", "GPLDATA.GFF"}
-    if os.environ.get("DARKFIX_GFF_CAT") or shutil.which("gff-cat"):
-        real_gff_cat = True
-    else:
-        real_gff_cat = False
+    # repo patch tree (its default enabled set) to a temp install
+    # holding copies of every [target.files] entry, then verify and
+    # unapply byte-identically. SHIPPED_GPLDATA_SHA256 pins the
+    # result, so any accidental change to a shipped edit fails here.
+    real_files = set(own["target"]["files"])
+    real_gff_cat = bool(os.environ.get("DARKFIX_GFF_CAT") or shutil.which("gff-cat"))
+    if not real_gff_cat:
         print(
-            "  SKIP: gff-cat not found; the real-install cycle needs it"
-            " now that 001/002 ride the chunk-relative REPAIRS path"
+            "  SKIP: gff-cat not found; the real-install cycle not run"
             " (build gff-edit or set DARKFIX_GFF_CAT)"
         )
     if real_gff_cat and all((gamedir / f).is_file() for f in real_files):
         with tempfile.TemporaryDirectory(prefix="darkfix-real-") as td:
             tmp = Path(td)
-            install = tmp / "ds1"
+            install = tmp / game
             install.mkdir()
             for f in real_files:
                 shutil.copy2(gamedir / f, install / f)
@@ -1419,9 +1750,8 @@ def selftest() -> int:
             ok("real patch tree applies to install copies", rc == 0)
             patched = P.sha256_file(install / "GPLDATA.GFF")
             ok(
-                "patched GPLDATA.GFF matches the recorded deadtriggers hash",
-                patched
-                == "2c851deeaafcde86d5eba118e1d62f5d7320a3c6f47cffdb719b2590a9fa315f",
+                "patched GPLDATA.GFF matches the recorded hash",
+                patched == SHIPPED_GPLDATA_SHA256[game],
             )
             rc = run([str(install), "--verify"], patch_root=DEFAULT_PATCH_ROOT)
             ok("verify passes on the real patched install", rc == 0)
@@ -1438,8 +1768,8 @@ def selftest() -> int:
         pass  # the gff-cat SKIP above already explained this cycle
     else:
         print(
-            "  SKIP: .games/ds1/ install files not present;"
-            " real-fix deadtriggers cycle not run"
+            f"  SKIP: .games/{game}/ install files not present;"
+            " shipped-fix cycle not run"
         )
 
     print()
@@ -1457,7 +1787,7 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
     layout = Layout(patch_root=patch_root)
     ap = argparse.ArgumentParser(
         prog="apply.py",
-        description="darkfix-ds1 applier (spec.md §4)",
+        description="darkfix applier (spec.md §4)",
     )
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--unapply", action="store_true", help="restore the pre-patch state")
@@ -1479,6 +1809,26 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
         help="run the self-test cycle in temp dirs; installs nothing",
     )
     ap.add_argument(
+        "--enable",
+        action="append",
+        default=[],
+        metavar="FIX-ID",
+        help="apply this fix even if the manifest disables it; repeatable"
+        " (--status lists the ids)",
+    )
+    ap.add_argument(
+        "--disable",
+        action="append",
+        default=[],
+        metavar="FIX-ID",
+        help="leave this fix out even if the manifest enables it; repeatable",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run every check and list what would be patched; write nothing",
+    )
+    ap.add_argument(
         "install",
         nargs="?",
         help="path to the game install directory",
@@ -1489,6 +1839,10 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
             return selftest()
         if not args.install:
             ap.error("an install directory is required")
+        if (args.enable or args.disable or args.dry_run) and (
+            args.unapply or args.verify or args.status
+        ):
+            ap.error("--enable, --disable and --dry-run only go with applying")
         install = Path(args.install).resolve()
         if args.unapply:
             return cmd_unapply(layout, install)
@@ -1496,7 +1850,14 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
             return cmd_verify(layout, install)
         if args.status:
             return cmd_status(layout, install)
-        return cmd_apply(layout, install, check_all=args.check_all)
+        return cmd_apply(
+            layout,
+            install,
+            check_all=args.check_all,
+            enable=args.enable,
+            disable=args.disable,
+            dry_run=args.dry_run,
+        )
     except P.PatchError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

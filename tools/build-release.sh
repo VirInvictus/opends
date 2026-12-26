@@ -23,8 +23,9 @@
 # tree byte-compiles, and the staged applier passes --selftest.
 # Zip entries carry fixed timestamps, so rebuilding an unchanged
 # tree yields a byte-identical zip. --selftest exercises the gate
-# logic against a synthetic bad manifest (two enabled fixes on one
-# target) and must refuse.
+# logic against synthetic manifests whose enabled fixes overlap (as
+# EDITS and as REPAIRS), which must refuse, and disjoint ones, which
+# must pass.
 
 set -euo pipefail
 
@@ -53,7 +54,10 @@ targets = manifest["target"]["files"]
 # a target when their edit ranges are disjoint (the applier composes
 # them into one write); overlapping ranges refuse, and gate 1 must
 # refuse them too because every player's apply would.
+# REPAIRS address a chunk, not the file, so they are compared per
+# (target, kind, chunk id); no gff-cat or game data is needed.
 ranges = {}
+repairs = {}
 for entry in manifest["fixes"]:
     fix = mod.load_fix_module(stage / entry["path"])
     target_rel = mod.check_fix_contract(fix, entry, targets)
@@ -70,6 +74,13 @@ for entry in manifest["fixes"]:
                         " every player's apply would refuse this manifest"
                     )
             ranges.setdefault(target_rel, []).append((start, end, fix.ID))
+        for i, d in enumerate(getattr(fix, "REPAIRS", [])):
+            r = mod.P.GplRepair.from_dict(d, what=f"{fix.ID} repair {i}")
+            repairs.setdefault(target_rel, []).append((fix.ID, r))
+        try:
+            mod.P.check_repair_overlaps(repairs.get(target_rel, []))
+        except mod.P.PatchError as e:
+            sys.exit(f"gate 1: {target_rel}: {e}")
     print(f"  contract OK: {entry['id']}")
 PY
 }
@@ -103,95 +114,72 @@ done
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 if [ -n "$selftest" ]; then
-    # Regression for the gate, not the zip: a manifest with two
-    # enabled fixes whose ranges OVERLAP on one target must be
-    # refused by gate 1, and a disjoint pair must pass (composition,
-    # 2026-10-07 spec 5 amendment). Runs against a synthetic tree;
-    # touches nothing.
+    # Regression for gate 1, not the zip: enabled fixes that OVERLAP
+    # on one target must be refused and disjoint ones must compose
+    # (2026-10-07 spec 5 amendment), for byte EDITS and for chunk
+    # REPAIRS alike. Runs against a synthetic tree; touches nothing.
     s="$(mktemp -d)"
     trap 'command rm -rf "$s"' EXIT
     mkdir -p "$s/patch/fixes"
     cp "$root/ds1-patch/scripts/apply.py" "$s/patch/"
     cp -R "$root/ds1-patch/scripts/darkfix" "$s/patch/darkfix"
     hash64="0000000000000000000000000000000000000000000000000000000000000000"
-    for i in 0 1; do
-        cat > "$s/patch/fixes/00$i-dup.py" <<EOF
+
+    # write_fix <name> <EDITS list> <REPAIRS list>
+    write_fix() {
+        cat > "$s/patch/fixes/$1.py" <<EOF
 """Selftest fix."""
-ID = "fix.selftest.dup.$i"
+ID = "fix.selftest.$1"
 TARGET = "TEST.DAT"
 SOURCE_SHA256 = "$hash64"
-EDITS = [{"offset": $((16 + i)), "expect": "aabb", "replace": "1122"}]
+EDITS = $2
+REPAIRS = $3
 def apply(source_path, dest_path):
     raise NotImplementedError
 EOF
-        cat > "$s/patch/fixes/1$i-far.py" <<EOF
-"""Selftest fix."""
-ID = "fix.selftest.far.$i"
-TARGET = "TEST.DAT"
-SOURCE_SHA256 = "$hash64"
-EDITS = [{"offset": $((1000 + i * 2)), "expect": "aabb", "replace": "1122"}]
-def apply(source_path, dest_path):
-    raise NotImplementedError
-EOF
-    done
-    cat > "$s/patch/manifest.toml" <<EOF
-[meta]
-schema_version = 1
-game = "ds1"
-name = "selftest-dup"
-license = "MIT"
-
-[target]
-source = "GOG"
-engine_version = "1.10"
-
-[target.files]
-"TEST.DAT" = "0000000000000000000000000000000000000000000000000000000000000000"
-
-[[fixes]]
-id = "fix.selftest.dup.0"
-path = "fixes/000-dup.py"
-enabled = true
-
-[[fixes]]
-id = "fix.selftest.dup.1"
-path = "fixes/001-dup.py"
-enabled = true
-EOF
-    if gate1_contracts "$s/patch" > /dev/null 2>&1; then
-        echo "build-release.sh --selftest: FAIL: overlapping same-file manifest passed gate 1" >&2
-        exit 1
-    fi
-    # The disjoint pair must compose through gate 1.
-    cat > "$s/patch/manifest.toml" <<EOF
-[meta]
-schema_version = 1
-game = "ds1"
-name = "selftest-far"
-license = "MIT"
-
-[target]
-source = "GOG"
-engine_version = "1.10"
-
-[target.files]
-"TEST.DAT" = "0000000000000000000000000000000000000000000000000000000000000000"
-
-[[fixes]]
-id = "fix.selftest.far.0"
-path = "fixes/10-far.py"
-enabled = true
-
-[[fixes]]
-id = "fix.selftest.far.1"
-path = "fixes/11-far.py"
-enabled = true
-EOF
-    if ! gate1_contracts "$s/patch" > /dev/null 2>&1; then
-        echo "build-release.sh --selftest: FAIL: disjoint same-file manifest refused by gate 1" >&2
-        exit 1
-    fi
-    echo "build-release.sh --selftest: PASS (overlap refused, disjoint composes)"
+    }
+    # expect <pass|refuse> <label> <fix> <fix>
+    expect() {
+        {
+            printf '[meta]\nschema_version = 1\ngame = "ds1"\n'
+            printf 'name = "selftest"\nlicense = "MIT"\n\n'
+            printf '[target]\nsource = "GOG"\nengine_version = "1.10"\n\n'
+            printf '[target.files]\n"TEST.DAT" = "%s"\n' "$hash64"
+            for f in "$3" "$4"; do
+                printf '\n[[fixes]]\nid = "fix.selftest.%s"\n' "$f"
+                printf 'path = "fixes/%s.py"\nenabled = true\n' "$f"
+            done
+        } > "$s/patch/manifest.toml"
+        got=pass
+        gate1_contracts "$s/patch" > "$s/log" 2>&1 || got=refuse
+        # A refusal must be the overlap, not some other breakage.
+        if [ "$got" = refuse ] && ! grep -q overlaps "$s/log"; then
+            got=broken
+        fi
+        if [ "$got" != "$1" ]; then
+            echo "build-release.sh --selftest: FAIL: $2: wanted $1, got $got" >&2
+            cat "$s/log" >&2
+            exit 1
+        fi
+    }
+    edit() { echo "[{\"offset\": $1, \"expect\": \"aabb\", \"replace\": \"1122\"}]"; }
+    repair() {
+        echo "[{\"kind\": \"GPL\", \"chunk_id\": $1, \"offset\": $2," \
+             "\"expect\": \"aabbcc\", \"replace\": \"11223344\"}]"
+    }
+    write_fix edit-a "$(edit 16)" "[]"
+    write_fix edit-b "$(edit 17)" "[]"
+    write_fix edit-c "$(edit 1000)" "[]"
+    write_fix repair-a "[]" "$(repair 1 16)"
+    write_fix repair-b "[]" "$(repair 1 18)"
+    write_fix repair-c "[]" "$(repair 1 19)"
+    write_fix repair-d "[]" "$(repair 2 16)"
+    expect refuse "overlapping EDITS" edit-a edit-b
+    expect pass "disjoint EDITS" edit-a edit-c
+    expect refuse "overlapping REPAIRS" repair-a repair-b
+    expect pass "adjacent REPAIRS" repair-a repair-c
+    expect pass "same offset in another chunk" repair-a repair-d
+    echo "build-release.sh --selftest: PASS (overlaps refused, disjoint fixes compose)"
     exit 0
 fi
 

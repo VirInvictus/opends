@@ -28,10 +28,10 @@ independent of whether later phases happen.
 ## Where we are (snapshot 2026-11-17)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
-The patch program is live: darkfix-ds1 0.2.0-beta.4 carries ten
+The patch program is live: darkfix-ds1 0.2.0-beta.6 carries ten
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
 candidates) gated by
-runtime QA (#18); darkfix-ds2 0.1.x carries the dead-trigger
+runtime QA (#18); darkfix-ds2 0.2.0 carries the dead-trigger
 round. The community lane is fully adopted (yuan-ti catalog
 complete; DarkSunTools Apache-2.0 with three ports shipped:
 string codec, FONT codec, GPLDocument editing layer). The 2026
@@ -103,8 +103,8 @@ nothing in the patch program waits on binary knowledge anymore.
 **Goal**: fix the most famous DS2 bug, the one that broke the
 late game in 1994 and has never been fixed.
 
-**Ships**: `darkfix-ds2-v0.1.3` (0.1.0-0.1.2 already shipped the
-dead-trigger round).
+**Ships**: the next `darkfix-ds2` release (0.1.0-0.2.0 already
+shipped the dead-trigger round).
 
 - [ ] DS2 active-party edit surface, verified end-to-end:
       confirm in a loaded game that CHARSAVE edits via

@@ -45,11 +45,11 @@ end-to-end fix authoring guide (GPL edit or binary patch, and how
 to choose); [`fix-format.md`](reference/fix-format.md) is the
 authoritative patch artifact specification (what the applier
 runs). The appliers are real: [`../ds1-patch/`](../ds1-patch/)
-(darkfix-ds1, at 0.2.0-beta.4: the deadtrigger and script-repair
+(darkfix-ds1, at 0.2.0-beta.6: the deadtrigger and script-repair
 families enabled, plus the beta script repairs adopted from
 yuan-ti and the sweep-triage fixes, runtime-gated by
 [QA](qa/)) and [`../ds2-patch/`](../ds2-patch/) (darkfix-ds2, at
-0.1.2: the 37-row deadtrigger repoint). Both verify an install
+0.2.0: the 37-row deadtrigger repoint). Both verify an install
 against the canonical hashes, back up, apply, journal, and
 unapply; `apply.py --selftest` proves the whole cycle.
 [`binary-patching.md`](reference/binary-patching.md) covers the

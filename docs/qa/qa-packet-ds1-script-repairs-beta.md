@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.4)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.6)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,8 +27,9 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.4)
-   (the zip is the release; beta.4 carries every beta fix so far),
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.6)
+   (the zip is the release; beta.6 carries every beta fix so far.
+   Do not test tracking on beta.4 or older: its bytes were wrong),
    unzip it, and apply with the default set (001 + 002, enabled,
    previously shipped):
 
@@ -36,13 +37,16 @@ helps.
    python3 apply.py /path/to/your-install-copy
    ```
 
-5. **Enable the beta fixes you want to test**: edit
-   `manifest.toml` in the zip folder, flip the ones you want from
-   `enabled = false` to `enabled = true`, and run the apply again
-   on a FRESH copy of your install (the applier refuses an
-   already-patched file; `--unapply` first if you applied
-   before). Verify with `python3 apply.py /path/to/install
-   --verify`.
+5. **Enable the beta fixes you want to test** by name, repeating
+   `--enable` for each. If you already applied a set, run
+   `--unapply` first. Then verify:
+
+   ```
+   python3 apply.py /path/to/your-install-copy --enable fix.ds1.tracking
+   python3 apply.py /path/to/your-install-copy --verify
+   ```
+
+   Add `--dry-run` to see what would be patched without writing.
 
 Run the game, make a save near each site (the game's own save
 menu), and work through the checks.
@@ -69,7 +73,7 @@ Shipped fixes (001 + 002, enabled by default in this beta):
   quickly (inside the inter-stage time window). Pass: the next
   stage still starts (unpatched: the battle strands).
 
-Beta fixes (enable in the manifest, fresh install copy):
+Beta fixes (turn on with `--enable`):
 
 - **T. Tracking (fix.ds1.tracking)**: with a ranger (levels 13-16
   class code) in the party, go to the bodies on region 8's
@@ -112,9 +116,7 @@ Beta fixes (enable in the manifest, fresh install copy):
   the insult names the race. Unpatched: generic greeting, the
   insult names nothing.
 
-Not in this beta: the six Legcrusher dialog guards (they need
-tooling that is not built yet) and the re-ask half of the
-Mindhome bug.
+Not in this beta: the re-ask half of the Mindhome bug.
 
 - **L. Legcrusher gone (fix.ds1.legcrusher-gone, beta.3)**: in
   the slave pens, kill Legcrusher (the half-giant monster
@@ -149,7 +151,7 @@ titled `beta QA: <site letter(s)> <pass/fail>` with:
 site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2
 result:       pass / fail per site
 game version: GOG 1.10
-fixes enabled: (which manifest entries)
+fixes enabled: (paste from --status)
 what happened: one or two sentences per site, screenshots welcome
                  (DOSBox Ctrl+F5)
 ```

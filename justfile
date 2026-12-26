@@ -14,11 +14,13 @@ python:
     uvx ruff@0.15.20 check tools ds1-patch
     uvx ruff@0.15.20 format --check tools ds1-patch
     python3 -m compileall -q tools ds1-patch
+    diff -r --exclude=__pycache__ ds1-patch/scripts ds2-patch/scripts
     python3 tools/ovr-map/ovr-map.py --selftest
     python3 tools/exe-patch/exe-patch.py --selftest
     python3 tools/repro/repro.py --selftest
     python3 ds1-patch/scripts/apply.py --selftest
     python3 ds2-patch/scripts/apply.py --selftest
+    tools/build-release.sh --selftest
     python3 tools/gpl-disasm/scripts/global-state-sweep.py --selftest
     python3 tools/gpl-disasm/scripts/dead-trigger-sweep.py --selftest
     python3 tools/verify-install/verify-install.py --selftest

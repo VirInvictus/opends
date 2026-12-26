@@ -193,15 +193,27 @@ run `python3 apply.py <game folder>` from the unzipped root.
 
 - Verifies source-file hashes match the manifest.
 - Backs up touched files to `darkfix-backup/` next to them.
-- Applies each enabled fix.
+- Applies each enabled fix. `--enable` and `--disable` override the
+  manifest's on/off state for one run; `--dry-run` stops after the
+  checks.
+- Finds target files whatever their filename case, and refuses a
+  folder holding two names that differ only by case.
+- Refuses an install patched by another release, or with another
+  fix set, until `--unapply` has run.
 - Writes a `darkfix-applied.json` next to the game files for
   later un-applying or upgrading. The journal is written as
   *pending* before the first write and completed after the last:
   an apply interrupted partway is refused on the next run, and
   `--unapply` restores what the interrupted run reached from
-  `darkfix-backup/` instead of stranding a half-apply.
+  `darkfix-backup/` instead of stranding a half-apply. Backups and
+  restores are written atomically, and backups are deleted only
+  after every file is restored.
 
 Reverse step (`apply.py --unapply`) restores from `darkfix-backup/`.
+
+`ds1-patch/scripts/` and `ds2-patch/scripts/` are byte-identical
+copies of one engine. Each tree stays self-contained; CI fails if
+they differ.
 
 ## 5. Fix policy
 
@@ -215,7 +227,7 @@ Each fix:
    survives renumbering.
 4. Is **on by default** if it is a clear bug.
 5. Is **off by default** if it is balance-affecting (XP exploits,
-   item duplication, etc.). User can enable in the manifest.
+   item duplication, etc.). User can enable with `--enable`.
 6. Has a regression test: the bug is reproducible on a clean install,
    and the bug is gone on a patched install.
 

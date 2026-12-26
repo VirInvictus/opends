@@ -41,9 +41,9 @@ If the hash does not match the release notes, do not run
 
 The darkfix applier refuses to touch an install whose files do
 not hash to the canonical values in `manifest.toml`; refuses any
-edit whose original bytes do not match the fix's `bytes_old`
-fingerprint; refuses edits that change file length; composes
-refusals so two enabled fixes cannot share one target; and backs
+edit whose original bytes do not match the fix's fingerprint;
+refuses byte edits that change file length; refuses enabled fixes
+whose edits overlap; and backs
 up everything it writes to `darkfix-backup/` with a journal that
 supports `--unapply`. Reports about ways around those guarantees
 are exactly the reports we want above.

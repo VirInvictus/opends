@@ -117,7 +117,7 @@ The authoritative skeleton and contract live in
 cannot drift): a fix module declares `ID`, `TARGET`,
 `SOURCE_SHA256`, `EDITS` (fingerprint-checked, in-place byte
 edits), and an `apply(source_path, dest_path)` function the
-applier loads. `ds1-patch/fixes/000-noop.py` is the live
+applier loads. `ds1-patch/fixes/001-deadtriggers.py` is a live
 example; the engine behind it is `darkfix.patcher`
 (`ds1-patch/scripts/darkfix/`: byte edits, GFF chunk
 replacement, backup, journal) and the umbrella applier
@@ -201,9 +201,7 @@ This is the catch-net for "fix A interacts badly with fix B."
 2. Update `dsN-patch/manifest.toml` with the new fix entry.
 3. Update [`known-bugs.md`](known-bugs.md): mark the bug
    "fixed in vN.M".
-4. Update [`../../patchnotes.md`](../../patchnotes.md) under the
-   current "Unreleased" section.
-5. Commit. Suggested message:
+4. Commit. Suggested message:
    `dsN: fix.dsN.<short-id>: one-line summary`.
 
 (Per house rule, see `AGENTS.md` under "Git habits": informative
@@ -216,8 +214,8 @@ When the next minor version is ready:
 
 1. Bump `dsN-patch/VERSION` (the single source of truth;
    `manifest.toml` never carries the version, per spec.md §4).
-2. Move "Unreleased" content in `patchnotes.md` under a new
-   version heading.
+2. Add the release's entry at the top of
+   [`../../patchnotes.md`](../../patchnotes.md).
 3. Build the distribution zip:
    `tools/build-release.sh dsN <version>`. The script assembles
    the flattened zip spec.md §4 defines (manifest.toml, VERSION,

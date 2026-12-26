@@ -27,10 +27,13 @@ output; beta.3 added `fix.ds1.legcrusher-gone` (dialog guards
 playing Calvin's replacement lines once the Legcrusher is dead)
 and `fix.ds1.trustee-rounds` (the slave-pens Trustee stall,
 verified from the Obsidian relay); beta.4 added two own-authored
-detour fixes (`fix.ds1.slave-follow`, `fix.ds1.alhena-campfire`)
-and is the current release, with ten fixes shipped disabled
-pending the runtime QA run. See [`../roadmap.md`](../roadmap.md)
-and `fixes/` for per-fix writeups.
+detour fixes (`fix.ds1.slave-follow`, `fix.ds1.alhena-campfire`);
+beta.5 corrected the bytes of `fix.ds1.tracking`. The current
+release, beta.6, hardens the applier (recovery, upgrades,
+lowercase installs), adds `--enable`, `--disable` and `--dry-run`,
+and stops touching `DSUN.EXE`. Ten fixes ship disabled pending the
+runtime QA run. See [`../roadmap.md`](../roadmap.md) and `fixes/`
+for per-fix writeups.
 
 ## Layout
 
@@ -45,6 +48,8 @@ and `fixes/` for per-fix writeups.
 - `scripts/apply.py`: the umbrella applier.
 - `scripts/darkfix/`: the engine the applier and fix scripts
   share: byte edits, GFF chunk replacement, backup, journal.
+  `scripts/` is byte-identical to `../ds2-patch/scripts/`; CI fails
+  if they differ, so change both together.
 
 A release zip flattens those last two to the zip root
 (`apply.py`, `darkfix/`; spec.md section 4 defines the shape), so
@@ -90,6 +95,23 @@ To revert: `py apply.py "C:\GOG Games\Dark Sun" --unapply` restores
 the originals from the backups. To re-check a patched install:
 `--verify`; to see what is applied: `--status`.
 
+To choose fixes yourself, name them (repeat a flag for more than
+one; `--status` lists the ids). `--dry-run` runs every check and
+lists what would be patched without writing anything:
+
+```sh
+python3 apply.py "/path/to/Dark Sun" --enable fix.ds1.tracking --dry-run
+python3 apply.py "/path/to/Dark Sun" --disable fix.ds1.script-repairs
+```
+
+To move to a newer release, or to a different set of fixes, run
+`--unapply` first and then apply again. The applier refuses to
+layer one release over another.
+
+Filename case does not matter: `gpldata.gff` copied from a CD works
+as well as `GPLDATA.GFF`. If a folder holds both spellings, the
+applier refuses until one is moved away.
+
 If the applier refuses with a hash mismatch, the folder is not the
 GOG 1.10 build this patch targets (wrong engine version, already
 patched, or damaged install). Nothing was changed. GOG 1.10 is
@@ -119,13 +141,13 @@ python3 scripts/apply.py --selftest
 
 Exercises the full apply/verify/unapply cycle in temp dirs: a
 synthetic byte edit, the refusal paths (tampered target, wrong
-site fingerprint, two fixes on one target, negative edit offset),
-interrupted-write recovery from a pending journal, and, when
-`.games/ds1/` is present, the
-no-op fix round-tripping a copy of the real `DSUN.EXE`
-byte-identically plus the shipped fix set applied to copies of
-every file the manifest touches (the deadtriggers cycle pins the
-patched `GPLDATA.GFF` hash). Never touches the canonical install.
+site fingerprint, overlapping fixes, negative offsets, another
+release already applied), recovery from interrupted applies and
+restores, fix selection, filename case, a failing `gff-cat`, and,
+when `.games/ds1/` is present, a no-op fix round-tripping a copy of
+the real `DSUN.EXE` plus the shipped fix set applied to copies of
+every file the manifest touches (the patched `GPLDATA.GFF` hash is
+pinned). Never touches the canonical install.
 
 ## Authoring a new fix
 
@@ -140,7 +162,8 @@ declares `ID`, `TARGET`, `SOURCE_SHA256`, `EDITS`, and
 `apply(source_path, dest_path)`. The canonical skeleton and
 contract live in
 [`../docs/reference/fix-format.md`](../docs/reference/fix-format.md);
-[`fixes/000-noop.py`](fixes/000-noop.py) is the live example.
+[`fixes/001-deadtriggers.py`](fixes/001-deadtriggers.py) is a live
+example.
 Then add the fix to `manifest.toml` under `[[fixes]]`.
 Byte edits are strictly in-place (same length); chunk-level GFF
 fixes go through `darkfix.patcher.apply_gff_chunk` (shells to
