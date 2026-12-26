@@ -47,11 +47,11 @@ in those chunks, writing both `DARKRUN.GFF` and `SAVE01.SAV`
 together so edits survive a reload.
 
 ```sh
-ds1-party-edit.py list                                      # 4 party PCs
-ds1-party-edit.py show Gerakis                              # full record
-ds1-party-edit.py edit Gerakis --hp 999 --max-hp 999        # stat-bypass damage
-ds1-party-edit.py edit Gerakis --weapon-dice 5 --weapon-sides 20 --weapon-bonus 50
-ds1-party-edit.py restore                                   # roll back
+ds1-party-edit.py --darkrun DARKRUN.GFF list                                      # 4 party PCs
+ds1-party-edit.py --darkrun DARKRUN.GFF show Gerakis                              # full record
+ds1-party-edit.py --darkrun DARKRUN.GFF edit Gerakis --hp 999 --max-hp 999        # stat-bypass damage
+ds1-party-edit.py --darkrun DARKRUN.GFF edit Gerakis --weapon-dice 5 --weapon-sides 20 --weapon-bonus 50
+ds1-party-edit.py --darkrun DARKRUN.GFF restore                                   # roll back
 ```
 
 Full walkthrough: [`docs/cookbook/edit-ds1-party.md`](

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Save editor and semantic diff regressions, using synthetic GFFs."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -111,6 +114,201 @@ def check_game_specific_save_annotations(before, after):
     assert ds2["SAVE-8"] == []
 
 
+def load_script(name):
+    path = SCRIPT.parent / "scripts" / name
+    script_spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(script_spec)
+    script_spec.loader.exec_module(module)
+    return module
+
+
+HEADER = {"header": {"version": 0x30000, "file_flags": 0, "data0": 0}}
+
+
+def quiet(fn, *args):
+    """(exit code, output) of a CLI entry point."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            rc = fn(*args)
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+            out.write(str(e))
+    return rc, out.getvalue()
+
+
+def check_corrupt_inputs(root):
+    """Negative lengths stop the walk; truncated files refuse (#85, #93)."""
+    for length in (-1, -10, -20):
+        for action in (1, -1):
+            payload = struct.pack("<bbhhhh", action, 2, 0, 0, 0, length) + bytes(40)
+            body = save_inspect.decode_char_body(payload)
+            assert len(body["sub_blocks"]) == 1
+            assert "_corrupt" in body["sub_blocks"][0], (action, length)
+            assert body["bytes_consumed"] == 0
+
+    path = root / "cut.gff"
+    whole = save_inspect.write_gff(HEADER, [("TEST", 1, b"abcd"), ("TEST", 2, b"ef")])
+    path.write_bytes(whole)
+    assert len(save_inspect.parse_gff(path)["chunks"]) == 2
+    past_end = bytearray(whole)
+    toc = struct.unpack_from("<I", whole, 12)[0]
+    struct.pack_into("<I", past_end, toc + 8 + 2 + 8 + 8, 0xFFFF)
+    for bad in [whole[:n] for n in range(len(whole))] + [bytes(past_end)]:
+        path.write_bytes(bad)
+        try:
+            save_inspect.parse_gff(path)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted a damaged GFF of {len(bad)} bytes")
+
+
+def check_dry_run_parity(root):
+    """A dry run refuses whatever the real run would (#93)."""
+
+    def record(action, blocknum, index, from_, body):
+        head = struct.pack("<bbhhhh", action, blocknum, 1, index, from_, len(body))
+        return head + body
+
+    def item(next_index):
+        # ds2 item: id, quantity, next, then the remaining 17 bytes
+        return struct.pack("<hHh", 5, 1, next_index) + bytes(17)
+
+    def save(max_index, blocknum):
+        combat = bytearray(58)
+        combat[40:44] = b"Hero"
+        char = b"".join(
+            [
+                record(1, blocknum, 0, 0, bytes(combat)),
+                record(1, 0, 0, 0, bytes(72)),
+                record(2, 0, 1, 0, item(max_index)),
+                record(4, 2, max_index, 1, item(9999)),
+                record(-1, blocknum, 0, 0, b""),
+            ]
+        )
+        path = root / "party.gff"
+        path.write_bytes(save_inspect.write_gff(HEADER, [("CHAR", 1, char)]))
+        return path
+
+    def both(path, *argv):
+        before = path.read_bytes()
+        dry, text = quiet(save_inspect.main, [*argv, "--dry-run"])
+        assert path.read_bytes() == before, "a dry run wrote the save"
+        live, _ = quiet(save_inspect.main, [*argv, "-o", str(root / "live.gff")])
+        assert dry == live, (argv, dry, live, text)
+        return dry
+
+    path = save(2, 4)
+    pc = [str(path), "--pc", "0"]
+    assert both(path, "edit-pc", *pc, "--str", "18") == 0
+    assert both(path, "edit-pc", *pc, "--str", "999") == 2
+    assert both(path, "edit-item", *pc, "--slot", "0", "--quantity", "3") == 0
+    assert both(path, "edit-item", *pc, "--slot", "0", "--quantity", "70000") == 2
+    assert both(path, "give-item", *pc, "--item-id", "7") == 0
+    assert both(path, "give-item", *pc, "--item-id", "70000") == 2
+    path = save(0x7FFF, 4)
+    assert both(path, "give-item", *pc, "--item-id", "7") == 2
+
+
+def check_atomic_write(root):
+    path = root / "atomic.gff"
+    path.write_bytes(b"old")
+    before = sorted(p.name for p in root.iterdir())
+    with patch.object(save_inspect.os, "replace", side_effect=OSError("full")):
+        try:
+            save_inspect.write_atomic(path, b"new")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("the failed replace was swallowed")
+    assert path.read_bytes() == b"old"
+    assert sorted(p.name for p in root.iterdir()) == before, "a temp file was left"
+    save_inspect.write_atomic(path, b"new")
+    assert path.read_bytes() == b"new"
+
+
+def check_multi_record_clusters():
+    """Spanning clusters keep only rows a changed byte touches (#93)."""
+    diff = load_script("save-semantic-diff.py")
+
+    def row(meaning, lo, hi):
+        return {
+            "kind": "SAVE",
+            "id": 5,
+            "range": [lo, hi],
+            "record_size": 32,
+            "meaning": meaning,
+        }
+
+    rows = [row("tail", 28, 32), row("head", 0, 4), row("middle", 10, 20)]
+    a, b = bytes(96), bytearray(96)
+    b[30] = b[33] = 1
+    ((start, end),) = diff.diff_clusters(a, bytes(b))
+    changed = [i for i in range(start, end) if a[i] != b[i]]
+    found = diff.annotate(rows, "SAVE", 5, start, end, changed)
+    assert {f["meaning"]: f["records"] for f in found} == {
+        "tail": [0, 0],
+        "head": [1, 1],
+    }
+    assert diff.diff_clusters(b"abc", b"abcde") == [(3, 5)]
+    assert diff.diff_clusters(b"abcde", b"abc") == [(3, 5)]
+
+
+def check_party_edit(root):
+    """Each file is patched by its own TOC and backups pile up (#93)."""
+    party = load_script("ds1-party-edit.py")
+    darkrun, save01 = root / "DARKRUN.GFF", root / "SAVE01.SAV"
+
+    def write(path, padding, name=b"Hero", char_len=72):
+        combat = bytearray(58)
+        combat[40 : 40 + len(name)] = name
+        chunks = [
+            ("SAVE", 1, bytes(padding)),
+            ("SAVE", 5, bytes(combat)),
+            ("SAVE", 6, bytes(char_len)),
+        ]
+        path.write_bytes(save_inspect.write_gff(HEADER, chunks))
+
+    def records(path):
+        return {c["id"]: c["bytes"] for c in save_inspect.parse_gff(path)["chunks"]}
+
+    def run(*argv):
+        return quiet(party.main, ["--darkrun", str(darkrun), *argv])
+
+    write(darkrun, 8)
+    write(save01, 200)
+    originals = darkrun.read_bytes(), save01.read_bytes()
+    with patch.object(party.time, "time", return_value=1_700_000_000):
+        for xp in range(1, 13):
+            rc, text = run("edit", "hero", "--hp", "77", "--xp", str(xp))
+            assert rc == 0, text
+    for path in (darkrun, save01):
+        chunks = records(path)
+        assert struct.unpack_from("<h", chunks[5])[0] == 77
+        assert struct.unpack_from("<I", chunks[6])[0] == 12
+        assert not any(chunks[1]), "the edit landed outside the party chunks"
+        assert len(list(root.glob(f"{path.name}.bak.ds1-party-edit.*"))) == 12
+    first = root / "DARKRUN.GFF.bak.ds1-party-edit.1700000000"
+    assert first.read_bytes() == originals[0], "the first backup was overwritten"
+    assert run("restore")[0] == 0
+    assert struct.unpack_from("<I", records(save01)[6])[0] == 11, "not the latest pair"
+
+    def refuses(*argv):
+        before = darkrun.read_bytes(), save01.read_bytes()
+        rc, text = run("edit", "0", *argv)
+        assert rc != 0, text
+        assert (darkrun.read_bytes(), save01.read_bytes()) == before
+
+    refuses("--str", "999")
+    refuses("--hp", "40000")
+    write(save01, 8, name=b"Other")
+    refuses("--hp", "5")
+    write(save01, 8, char_len=40)
+    refuses("--xp", "5")
+    save01.write_bytes(save01.read_bytes()[:-20])
+    refuses("--hp", "5")
+
+
 def main():
     with TemporaryDirectory() as scratch:
         root = Path(scratch)
@@ -125,6 +323,11 @@ def main():
         save.write_bytes(original)
         check_parse_count(save, dump, out, original, summary)
         check_game_specific_save_annotations(save, out)
+        check_corrupt_inputs(root)
+        check_dry_run_parity(root)
+        check_atomic_write(root)
+        check_multi_record_clusters()
+        check_party_edit(root)
     print("save-inspect selftest passed")
 
 

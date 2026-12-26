@@ -30,19 +30,18 @@ diverge here.
 
 ## Prerequisites
 
-- Your DS1 install with at least one save (the script defaults
-  to `~/.wine/drive_c/GOG Games/Dark Sun/DARKRUN.GFF` and
-  `SAVE01.SAV`; on this dev box installs live under `.games/`,
-  so pass both paths explicitly instead, see the script's
-  `--help`).
+- Your DS1 install with at least one save. Every command needs
+  `--darkrun <path to DARKRUN.GFF>`, given before the subcommand.
+  `SAVE01.SAV` is taken from the same folder unless you pass
+  `--save01`.
 - Python 3.11+ (stdlib-only; no Rust binaries required for
   this script).
 
 ## 1. See who's in your party
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py list
-4 party PC(s) in /home/bdkl/.wine/drive_c/GOG Games/Dark Sun/DARKRUN.GFF:
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py --darkrun darksun/DARKRUN.GFF list
+4 party PC(s) in darksun/DARKRUN.GFF:
   0  Gerakis         HP=  54  stats=[24, 15, 22, 13, 15, 14]
   1  K'ratchek       HP=  19  stats=[19, 21, 19, 16, 19, 15]
   2  Cermak          HP=  45  stats=[19, 18, 19, 18, 17, 18]
@@ -55,7 +54,7 @@ match) both work as `--pc` / `<pc>` arguments.
 ## 2. See one PC's full record
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py show Gerakis
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py --darkrun darksun/DARKRUN.GFF show Gerakis
 PC 0: Gerakis
   combat record at abs offset 25027
   char record   at abs offset 27463
@@ -76,17 +75,23 @@ per hit. See "Engine quirks" below.
 ### Make a PC literally invincible
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py edit Gerakis \
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py \
+    --darkrun darksun/DARKRUN.GFF edit Gerakis \
     --hp 999 --max-hp 999 --psp 200 --max-psp 200
 PC 0: Gerakis
+DARKRUN.GFF:
+  combat.hp -> 999: 36 00 -> e7 03
+  char.base_hp -> 999: 36 00 -> e7 03
+  ...
+SAVE01.SAV:
   combat.hp -> 999: 36 00 -> e7 03
   char.base_hp -> 999: 36 00 -> e7 03
   ...
 
-wrote .../DARKRUN.GFF
-wrote .../SAVE01.SAV
-backups: .../DARKRUN.GFF.bak.ds1-party-edit.1779148235
-         .../SAVE01.SAV.bak.ds1-party-edit.1779148235
+wrote darksun/DARKRUN.GFF
+wrote darksun/SAVE01.SAV
+backup: darksun/DARKRUN.GFF.bak.ds1-party-edit.1779148235
+backup: darksun/SAVE01.SAV.bak.ds1-party-edit.1779148235
 ```
 
 ### Give a PC a real weapon
@@ -95,7 +100,8 @@ The "1 damage" problem is fixed by editing the cached weapon
 fields directly (`num_dice` / `num_sides` / `num_bonuses`):
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py edit Gerakis \
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py \
+    --darkrun darksun/DARKRUN.GFF edit Gerakis \
     --weapon-dice 5 --weapon-sides 20 --weapon-bonus 50
 # 5d20+50 = 55..150 damage per hit
 ```
@@ -108,7 +114,8 @@ slots; the script edits slot 0 only.
 ### Bump stats (sanely)
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py edit Gerakis \
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py \
+    --darkrun darksun/DARKRUN.GFF edit Gerakis \
     --str 24 --con 25
 # half-giant max STR; CON above 19 gives extra HP regen in 2e
 ```
@@ -123,7 +130,8 @@ made damage drop to 1 (see Engine quirks).
 ### Level-up via XP
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py edit Gerakis --xp 50000
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py \
+    --darkrun darksun/DARKRUN.GFF edit Gerakis --xp 50000
 ```
 
 The engine recomputes level on next reload from the XP table.
@@ -135,9 +143,15 @@ specific; in 2e they typically do.
 `--dry-run` shows what would change without writing:
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py edit Gerakis \
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py \
+    --darkrun darksun/DARKRUN.GFF edit Gerakis \
     --weapon-dice 5 --weapon-sides 20 --weapon-bonus 50 --dry-run
 PC 0: Gerakis
+DARKRUN.GFF:
+  char.num_dice[0] -> 5: 01 -> 05
+  char.num_sides[0] -> 20: 01 -> 14
+  char.num_bonuses[0] -> 50: 00 -> 32
+SAVE01.SAV:
   char.num_dice[0] -> 5: 01 -> 05
   char.num_sides[0] -> 20: 01 -> 14
   char.num_bonuses[0] -> 50: 00 -> 32
@@ -150,13 +164,14 @@ dry-run: no file written.
 If anything looks wrong in-game:
 
 ```sh
-$ python3 tools/save-inspect/scripts/ds1-party-edit.py restore
+$ python3 tools/save-inspect/scripts/ds1-party-edit.py --darkrun darksun/DARKRUN.GFF restore
 restored from:
-  .../DARKRUN.GFF.bak.ds1-party-edit.1779148235
-  .../SAVE01.SAV.bak.ds1-party-edit.1779148235
+  darksun/DARKRUN.GFF.bak.ds1-party-edit.1779148235
+  darksun/SAVE01.SAV.bak.ds1-party-edit.1779148235
 ```
 
-`restore` picks the most recent `.bak.ds1-party-edit.<ts>` pair.
+`restore` picks the most recent `.bak.ds1-party-edit.<ts>` that
+both files have. Edits never replace an existing backup.
 For older states, copy the specific backup files manually.
 
 ## Engine quirks
@@ -195,7 +210,9 @@ Per v0.6.0's save-inspect finding: `SAVE0N.SAV` is byte-
 identical to `DARKRUN.GFF` at save time. The engine loads from
 `SAVE01.SAV`; `DARKRUN.GFF` tracks live state during play. An
 edit to only `DARKRUN.GFF` gets wiped on reload because the
-engine reloads SAVE01 over it. The script writes to both.
+engine reloads SAVE01 over it. The script writes to both, finding the
+party in each file separately, and refuses if the same slot holds
+a different character in the two.
 
 ## Available flags reference
 

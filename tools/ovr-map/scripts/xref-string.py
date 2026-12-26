@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import shutil
 import struct
 import subprocess
 import sys
@@ -51,7 +52,7 @@ def discover_dgroup(data: bytes, mz: dict) -> int:
     """Read DGROUP from the entry point: `mov dx, imm16` first instruction."""
     e_ip, e_cs = struct.unpack_from("<HH", data, 0x14)
     entry = mz["header_size"] + e_cs * 16 + e_ip
-    if data[entry] != 0xBA:  # mov dx, imm16
+    if entry + 3 > len(data) or data[entry] != 0xBA:  # mov dx, imm16
         raise SystemExit(
             f"entry point at 0x{entry:x} does not start with `mov dx, imm` "
             "(expected the Watcom startup prologue); pass --dgroup explicitly"
@@ -76,7 +77,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     ovr_map = load_ovr_map()
-    report = ovr_map.build(args.exe)
+    try:
+        report = ovr_map.build(args.exe)
+    except ovr_map.OvrError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if shutil.which("ndisasm") is None:
+        print("error: ndisasm not found; install nasm", file=sys.stderr)
+        return 2
     data = args.exe.read_bytes()
     mz = report["mz"]
     dgroup = args.dgroup if args.dgroup is not None else discover_dgroup(data, mz)
@@ -137,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
                         else f" (seg-local 0x{local:x})"
                     )
             print(line)
-            dis_start = r - 10
+            dis_start = max(0, r - 10)
             proc = subprocess.run(
                 ["ndisasm", "-b", "16", "-o", hex(dis_start), "-"],
                 input=data[dis_start : r + 12],

@@ -4,6 +4,76 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## repro v0.5.1 (2026-12-26): Keep the overlay on paths with spaces
+
+- Quote every host path in the DOSBox mount commands. With a space in
+  the path the overlay mount failed, DOSBox carried on with the real
+  game folder mounted writable, and DS1 could erase its own
+  `DARKRUN.GFF` (#72).
+- Refuse, before DOSBox starts, any path containing `"`, `%`, a
+  control character or a non-ASCII character. DOSBox loses the overlay
+  for those even when they are quoted.
+- Accept only letters, digits, `.`, `_` and `-` in session names and
+  fixture ids, so scratch folders stay in the state directory. A
+  session named with other characters has to be renamed.
+- Exit 2 for harness errors, as documented. Some used to exit 1, which
+  means "bug reproduced".
+- Remove `repro.sh`, a wrapper that only called `repro.py` (#105).
+
+## save-inspect v0.9.10 (2026-12-26): Refuse corrupt saves and write safely
+
+- Stop reading a character record at a negative block length instead of
+  looping forever (#85). Truncated or damaged GFF files are refused
+  with the offset instead of being read as shorter chunks.
+- `--dry-run` now does everything except the write, so it refuses the
+  same out-of-range values as the real run (#93).
+- `give-item` refuses an item index above 32767 or a block count above
+  127, the limits of the save format.
+- Write saves atomically: an interrupted write leaves the old file.
+- `save-semantic-diff.py` names a field in a change spanning several
+  records only if one of its bytes changed, and reports bytes added or
+  removed at the end of a chunk.
+- `ds1-party-edit.py` finds the party in `DARKRUN.GFF` and `SAVE01.SAV`
+  separately, refuses a mismatched pair, never replaces a backup, and
+  puts the first file back if the second cannot be written.
+  `--darkrun` is now required, because the old default pointed at one
+  machine's Wine folder.
+
+## audio-extract v0.1.2 (2026-12-26): Bound malformed VOC blocks
+
+- Refuse new-format sound blocks with a zero or absurd sample rate or
+  a channel count other than 1 or 2 (#83).
+- Replay nested repeat loops correctly, and refuse loops that expand
+  past 100,000 blocks or 64 MiB. Output for every shipped sound is
+  unchanged.
+- Give each input its own output folder when two inputs share both
+  their file name and parent folder name.
+- `audio-cue-sweep.py` uses the newer of the release and debug
+  `gpl-disasm` builds before `$PATH`, and refuses a `--gpl-disasm`
+  path that does not exist (#96).
+
+## ovr-map v0.4.2 (2026-12-26): Escape Ghidra scripts and check header bounds
+
+- Escape quotes, backslashes and non-ASCII characters in generated
+  Ghidra scripts, so a path or a note can no longer break the Java
+  (#91). A `\n` inside a DS2 evidence note now stays as written.
+- Report truncated or malformed executables, and `--verify` offsets
+  outside the file, as errors instead of tracebacks.
+- `xref-string.py` disassembles references in the first ten bytes of a
+  file correctly, and both helper scripts say so when `ndisasm` is not
+  installed.
+
+## atlas v0.1.2 (2026-12-26): Fix dialog navigation
+
+- Fix every link in the dialog page's navigation bar, which pointed
+  one folder too high (#87).
+- Link only the sections that were built, and escape file names in
+  links and image paths.
+- Report a failing `image-extract` on the page and on stderr, and stop
+  showing the previous run's sprites in its place.
+- Add `--selftest`, which builds a site and follows every link. It now
+  runs in CI.
+
 ## darkfix-ds1 v0.2.0-beta.6 (2026-12-26): Recover cleanly and choose fixes by flag
 
 - Choose fixes without editing the manifest: `--enable <fix-id>` and

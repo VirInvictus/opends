@@ -30,6 +30,7 @@ import json
 import struct
 import sys
 import wave
+from collections import Counter
 from pathlib import Path
 
 VERSION = (Path(__file__).resolve().parent / "VERSION").read_text().strip()
@@ -62,6 +63,12 @@ VOC_NEW_FORMAT_DATA = 0x09
 # Repeat expansion cap: a corrupted repeat count must not explode the
 # output. Shipped-game VOCs observed so far do not use repeats at all.
 MAX_REPEAT_COUNT = 16
+# Loops nest, so the count alone does not bound them. Both limits are
+# far past the longest shipped sound.
+MAX_VOC_BLOCKS = 100_000
+MAX_VOC_BYTES = 64 * 1024 * 1024
+# The fastest rate a type-1 block can express; a WAV header needs a cap.
+MAX_VOC_RATE = 1_000_000
 
 
 class VocError(ValueError):
@@ -270,12 +277,23 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
             out.parts[-1]["_data"] = cur["data"]
         cur = None
 
-    repeat_stack: list[tuple[int, int]] = []  # (pos, remaining count)
+    blocks = 0
+    decoded = 0
 
     def process_stream(start: int, end: int) -> None:
-        nonlocal cur
+        nonlocal cur, blocks, decoded
         pos = start
+        # Each replay parses the loop body afresh, so its nested loops
+        # live and die on this call's own stack.
+        repeat_stack: list[tuple[int, int]] = []  # (body start, count)
         while pos < end:
+            block_start = pos
+            blocks += 1
+            if blocks > MAX_VOC_BLOCKS or decoded > MAX_VOC_BYTES:
+                raise VocError(
+                    f"{name}: repeat blocks expand past"
+                    f" {MAX_VOC_BLOCKS} blocks or {MAX_VOC_BYTES} bytes"
+                )
             btype = data[pos]
             pos += 1
             if btype == VOC_TERMINATOR:
@@ -318,10 +336,12 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
                         "data": bytearray(),
                     }
                 cur["data"] += pcm
+                decoded += len(pcm)
             elif btype == VOC_SOUND_CONTINUE:
                 if cur is None:
                     raise VocError(f"{name}: continuation with no open part")
                 cur["data"] += body
+                decoded += len(body)
             elif btype == VOC_SILENCE:
                 if len(body) < 3:
                     raise VocError(f"{name}: short silence block")
@@ -336,6 +356,7 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
                 if cur is None:
                     cur = {"rate": rate, "width": 1, "channels": 1, "data": bytearray()}
                 cur["data"] += b"\x80" * count
+                decoded += count
             elif btype == VOC_MARKER:
                 if len(body) >= 2:
                     out.notes.append(f"marker {struct.unpack_from('<H', body)[0]}")
@@ -354,9 +375,9 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
                 if repeat_stack:
                     start, count = repeat_stack.pop()
                     if count > 1 and len(out.parts) < 64:
-                        # Bounded expansion: replay the loop body.
+                        # Replay the loop body, without this end block.
                         for _ in range(count - 1):
-                            process_stream(start, pos)
+                            process_stream(start, block_start)
             elif btype == VOC_EXTENDED:
                 if len(body) < 4:
                     raise VocError(f"{name}: short extended block")
@@ -389,6 +410,10 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
                     raise VocError(
                         f"{name}: unsupported new-format codec {codec} / {bits} bit"
                     )
+                if not 0 < rate <= MAX_VOC_RATE or channels not in (1, 2):
+                    raise VocError(
+                        f"{name}: bad new-format rate {rate} Hz / {channels} channels"
+                    )
                 width = bits // 8
                 pcm = body[8:]
                 if cur and (cur["rate"], cur["width"], cur["channels"]) != (
@@ -405,6 +430,7 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
                         "data": bytearray(),
                     }
                 cur["data"] += pcm
+                decoded += len(pcm)
             else:
                 raise VocError(f"{name}: unsupported VOC block type {btype}")
 
@@ -693,8 +719,51 @@ def selftest() -> int:
     assert (part3["rate"], part3["channels"]) == (20480, 2), part3
     assert part3["_data"] == b"\x01\x02\x03\x04"
 
+    _selftest_malformed_voc(voc_block)
+
+    names = output_dir_names(
+        [Path(p) for p in ("/a/ds1/RES.GFF", "/b/ds1/RES.GFF", "/a/ds2/res.gff")]
+        + [Path("/c/CINE.GFF"), Path("/c/RES-ds1-2.GFF")]
+    )
+    assert len({n.casefold() for n in names}) == len(names), names
+    assert names[0] == "RES-ds1" and names[3] == "CINE", names
+
     print(f"audio-extract {VERSION} selftest ok")
     return 0
+
+
+def _selftest_malformed_voc(voc_block) -> None:
+    """Bad headers and nested loops stay inside VocError (#83)."""
+
+    def refuses(data: bytes, why: str) -> None:
+        try:
+            decode_voc(data, "selftest-bad")
+        except VocError as e:
+            assert why in str(e), e
+        else:
+            raise AssertionError(f"accepted: {why}")
+
+    for rate, channels in ((0, 1), (8000, 0), (8000, 3), (0xFFFFFFFF, 1)):
+        head = struct.pack("<IBBH", rate, 8, channels, 0)
+        refuses(voc_block(VOC_NEW_FORMAT_DATA, head + b"\0" * 4), "bad new-format")
+
+    def loop(count: int, body: bytes) -> bytes:
+        start = voc_block(VOC_REPEAT_START, struct.pack("<H", count))
+        return start + body + voc_block(VOC_REPEAT_END, b"")
+
+    def sound(pcm: bytes) -> bytes:
+        return voc_block(VOC_SOUND_DATA, bytes([131, 0]) + pcm)
+
+    # 3 x (A, 2 x B, D): the inner end must not consume the outer loop.
+    body = sound(b"A") + loop(2, sound(b"B")) + sound(b"D")
+    nested = loop(3, body) + sound(b"C")
+    (part,) = decode_voc(nested, "selftest-nested").parts
+    assert part["_data"] == b"ABBD" * 3 + b"C", part["_data"]
+
+    bomb = sound(b"x" * 1000)
+    for _ in range(8):
+        bomb = loop(MAX_REPEAT_COUNT, bomb)
+    refuses(bomb, "expand past")
 
 
 def selftest_corpus() -> int:
@@ -743,6 +812,29 @@ def selftest_corpus() -> int:
         return 1
     print("corpus selftest ok (DS1 RESOURCE.GFF + CINE.GFF invariants)")
     return 0
+
+
+def output_dir_names(files: list[Path]) -> list[str]:
+    """One output directory name per input, never shared.
+
+    A container keeps its stem when no other input has it, then tries
+    `<stem>-<parent>`, then counts up. Compared without case, because
+    the output may land on a case-insensitive filesystem.
+    """
+    stems = Counter(f.stem.casefold() for f in files)
+    used = {stem for stem, n in stems.items() if n == 1}
+    names = []
+    for f in files:
+        name = f.stem
+        if stems[name.casefold()] > 1:
+            base = name = f"{f.stem}-{f.absolute().parent.name}"
+            n = 2
+            while name.casefold() in used:
+                name = f"{base}-{n}"
+                n += 1
+            used.add(name.casefold())
+        names.append(name)
+    return names
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -804,13 +896,9 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     # Containers in the wild share a stem (three RESOURCE.GFF, two
     # RESFLOP.GFF); disambiguate output dirs so nothing overwrites.
-    from collections import Counter
-
-    stem_counts = Counter(f.stem for f in args.files)
     reports = []
     had_errors = False
-    for f in args.files:
-        dir_name = f.stem if stem_counts[f.stem] == 1 else f"{f.stem}-{f.parent.name}"
+    for f, dir_name in zip(args.files, output_dir_names(args.files), strict=True):
         report = extract_file(
             f,
             args.out,

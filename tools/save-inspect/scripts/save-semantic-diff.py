@@ -22,6 +22,7 @@ import importlib.util
 import json
 import sys
 import tomllib
+from itertools import zip_longest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,11 +53,15 @@ def chunk_map(parsed: dict) -> dict[tuple[str, int], dict]:
 
 
 def diff_clusters(a: bytes, b: bytes) -> list[tuple[int, int]]:
-    """Differing-byte clusters as [start, end) over the shared length."""
+    """Differing-byte clusters as [start, end).
+
+    Bytes past the end of the shorter chunk all differ, so a length
+    change ends in a cluster covering the tail.
+    """
     clusters: list[tuple[int, int]] = []
     start = None
     prev = -(CLUSTER_GAP + 1)
-    for i, (x, y) in enumerate(zip(a, b)):
+    for i, (x, y) in enumerate(zip_longest(a, b)):
         if x != y:
             if start is None:
                 start = i
@@ -89,9 +94,22 @@ def load_hypotheses(path: Path) -> list[dict]:
 
 
 def covering_rows(
-    rows: list[dict], kind: str, cid: int, start: int, end: int
-) -> list[dict]:
-    """Hypothesis rows whose (record, range) covers a cluster."""
+    rows: list[dict],
+    kind: str,
+    cid: int,
+    start: int,
+    end: int,
+    changed: list[int],
+) -> list[tuple[dict, int | None, int | None]]:
+    """Hypothesis rows that explain a cluster.
+
+    Inside one record (or a plain chunk) the row's range must contain
+    the whole cluster. A cluster spanning records has no single field,
+    so it gets every row whose range holds a changed byte in some
+    record, with the first and last such record. `changed` lists the
+    offsets that really differ, in order: a cluster also bridges short
+    runs of equal bytes, which are not evidence for any row.
+    """
     hits = []
     for row in rows:
         if row["kind"] != kind or int(row["id"]) != cid:
@@ -102,8 +120,11 @@ def covering_rows(
             first_record = start // record_size
             last_record = max(first_record, (end - 1) // record_size)
             if last_record != first_record:
-                # Spans records; report the range, not a single index.
-                hits.append((row, first_record, last_record))
+                records = [
+                    i // record_size for i in changed if lo <= i % record_size < hi
+                ]
+                if records:
+                    hits.append((row, records[0], records[-1]))
                 continue
             lo_abs, hi_abs = (
                 first_record * record_size + lo,
@@ -116,10 +137,12 @@ def covering_rows(
     return hits
 
 
-def annotate(rows: list[dict], kind: str, cid: int, start: int, end: int) -> list[dict]:
+def annotate(
+    rows: list[dict], kind: str, cid: int, start: int, end: int, changed: list[int]
+) -> list[dict]:
     """Annotations for one cluster, most-verified first."""
     out = []
-    for row, first_rec, last_rec in covering_rows(rows, kind, cid, start, end):
+    for row, first_rec, last_rec in covering_rows(rows, kind, cid, start, end, changed):
         entry = {
             "meaning": row["meaning"],
             "confidence": row.get("confidence", "speculative"),
@@ -169,8 +192,12 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     si = load_save_inspect()
-    a_map = chunk_map(si.parse_gff(args.a))
-    b_map = chunk_map(si.parse_gff(args.b))
+    try:
+        a_map = chunk_map(si.parse_gff(args.a))
+        b_map = chunk_map(si.parse_gff(args.b))
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     rows = load_hypotheses(args.fields)
     if args.game:
         rows = [r for r in rows if r.get("game") in (None, args.game)]
@@ -199,14 +226,19 @@ def main(argv: list[str] | None = None) -> int:
             "change": "modified",
             "clusters": [],
         }
+        if len(a_body) != len(b_body):
+            entry["length"] = [len(a_body), len(b_body)]
         for start, end in clusters:
+            changed_at = [
+                i for i in range(start, end) if a_body[i : i + 1] != b_body[i : i + 1]
+            ]
             cluster = {
                 "offset": start,
                 "end": end,
                 "bytes": end - start,
                 "before": a_body[start:end].hex(" "),
                 "after": b_body[start:end].hex(" "),
-                "annotations": annotate(rows, kind, cid, start, end),
+                "annotations": annotate(rows, kind, cid, start, end, changed_at),
             }
             entry["clusters"].append(cluster)
         report.append(entry)
@@ -229,7 +261,10 @@ def main(argv: list[str] | None = None) -> int:
         if entry["change"] != "modified":
             print(f"{entry['chunk']}: {entry['change']} ({entry['byte_length']} bytes)")
             continue
-        print(f"{entry['chunk']}: {len(entry['clusters'])} cluster(s)")
+        resized = ""
+        if "length" in entry:
+            resized = f", length {entry['length'][0]} -> {entry['length'][1]} bytes"
+        print(f"{entry['chunk']}: {len(entry['clusters'])} cluster(s){resized}")
         for c in entry["clusters"]:
             loc = f"offset 0x{c['offset']:x}..0x{c['end']:x} ({c['bytes']} B)"
             if c["annotations"]:

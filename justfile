@@ -18,6 +18,7 @@ python:
     python3 tools/ovr-map/ovr-map.py --selftest
     python3 tools/exe-patch/exe-patch.py --selftest
     python3 tools/repro/repro.py --selftest
+    python3 tools/atlas/atlas.py --selftest
     python3 ds1-patch/scripts/apply.py --selftest
     python3 ds2-patch/scripts/apply.py --selftest
     tools/build-release.sh --selftest

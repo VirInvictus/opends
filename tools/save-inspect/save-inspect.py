@@ -19,8 +19,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import struct
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +52,17 @@ def parse_gff(path: Path) -> dict[str, Any]:
     if (version >> 16) != 3:
         raise ValueError(f"unsupported version: 0x{version:08x}")
 
+    if toc_location + toc_length > len(data):
+        raise ValueError(
+            f"truncated GFF: TOC at {toc_location}..{toc_location + toc_length}"
+            f" runs past the end of a {len(data)}-byte file"
+        )
     toc = data[toc_location : toc_location + toc_length]
+    if len(toc) < 8:
+        raise ValueError(f"TOC too short: {len(toc)} bytes")
     types_offset = struct.unpack_from("<I", toc, 0)[0]
+    if types_offset + 2 > len(toc):
+        raise ValueError(f"TOC types offset {types_offset} is outside the TOC")
     # free_list_offset at toc[4..8] — unused here.
     num_types = struct.unpack_from("<H", toc, types_offset)[0]
     cursor = types_offset + 2
@@ -69,9 +80,17 @@ def parse_gff(path: Path) -> dict[str, Any]:
                 "use gff-cat for inspection"
             )
         chunk_count = raw_count & CHUNK_COUNT_MASK
+        if cursor + 12 * chunk_count > len(toc):
+            raise ValueError(f"TOC truncated in the '{kind}' chunk list")
         for _ in range(chunk_count):
             res_id, location, length = struct.unpack_from("<iII", toc, cursor)
             cursor += 12
+            if location + length > len(data):
+                raise ValueError(
+                    f"truncated GFF: {kind}-{res_id} at"
+                    f" {location}..{location + length} runs past the end of a"
+                    f" {len(data)}-byte file"
+                )
             payload = data[location : location + length]
             chunks.append(
                 {
@@ -771,6 +790,18 @@ def decode_char_body(payload: bytes) -> dict[str, Any]:
         body_len = header.get("len", 0)
         body_end = body_offset + body_len
 
+        if body_len < 0:
+            # Stepping by a negative length would walk backwards forever.
+            result["sub_blocks"].append(
+                {
+                    "index": sub_idx,
+                    "offset": pos,
+                    "rdff_header": header,
+                    "_corrupt": f"negative length {body_len}",
+                }
+            )
+            break
+
         if header.get("load_action") == -1:
             # RDFF_END terminator.
             result["sub_blocks"].append(
@@ -831,7 +862,7 @@ def decode_char_body(payload: bytes) -> dict[str, Any]:
             # but we won't require it.
             if pos + 10 <= len(payload):
                 term = decode_rdff_header(payload[pos : pos + 10])
-                if term.get("load_action") == -1:
+                if term.get("load_action") == -1 and term["len"] >= 0:
                     result["sub_blocks"].append(
                         {
                             "index": sub_idx,
@@ -1280,15 +1311,18 @@ def encode_rdff_header(h: dict[str, Any], ctx: str) -> bytes:
     """Inverse of `decode_rdff_header`: pack the 10-byte
     `gff_rdff_header_t`.
     """
-    return struct.pack(
-        "<bbhhhh",
-        int(h["load_action"]),
-        int(h["blocknum"]),
-        int(h["type"]),
-        int(h["index"]),
-        int(h["from"]),
-        int(h["len"]),
-    )
+    try:
+        return struct.pack(
+            "<bbhhhh",
+            int(h["load_action"]),
+            int(h["blocknum"]),
+            int(h["type"]),
+            int(h["index"]),
+            int(h["from"]),
+            int(h["len"]),
+        )
+    except struct.error as e:
+        raise EncodeError(f"{ctx}: rdff_header value out of range: {e}") from None
 
 
 def encode_char_body(body: dict[str, Any], ctx: str) -> bytes:
@@ -1924,11 +1958,30 @@ def _build_save_edit_parser() -> argparse.ArgumentParser:
 def _write_save(out_path: Path, new_bytes: bytes, take_backup: bool) -> Path | None:
     """Write the save after preserving the destination, if requested."""
     backup_path = _backup_save(out_path) if take_backup else None
-    out_path.write_bytes(new_bytes)
+    write_atomic(out_path, new_bytes)
     return backup_path
 
 
-def _backup_save(path: Path) -> Path | None:
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace path's contents all at once: the old file or the new one."""
+    path = path.resolve()  # keep a symlinked save a symlink
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        if path.exists():
+            shutil.copymode(path, tmp)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _backup_save(path: Path, tag: str = "bak") -> Path | None:
     try:
         source = path.open("rb")
     except FileNotFoundError:
@@ -1938,7 +1991,7 @@ def _backup_save(path: Path) -> Path | None:
         timestamp = os.fstat(source.fileno()).st_mtime_ns // 1_000_000_000
         original = source.read()
 
-    base = f"{path.name}.bak.{timestamp}"
+    base = f"{path.name}.{tag}.{timestamp}"
     candidate = path.with_name(base)
     suffix = 0
     while True:
@@ -2453,13 +2506,9 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
     for line in log:
         print(f"  {line}")
 
-    if args.dry_run:
-        print("\ndry-run: no file written.")
-        return 0
-
-    # Re-encode + write. The pc dict (mutated) is one of the
-    # summary['chunks'] entries; build the rewrite via summary
-    # so other chunks pass through.
+    # Re-encode even for a dry run, so out-of-range values refuse the
+    # same way. The pc dict (mutated) is one of the summary['chunks']
+    # entries; other chunks pass through.
     try:
         new_bytes = _rewrite_save_with_edits(
             parsed, summary, {(pc["kind"], int(pc["id"])): pc}
@@ -2467,6 +2516,10 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
+
+    if args.dry_run:
+        print("\ndry-run: no file written.")
+        return 0
 
     out_path = args.output if args.output is not None else args.file
     try:
@@ -2588,10 +2641,6 @@ def cmd_edit_item(args: argparse.Namespace) -> int:
     for line in log:
         print(f"  {line}")
 
-    if args.dry_run:
-        print("\ndry-run: no file written.")
-        return 0
-
     try:
         new_bytes = _rewrite_save_with_edits(
             parsed, summary, {(pc["kind"], int(pc["id"])): pc}
@@ -2599,6 +2648,10 @@ def cmd_edit_item(args: argparse.Namespace) -> int:
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
+
+    if args.dry_run:
+        print("\ndry-run: no file written.")
+        return 0
 
     out_path = args.output if args.output is not None else args.file
     try:
@@ -2758,13 +2811,22 @@ def cmd_give_item(args: argparse.Namespace) -> int:
     old_combat_bn = int(combat["rdff_header"]["blocknum"])
 
     # Allocate fresh chain-link index. Take max + 1 for
-    # predictability; if max is already u16-max, give up cleanly.
+    # predictability. The RDFF header stores index as an i16 and
+    # blocknum as an i8, so give up cleanly past either.
     existing_indexes = [int(b["rdff_header"]["index"]) for b in items]
     new_index = max(existing_indexes) + 1
-    if new_index > 0xFFFF:
+    if new_index > 0x7FFF:
         print(
             f"error: index space exhausted (max existing = "
             f"{max(existing_indexes)}); can't allocate a new id",
+            file=sys.stderr,
+        )
+        return 2
+
+    if old_combat_bn + 1 > 0x7F:
+        print(
+            f"error: PC {args.pc} already has {old_combat_bn} sub-blocks;"
+            " the save format cannot count another",
             file=sys.stderr,
         )
         return 2
@@ -2846,10 +2908,6 @@ def cmd_give_item(args: argparse.Namespace) -> int:
     )
     print(f"  combat.blocknum: {old_combat_bn} -> {old_combat_bn + 1}")
 
-    if args.dry_run:
-        print("\ndry-run: chain invariants validated; no file written.")
-        return 0
-
     try:
         new_bytes = _rewrite_save_with_edits(
             parsed, summary, {(pc["kind"], int(pc["id"])): pc}
@@ -2857,6 +2915,10 @@ def cmd_give_item(args: argparse.Namespace) -> int:
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
+
+    if args.dry_run:
+        print("\ndry-run: chain invariants validated; no file written.")
+        return 0
 
     out_path = args.output if args.output is not None else args.file
     try:

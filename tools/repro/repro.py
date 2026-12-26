@@ -15,6 +15,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -48,19 +49,63 @@ def state_root() -> Path:
     return Path.home() / ".local" / "state" / "opends-repro"
 
 
+# Exit codes
+EXIT_PASS = 0
+EXIT_FAIL = 1
+EXIT_HARNESS_ERROR = 2
+
+
+class HarnessError(SystemExit):
+    """The harness cannot run this safely; exits EXIT_HARNESS_ERROR.
+
+    SystemExit with a message would exit 1, which here means the bug
+    reproduced.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(EXIT_HARNESS_ERROR)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def check_name(name: str, what: str) -> str:
+    """Accept only names that are one plain path component."""
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name):
+        raise HarnessError(
+            f"{what} {name!r} may only use letters, digits, '.', '_' and '-',"
+            " and may not start with '.'"
+        )
+    return name
+
+
 def session_dir(target_game: str, session_name: str) -> Path:
     """Resolve a `--play --session` scratch path. The path is
     stable across invocations so in-game saves persist between
     play sessions.
     """
-    safe_session = session_name.replace("/", "_").replace("\\", "_")
-    return state_root() / f"play-{target_game}-{safe_session}"
+    return state_root() / f"play-{target_game}-{check_name(session_name, 'session')}"
 
 
-# Exit codes
-EXIT_PASS = 0
-EXIT_FAIL = 1
-EXIT_HARNESS_ERROR = 2
+def dos_quote(path: Path) -> str:
+    """Quote a host path for a DOSBox `-c` command, or refuse it.
+
+    `-c` commands run as AUTOEXEC.BAT lines and DOSBox carries on when
+    one fails. A path it cannot parse in the overlay mount therefore
+    leaves the bare C: mount writable, and DSUN.EXE erases DARKRUN.GFF
+    in the pristine install. Checked against dosbox-staging 0.82.2:
+    unquoted spaces, '%' (batch variables) and non-ASCII characters
+    all lose the overlay. The last two do so even inside quotes, so
+    they are refused, not quoted.
+    """
+    text = str(path)
+    if any(not " " <= c <= "~" or c in '"%' for c in text):
+        raise HarnessError(
+            f"DOSBox cannot mount {text!r} reliably: use a path with only"
+            " ASCII characters and no '\"' or '%'"
+        )
+    return f'"{text}"'
 
 
 @dataclass
@@ -87,7 +132,7 @@ class BugFixture:
     def load(cls, bug_dir: Path) -> "BugFixture":
         toml_path = bug_dir / "bug.toml"
         if not toml_path.exists():
-            raise SystemExit(f"harness error: missing {toml_path}")
+            raise HarnessError(f"missing {toml_path}")
         with toml_path.open("rb") as f:
             data = tomllib.load(f)
 
@@ -111,26 +156,23 @@ class BugFixture:
                 record_video=bool(data.get("expected", {}).get("record_video", False)),
             )
         except KeyError as e:
-            raise SystemExit(
-                f"harness error: {toml_path} missing required field {e}"
-            ) from None
+            raise HarnessError(f"{toml_path} missing required field {e}") from None
 
     def validate(self) -> None:
+        check_name(self.id, "fixture id")
         if self.target_game not in ("ds1", "ds2"):
-            raise SystemExit(
-                f"harness error: target_game must be 'ds1' or 'ds2', got {self.target_game!r}"
+            raise HarnessError(
+                f"target_game must be 'ds1' or 'ds2', got {self.target_game!r}"
             )
         if self.timeout_seconds <= 0:
-            raise SystemExit("harness error: expected.timeout_seconds must be > 0")
+            raise HarnessError("expected.timeout_seconds must be > 0")
         if self.min_runtime_seconds is not None and self.min_runtime_seconds < 0:
-            raise SystemExit("harness error: expected.min_runtime_seconds must be >= 0")
+            raise HarnessError("expected.min_runtime_seconds must be >= 0")
         if (
             self.min_runtime_seconds is not None
             and self.min_runtime_seconds > self.timeout_seconds
         ):
-            raise SystemExit(
-                "harness error: min_runtime_seconds cannot exceed timeout_seconds"
-            )
+            raise HarnessError("min_runtime_seconds cannot exceed timeout_seconds")
 
 
 @dataclass
@@ -177,19 +219,17 @@ def build_cmdline(
         "--conf",
         str(config_path),
         "-c",
-        f"mount c {game_dir}",
+        f"mount c {dos_quote(game_dir)}",
         "-c",
-        f"mount c {overlay_dir} -t overlay",
+        f"mount c {dos_quote(overlay_dir)} -t overlay",
         "-c",
-        f"mount d {drive_d}",
+        f"mount d {dos_quote(drive_d)}",
     ]
     if fixture.target_game == "ds2":
         cd_image = game_dir / "game.ins"
         if not cd_image.exists():
-            raise SystemExit(
-                f"harness error: DS2 needs {cd_image} for CD audio; not found"
-            )
-        cmd += ["-c", f"imgmount e {cd_image} -t iso"]
+            raise HarnessError(f"DS2 needs {cd_image} for CD audio; not found")
+        cmd += ["-c", f"imgmount e {dos_quote(cd_image)} -t iso"]
     cmd += ["-c", "c:"]
     for trigger in fixture.trigger_commands:
         cmd += ["-c", trigger]
@@ -232,7 +272,7 @@ def stage_setup_files(fixture: BugFixture, overlay_dir: Path) -> None:
         src = fixture.bug_dir / entry["src"]
         dst = overlay_dir / entry["dst"].replace("\\", "/").lstrip("/")
         if not src.exists():
-            raise SystemExit(f"harness error: setup source {src} missing")
+            raise HarnessError(f"setup source {src} missing")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
@@ -851,6 +891,57 @@ def run_diff(
     return exit_code
 
 
+def _selftest_mounts(check) -> None:
+    """The overlay mount must hold or DOSBox must never start (#72)."""
+
+    def refused(fn, *args) -> bool:
+        try:
+            fn(*args)
+        except HarnessError as e:
+            return e.code == EXIT_HARNESS_ERROR
+        return False
+
+    fixture = BugFixture(
+        id="demo",
+        target_game="ds2",
+        description="",
+        copy_files=[],
+        trigger_commands=["dsun"],
+        timeout_seconds=1,
+        min_runtime_seconds=None,
+        require_files=[],
+        forbid_files=[],
+        bug_dir=REPRO_DIR,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        game = Path(td) / "my games" / "ds2"
+        game.mkdir(parents=True)
+        (game / "game.ins").write_bytes(b"")
+        scratch = Path(td) / "play my run"
+        cmd = build_cmdline(fixture, Path("x.conf"), game, scratch)
+        for want in (
+            f'mount c "{game}"',
+            f'mount c "{scratch / "c-overlay"}" -t overlay',
+            f'mount d "{scratch / "d"}"',
+            f'imgmount e "{game / "game.ins"}" -t iso',
+        ):
+            check(want in cmd, f"build_cmdline must quote: {want}")
+        for bad in ('a"b', "a%TEMP%b", "a\nb", "caf\u00e9"):
+            check(
+                refused(build_cmdline, fixture, Path("x.conf"), game, Path(td) / bad),
+                f"build_cmdline must refuse a scratch path with {bad!r}",
+            )
+
+    check(
+        session_dir("ds1", "run-1.a").parent == state_root(),
+        "a plain session name resolves inside the state root",
+    )
+    for bad in ("my run", "a/b", "a\\b", "..", ".hidden", 'a"b', "a%b", ""):
+        check(refused(session_dir, "ds1", bad), f"session {bad!r} must refuse")
+    fixture.id = "../x"
+    check(refused(fixture.validate), "a fixture id with a path must refuse")
+
+
 def selftest() -> int:
     """The DOSBox-free parts: patch staging over an overlay, the delta
     report shape, and fixture loading. The DOSBox-dependent paths are
@@ -909,6 +1000,8 @@ def selftest() -> int:
             f"interpret_delta identical shape: {exit_code} {label}",
         )
 
+    _selftest_mounts(check)
+
     smoke = REPRO_DIR / "bugs" / "ds1-smoke"
     if smoke.is_dir():
         fx = BugFixture.load(smoke)
@@ -926,6 +1019,14 @@ def selftest() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except HarnessError as e:
+        print(f"harness error: {e}", file=sys.stderr)
+        return EXIT_HARNESS_ERROR
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Run an OpenDS repro fixture under DOSBox-Staging.",
     )

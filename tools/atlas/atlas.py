@@ -21,10 +21,16 @@ Stdlib-only; no third-party deps.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 HERE = Path(__file__).resolve().parent
 VERSION = (HERE / "VERSION").read_text().strip()
@@ -63,14 +69,25 @@ def chrome_open(title: str, sections: list[tuple[str, str]]) -> str:
     """Page <head> + opening <body> + nav bar. `sections` is
     `[(label, relative_url), ...]` for the top-level nav.
     """
-    nav = "".join(f'<a href="{url}">{label}</a>' for label, url in sections)
     return (
         f"<!doctype html>\n"
         f'<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         f"<title>{escape(title)}</title>\n"
         f"<style>{CSS}</style>\n</head>\n<body>\n"
-        f"<nav>{nav}</nav>\n"
+        f"{nav_bar(sections)}\n"
     )
+
+
+def nav_bar(sections: list[tuple[str, str]]) -> str:
+    links = "".join(
+        f'<a href="{href(url)}">{escape(label)}</a>' for label, url in sections
+    )
+    return f"<nav>{links}</nav>"
+
+
+def href(rel: str) -> str:
+    """A relative file path as an attribute-safe URL."""
+    return escape(quote(rel))
 
 
 def chrome_close() -> str:
@@ -135,19 +152,26 @@ def build_sprite_gallery(
     gff: Path,
     image_extract: Path,
     sections: list[tuple[str, str]],
-) -> tuple[Path, int, int]:
+) -> tuple[Path, int, int, str | None]:
     """Run `image-extract --all` against `gff` to produce a flat
     PNG directory, then render one HTML page indexing every
     successfully-decoded sprite. Returns
-    `(html_path, sprite_count, skipped_count)`.
+    `(html_path, sprite_count, skipped_count, error)`.
     """
     pngs_dir = out_dir / game_label / "sprites" / gff.stem
     pngs_dir.mkdir(parents=True, exist_ok=True)
+    # A failed run must not pass off the previous run's sprites.
+    for stale in pngs_dir.glob("*.png"):
+        stale.unlink()
     res = subprocess.run(
         [str(image_extract), str(gff), "--all", "-o", str(pngs_dir)],
         capture_output=True,
         text=True,
     )
+    error = None
+    if res.returncode != 0:
+        detail = (res.stderr.strip() or res.stdout.strip())[-400:]
+        error = f"image-extract exited {res.returncode}: {detail}"
     written = sorted(p.name for p in pngs_dir.glob("*.png"))
     skipped = 0
     # image-extract prints per-failure warnings to stderr; count
@@ -163,6 +187,8 @@ def build_sprite_gallery(
         f'<p><span class="stat">decoded sprites: <strong>{len(written)}</strong></span>'
         f'<span class="stat">skipped: <strong>{skipped}</strong></span></p>'
     )
+    if error:
+        parts.append(f'<p class="warn">{escape(error)}</p>')
     if not written:
         parts.append(
             '<p class="warn">No sprites decoded; check that image-extract ran cleanly.</p>'
@@ -170,7 +196,7 @@ def build_sprite_gallery(
     else:
         parts.append('<div class="grid">')
         for name in written:
-            rel = f"sprites/{gff.stem}/{name}"
+            rel = href(f"sprites/{gff.stem}/{name}")
             parts.append(
                 f'<div class="thumb">'
                 f'<a href="{rel}"><img src="{rel}" alt="{escape(name)}"></a>'
@@ -180,7 +206,7 @@ def build_sprite_gallery(
         parts.append("</div>")
     parts.append(chrome_close())
     html_path.write_text("".join(parts), encoding="utf-8")
-    return html_path, len(written), skipped
+    return html_path, len(written), skipped, error
 
 
 # ----- region gallery -----
@@ -227,7 +253,7 @@ def build_region_gallery(
         f'<span class="stat">failed: <strong>{len(failed)}</strong></span></p>'
     )
     for p in rendered:
-        rel = f"regions/{p.name}"
+        rel = href(f"regions/{p.name}")
         parts.append(
             f'<div class="region"><h3>{escape(p.stem)}</h3>'
             f'<a href="{rel}"><img src="{rel}" alt="{escape(p.stem)}"></a>'
@@ -258,9 +284,10 @@ def build_dialog_page(
     """
     raw_html_path = out_dir / game_label / "dialog-raw.html"
     raw_html_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_html_path.unlink(missing_ok=True)
     res = subprocess.run(
         [
-            "python3",
+            sys.executable,
             str(dialog_extract),
             str(gpldata),
             "--text-source",
@@ -274,24 +301,22 @@ def build_dialog_page(
         text=True,
     )
     if res.returncode != 0 or not raw_html_path.is_file():
-        # Drop a stub explaining the failure.
-        stub = out_dir / game_label / "dialog.html"
+        # A stub explaining the failure, at the name every nav bar links.
         parts = [chrome_open(f"dialog — {game_label} (FAILED)", sections)]
         parts.append(f"<h1>Dialog: {escape(game_label)}</h1>")
         parts.append(
             f'<p class="warn">dialog-extract failed: <code>{escape((res.stderr or res.stdout)[:400])}</code></p>'
         )
         parts.append(chrome_close())
-        stub.write_text("".join(parts), encoding="utf-8")
-        return stub, False
+        raw_html_path.write_text("".join(parts), encoding="utf-8")
+        return raw_html_path, False
 
     # The raw HTML is already a complete page; we leave it alone
     # and link to it directly from the index. The nav-chrome
     # wrapping pass adds the cross-section nav bar by
     # post-editing the <body> tag.
     body = raw_html_path.read_text(encoding="utf-8")
-    nav = "".join(f'<a href="../{url}">{label}</a>' for label, url in sections)
-    body = body.replace("<body>", f"<body>\n<nav>{nav}</nav>\n", 1)
+    body = body.replace("<body>", f"<body>\n{nav_bar(sections)}\n", 1)
     # Inject our shared CSS (after the existing one).
     body = body.replace("</style>", f"</style>\n<style>{CSS}</style>", 1)
     raw_html_path.write_text(body, encoding="utf-8")
@@ -319,7 +344,7 @@ def build_index(
     if summary.get("sprite_html"):
         s = summary["sprite_html"]
         parts.append(
-            f'<li><a href="{Path(s["path"]).name}">Sprites</a>: '
+            f'<li><a href="{href(Path(s["path"]).name)}">Sprites</a>: '
             f"{s['count']} decoded, {s['skipped']} skipped (per source GFF).</li>"
         )
     if summary.get("regions"):
@@ -332,12 +357,12 @@ def build_index(
         d = summary["dialog"]
         if d["ok"]:
             parts.append(
-                f'<li><a href="{Path(d["path"]).name}">Dialog</a>: '
+                f'<li><a href="{href(Path(d["path"]).name)}">Dialog</a>: '
                 f"every NPC line as a single browsable page.</li>"
             )
         else:
             parts.append(
-                f'<li><a href="{Path(d["path"]).name}">Dialog (failed)</a></li>'
+                f'<li><a href="{href(Path(d["path"]).name)}">Dialog (failed)</a></li>'
             )
     parts.append("</ul>")
     parts.append(chrome_close())
@@ -357,7 +382,8 @@ def build_root_index(out_dir: Path, games: list[tuple[str, Path]]) -> Path:
     )
     parts.append("<h2>Games</h2><ul>")
     for label, _ in games:
-        parts.append(f'<li><a href="{label}/index.html">{escape(label)}</a></li>')
+        link = href(f"{label}/index.html")
+        parts.append(f'<li><a href="{link}">{escape(label)}</a></li>')
     parts.append("</ul>")
     parts.append("<h2>About</h2>")
     parts.append(
@@ -406,20 +432,24 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     for label, game_dir in games:
         print(f"atlas: --- {label} ({game_dir}) ---")
-        sections = [
-            ("Home", "../index.html"),
-            ("Game", "index.html"),
-            ("Sprites", "sprites-RESOURCE.html"),
-            ("Regions", "regions.html"),
-            ("Dialog", "dialog-raw.html"),
-        ]
+        resource = game_dir / "RESOURCE.GFF"
+        gpldata = game_dir / "GPLDATA.GFF"
+        rgns = sorted(game_dir.glob("RGN*.GFF"))
+        # Link only the sections this run builds.
+        sections = [("Home", "../index.html"), ("Game", "index.html")]
+        if image_extract and resource.is_file():
+            sections.append(("Sprites", "sprites-RESOURCE.html"))
+        if region_render and rgns:
+            sections.append(("Regions", "regions.html"))
+        if dialog_extract and gpldata.is_file() and resource.is_file():
+            sections.append(("Dialog", "dialog-raw.html"))
         summary: dict = {}
+        (out_dir / label).mkdir(parents=True, exist_ok=True)
 
         # Sprites from RESOURCE.GFF (the densest source).
-        resource = game_dir / "RESOURCE.GFF"
         if image_extract and resource.is_file():
             print(f"  sprites: extracting {resource.name}...")
-            html, count, skipped = build_sprite_gallery(
+            html, count, skipped, error = build_sprite_gallery(
                 out_dir,
                 label,
                 resource,
@@ -432,24 +462,23 @@ def cmd_build(args: argparse.Namespace) -> int:
                 "skipped": skipped,
             }
             print(f"    -> {count} sprites, {skipped} skipped")
+            if error:
+                print(f"atlas: WARN {error}", file=sys.stderr)
 
         # Regions: every RGN*.GFF.
-        if region_render:
-            rgns = sorted(game_dir.glob("RGN*.GFF"))
-            if rgns:
-                print(f"  regions: rendering {len(rgns)} regions...")
-                html, count, failed = build_region_gallery(
-                    out_dir,
-                    label,
-                    rgns,
-                    region_render,
-                    sections,
-                )
-                summary["regions"] = {"count": count, "failed": failed}
-                print(f"    -> {count} rendered, {failed} failed")
+        if region_render and rgns:
+            print(f"  regions: rendering {len(rgns)} regions...")
+            html, count, failed = build_region_gallery(
+                out_dir,
+                label,
+                rgns,
+                region_render,
+                sections,
+            )
+            summary["regions"] = {"count": count, "failed": failed}
+            print(f"    -> {count} rendered, {failed} failed")
 
         # Dialog: drive dialog-extract on GPLDATA.GFF.
-        gpldata = game_dir / "GPLDATA.GFF"
         if dialog_extract and gpldata.is_file() and resource.is_file():
             print(f"  dialog: extracting {gpldata.name}...")
             html, ok = build_dialog_page(
@@ -470,9 +499,140 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+class _Links(HTMLParser):
+    """Collect every href and src on a page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        self.links += [v or "" for k, v in attrs if k in ("href", "src")]
+
+
+# Stand-ins for the wrapped tools: argv[-1] is the output path. FAIL in
+# the environment makes them fail the way a real tool does.
+_STUB_SPRITES = """import os, pathlib, sys
+if os.environ.get("FAIL"): sys.exit("bad <chunk>")
+pathlib.Path(sys.argv[-1], 'a "b" #1.png').write_bytes(b"png")
+"""
+_STUB_REGION = """import pathlib, sys
+pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"png")
+"""
+_STUB_DIALOG = """import os, pathlib, sys
+if os.environ.get("FAIL"): sys.exit("bad dialog")
+pathlib.Path(sys.argv[-1]).write_text("<style></style><body>hi</body>")
+"""
+
+
+def selftest() -> int:
+    """Build a whole site from stub tools and follow every link (#87)."""
+    global find_binary, find_python_tool
+    real = find_binary, find_python_tool
+    failures = []
+
+    def ok(label: str, cond: bool) -> None:
+        print(f"  {'PASS' if cond else 'FAIL'}: {label}")
+        if not cond:
+            failures.append(label)
+
+    with tempfile.TemporaryDirectory(prefix="atlas-selftest-") as td:
+        tmp = Path(td)
+        label = 'd"s & <1>'
+        game = tmp / "games" / label
+        game.mkdir(parents=True)
+        for name in ("DSUN.EXE", "RESOURCE.GFF", "GPLDATA.GFF", 'RGN"01.GFF'):
+            (game / name).write_bytes(b"")
+        tools = {}
+        for name, body in (
+            ("image-extract", _STUB_SPRITES),
+            ("region-render", _STUB_REGION),
+            ("dialog-extract.py", _STUB_DIALOG),
+        ):
+            tools[name] = tmp / name
+            tools[name].write_text(f"#!{sys.executable}\n{body}")
+            tools[name].chmod(0o755)
+
+        def build(out: Path) -> str:
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                rc = main(["build", "--games-dir", str(tmp / "games"), "-o", str(out)])
+            ok("build exits 0", rc == 0)
+            return log.getvalue()
+
+        def broken_links(out: Path) -> list[str]:
+            bad = []
+            for page in out.rglob("*.html"):
+                parser = _Links()
+                parser.feed(page.read_text(encoding="utf-8"))
+                bad += [
+                    f"{page.name}: {link}"
+                    for link in parser.links
+                    if not (page.parent / unquote(link)).is_file()
+                ]
+            return bad
+
+        def nav_targets(page: Path) -> list[str]:
+            parser = _Links()
+            nav = page.read_text(encoding="utf-8").split("<nav>")[1].split("</nav>")[0]
+            parser.feed(nav)
+            return parser.links
+
+        try:
+            find_binary = tools.get
+            find_python_tool = lambda _dir, script: tools.get(script)  # noqa: E731
+            out = tmp / "site"
+            build(out)
+            ok(f"every link resolves {broken_links(out)}", not broken_links(out))
+            ok(
+                "the dialog page links all five sections",
+                nav_targets(out / label / "dialog-raw.html")
+                == [
+                    "../index.html",
+                    "index.html",
+                    "sprites-RESOURCE.html",
+                    "regions.html",
+                    "dialog-raw.html",
+                ],
+            )
+
+            os.environ["FAIL"] = "1"
+            text = build(out)
+            page = (out / label / "sprites-RESOURCE.html").read_text()
+            ok("a failed image-extract is reported", "image-extract exited 1" in text)
+            ok(
+                "its page says so and shows no stale sprites",
+                "bad &lt;chunk&gt;" in page and "<img" not in page,
+            )
+            ok(
+                "a failed dialog-extract leaves a linked stub",
+                "bad dialog" in (out / label / "dialog-raw.html").read_text()
+                and not broken_links(out),
+            )
+            del os.environ["FAIL"]
+
+            tools.clear()
+            out = tmp / "bare"
+            build(out)
+            ok("no tools: nothing links a missing page", not broken_links(out))
+        finally:
+            os.environ.pop("FAIL", None)
+            find_binary, find_python_tool = real
+
+    print("SELFTEST FAIL" if failures else "SELFTEST OK")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    if (sys.argv[1:] if argv is None else argv) == ["--selftest"]:
+        return selftest()
     p = argparse.ArgumentParser(prog="atlas", description=__doc__.splitlines()[0])
     p.add_argument("--version", action="version", version=f"atlas {VERSION}")
+    p.add_argument(
+        "--selftest",
+        action="store_true",
+        help="build a synthetic site and check every link, then exit",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     pb = sub.add_parser("build", help="generate the static site")
     pb.add_argument(

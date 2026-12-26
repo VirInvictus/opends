@@ -105,6 +105,14 @@ In addition to `dosbox.log`, v0.4.0 adds:
 - `repro.mp4`: captured video (only when
   `record_video = true` and ffmpeg succeeded).
 
+### Paths DOSBox cannot mount
+
+Host paths are quoted in every mount, so spaces are fine. A game
+or scratch path containing `"`, `%`, a control character or a
+non-ASCII character is refused (exit 2): DOSBox drops the overlay
+mount for those and would write to the real install. Session names
+and fixture ids may use letters, digits, `.`, `_` and `-`.
+
 ### Differential capture (`--diff`, v0.5.0)
 
 The fix's proof: run the same fixture twice against the same
@@ -148,8 +156,6 @@ parts (staging, report shape, delta semantics) have a
 
 ```
 python3 tools/repro/repro.py ds1-smoke
-# or
-./tools/repro/repro.sh ds1-smoke
 ```
 
 DOSBox-Staging opens a window on your Wayland (or X) session,

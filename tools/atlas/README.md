@@ -64,9 +64,13 @@ add the nav bar without rewriting its body.
 Mirrors the umbrella `opends` crate's pattern: prefers
 `<workspace-root>/target/release/<binary>`, falls back to
 `target/debug/`, then `$PATH`. Python tools resolve to
-`<workspace-root>/tools/<crate>/<name>.py` and invoke via
-`python3`. Each missing tool prints a warning and skips that
-section gracefully.
+`<workspace-root>/tools/<crate>/<name>.py` and run under the
+Python that runs atlas. A missing tool prints a warning, and its
+section is left out of the navigation. A tool that fails is
+reported on stderr and on that section's page.
+
+`atlas.py --selftest` builds a site from stub tools and follows
+every link.
 
 ## What v0.1.0 does NOT ship
 

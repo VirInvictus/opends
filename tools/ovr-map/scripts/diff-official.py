@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -193,6 +194,13 @@ def main(argv: list[str] | None = None) -> int:
         if not p.is_file():
             print(f"error: no such file: {p}", file=sys.stderr)
             return 2
+
+    if not args.summary_only and shutil.which("ndisasm") is None:
+        print(
+            "error: ndisasm not found; install nasm, or pass --summary-only",
+            file=sys.stderr,
+        )
+        return 2
 
     ovr_map = load_ovr_map()
     try:

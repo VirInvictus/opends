@@ -52,24 +52,24 @@ Usage examples:
   # Restore from backup
   ds1-party-edit.py restore
 
-Default paths target Brandon's Wine install; --darkrun / --save01
-override.
+--darkrun is required; --save01 defaults to SAVE01.SAV beside it.
+The examples above leave --darkrun out for brevity.
 
 The script auto-backs up to <file>.bak.ds1-party-edit.<timestamp>
-on every edit. `restore` flag rolls back to the most recent backup
-pair.
+on every edit and never replaces an existing backup. `restore`
+rolls back to the most recent backup pair.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
+import importlib.util
 import struct
 import sys
+import time
 from pathlib import Path
 
-DEFAULT_DARKRUN = Path.home() / ".wine/drive_c/GOG Games/Dark Sun/DARKRUN.GFF"
-DEFAULT_SAVE01 = Path.home() / ".wine/drive_c/GOG Games/Dark Sun/SAVE01.SAV"
+BACKUP_TAG = ".bak.ds1-party-edit."
 
 # Offsets within the relevant SAVE chunks (relative to chunk start).
 # SAVE-5 (combat sub-blocks; 58 bytes per record):
@@ -92,44 +92,32 @@ CHAR_NUM_SIDES_OFF = 49  # u8[3]
 CHAR_NUM_BONUSES_OFF = 52  # u8[3]
 
 
-def parse_gff_chunk(data: bytes, kind: bytes, chunk_id: int) -> tuple[int, int]:
-    """Return (chunk_offset, chunk_length) inside a GFF file for a
-    given (kind, id). Light parser; just walks the TOC. Returns
-    (-1, 0) if not found.
-    """
-    # GFF header: bytes 0..3 = "GFFI"; bytes 4..7 version; 8..11
-    # data_location; 12..15 toc_location; 16..19 toc_length;
-    # 20..23 file_flags; 24..27 data0.
-    if data[:4] != b"GFFI":
-        raise SystemExit("not a GFF file (bad magic)")
-    toc_loc = struct.unpack_from("<I", data, 12)[0]
-    types_off = struct.unpack_from("<I", data, toc_loc)[0]
-    cursor = toc_loc + types_off
-    num_types = struct.unpack_from("<H", data, cursor)[0]
-    cursor += 2
-    for _ in range(num_types):
-        type_kind = data[cursor : cursor + 4]
-        raw_count = struct.unpack_from("<I", data, cursor + 4)[0]
-        cursor += 8
-        if raw_count & 0x80000000:
-            raise SystemExit(f"segmented chunk type {type_kind!r}; not handled")
-        for _ in range(raw_count):
-            res_id, location, length = struct.unpack_from("<iII", data, cursor)
-            cursor += 12
-            if type_kind == kind and res_id == chunk_id:
-                return location, length
-    return -1, 0
+def load_save_inspect():
+    """Import save-inspect.py (hyphenated filename) for its GFF plumbing."""
+    path = Path(__file__).resolve().parents[1] / "save-inspect.py"
+    spec = importlib.util.spec_from_file_location("save_inspect", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot import {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def find_party_records(darkrun: bytes) -> list[dict]:
+SI = load_save_inspect()
+
+
+def find_party_records(path: Path) -> list[dict]:
     """Walk SAVE-5 and return per-PC records: name, combat-abs-offset,
     char-abs-offset. Pairs combat (SAVE-5 record N) with character
     (SAVE-6 record N).
     """
-    s5_off, s5_len = parse_gff_chunk(darkrun, b"SAVE", 5)
-    s6_off, s6_len = parse_gff_chunk(darkrun, b"SAVE", 6)
-    if s5_off < 0:
-        raise SystemExit("SAVE/5 chunk not in DARKRUN; not a played DS1 save")
+    data = path.read_bytes()
+    chunks = {(c["kind"], c["id"]): c for c in SI.parse_gff(path)["chunks"]}
+    if ("SAVE", 5) not in chunks:
+        raise SystemExit(f"{path}: no SAVE-5 chunk; not a played DS1 save")
+    s5_off, s5_len = (chunks["SAVE", 5][k] for k in ("offset", "length"))
+    s6 = chunks.get(("SAVE", 6), {"offset": 0, "length": 0})
+    s6_off, s6_len = s6["offset"], s6["length"]
     # Walk combat records (58 bytes each); stop at first record
     # whose name is empty (= unused slot).
     pcs: list[dict] = []
@@ -137,14 +125,16 @@ def find_party_records(darkrun: bytes) -> list[dict]:
         record_off = s5_off + i * COMBAT_RECORD_SIZE
         if record_off + COMBAT_RECORD_SIZE > s5_off + s5_len:
             break
-        name_field = darkrun[
+        name_field = data[
             record_off + COMBAT_NAME_OFF : record_off + COMBAT_NAME_OFF + 18
         ]
         # Strip at first null. Empty -> end of party.
         name = name_field.split(b"\x00", 1)[0].decode("latin-1", errors="replace")
         if not name:
             break
-        char_record_off = s6_off + i * CHAR_RECORD_SIZE if s6_off >= 0 else -1
+        char_record_off = s6_off + i * CHAR_RECORD_SIZE
+        if char_record_off + CHAR_RECORD_SIZE > s6_off + s6_len:
+            char_record_off = -1
         pcs.append(
             {
                 "index": i,
@@ -179,8 +169,7 @@ def find_pc(pcs: list[dict], who: str) -> dict:
 
 def show(args: argparse.Namespace) -> int:
     data = args.darkrun.read_bytes()
-    pcs = find_party_records(data)
-    pc = find_pc(pcs, args.pc)
+    pc = find_pc(find_party_records(args.darkrun), args.pc)
     print(f"PC {pc['index']}: {pc['name']}")
     print(f"  combat record at abs offset {pc['combat_abs']}")
     print(f"  char record   at abs offset {pc['char_abs']}")
@@ -208,7 +197,7 @@ def show(args: argparse.Namespace) -> int:
 
 def list_pcs(args: argparse.Namespace) -> int:
     data = args.darkrun.read_bytes()
-    pcs = find_party_records(data)
+    pcs = find_party_records(args.darkrun)
     print(f"{len(pcs)} party PC(s) in {args.darkrun}:")
     for p in pcs:
         co = p["combat_abs"]
@@ -218,156 +207,138 @@ def list_pcs(args: argparse.Namespace) -> int:
     return 0
 
 
+def collect_edits(args: argparse.Namespace) -> list[tuple[str, int, bytes, str]]:
+    """(record, offset in record, bytes, label) for every flag given."""
+    edits: list[tuple[str, int, bytes, str]] = []
+
+    def add(value: int | None, record: str, off: int, pack, field: str) -> None:
+        if value is not None:
+            label = f"{record}.{field} -> {value}"
+            edits.append((record, off, pack(value, f"{record}.{field}"), label))
+
+    add(args.hp, "combat", COMBAT_HP_OFF, SI._pack_i16, "hp")
+    add(args.psp, "combat", COMBAT_PSP_OFF, SI._pack_i16, "psp")
+    for i, stat in enumerate(("str", "dex", "con", "int", "wis", "cha")):
+        v = getattr(args, stat)
+        add(v, "combat", COMBAT_STATS_OFF + i, SI._pack_u8, f"stats.{stat}")
+        add(v, "char", CHAR_STATS_OFF + i, SI._pack_u8, f"stats.{stat}")
+    add(args.max_hp, "char", CHAR_BASE_HP_OFF, SI._pack_u16, "base_hp")
+    add(args.max_psp, "char", CHAR_BASE_PSP_OFF, SI._pack_u16, "base_psp")
+    add(args.xp, "char", CHAR_CURRENT_XP_OFF, SI._pack_u32, "current_xp")
+    add(args.weapon_dice, "char", CHAR_NUM_DICE_OFF, SI._pack_u8, "num_dice[0]")
+    add(args.weapon_sides, "char", CHAR_NUM_SIDES_OFF, SI._pack_u8, "num_sides[0]")
+    add(args.weapon_bonus, "char", CHAR_NUM_BONUSES_OFF, SI._pack_u8, "num_bonuses[0]")
+    return edits
+
+
 def edit(args: argparse.Namespace) -> int:
-    # Read DARKRUN to find offsets; apply same edits to both files.
-    darkrun_bytes = args.darkrun.read_bytes()
-    save01_bytes = args.save01.read_bytes()
-    if len(darkrun_bytes) != len(save01_bytes):
-        print(
-            f"warning: DARKRUN ({len(darkrun_bytes)}B) and SAVE01 "
-            f"({len(save01_bytes)}B) differ in size; they should be "
-            "byte-identical at save time. Proceeding anyway.",
-            file=sys.stderr,
-        )
-    pcs = find_party_records(darkrun_bytes)
-    pc = find_pc(pcs, args.pc)
-    co = pc["combat_abs"]
-    ho = pc["char_abs"]
-    log: list[str] = []
-
-    # Mutable buffers; the `both` closure swaps the bytes in place.
-    darkrun_buf = bytearray(darkrun_bytes)
-    save01_buf = bytearray(save01_bytes)
-
-    def both(off: int, new_bytes: bytes, label: str) -> None:
-        before_d = bytes(darkrun_buf[off : off + len(new_bytes)])
-        darkrun_buf[off : off + len(new_bytes)] = new_bytes
-        save01_buf[off : off + len(new_bytes)] = new_bytes
-        log.append(f"  {label}: {before_d.hex(' ')} -> {new_bytes.hex(' ')}")
-
-    # Combat record edits
-    if args.hp is not None:
-        both(co + COMBAT_HP_OFF, struct.pack("<h", args.hp), f"combat.hp -> {args.hp}")
-    if args.psp is not None:
-        both(
-            co + COMBAT_PSP_OFF,
-            struct.pack("<h", args.psp),
-            f"combat.psp -> {args.psp}",
-        )
-    stat_edits = [
-        ("str", 0),
-        ("dex", 1),
-        ("con", 2),
-        ("int", 3),
-        ("wis", 4),
-        ("cha", 5),
-    ]
-    for stat_key, stat_idx in stat_edits:
-        v = getattr(args, stat_key, None)
-        if v is not None:
-            # Combat stats
-            both(
-                co + COMBAT_STATS_OFF + stat_idx,
-                bytes([v]),
-                f"combat.stats.{stat_key} -> {v}",
-            )
-            # Char stats
-            if ho >= 0:
-                both(
-                    ho + CHAR_STATS_OFF + stat_idx,
-                    bytes([v]),
-                    f"char.stats.{stat_key} -> {v}",
-                )
-    # Character record edits
-    if ho >= 0:
-        if args.max_hp is not None:
-            both(
-                ho + CHAR_BASE_HP_OFF,
-                struct.pack("<H", args.max_hp),
-                f"char.base_hp -> {args.max_hp}",
-            )
-        if args.max_psp is not None:
-            both(
-                ho + CHAR_BASE_PSP_OFF,
-                struct.pack("<H", args.max_psp),
-                f"char.base_psp -> {args.max_psp}",
-            )
-        if args.xp is not None:
-            both(
-                ho + CHAR_CURRENT_XP_OFF,
-                struct.pack("<I", args.xp),
-                f"char.current_xp -> {args.xp}",
-            )
-        if args.weapon_dice is not None:
-            both(
-                ho + CHAR_NUM_DICE_OFF,
-                bytes([args.weapon_dice]),
-                f"char.num_dice[0] -> {args.weapon_dice}",
-            )
-        if args.weapon_sides is not None:
-            both(
-                ho + CHAR_NUM_SIDES_OFF,
-                bytes([args.weapon_sides]),
-                f"char.num_sides[0] -> {args.weapon_sides}",
-            )
-        if args.weapon_bonus is not None:
-            both(
-                ho + CHAR_NUM_BONUSES_OFF,
-                bytes([args.weapon_bonus]),
-                f"char.num_bonuses[0] -> {args.weapon_bonus}",
-            )
-
-    if not log:
+    edits = collect_edits(args)
+    if not edits:
         print(
             "error: no edit flags given. See --help for available fields.",
             file=sys.stderr,
         )
         return 2
 
+    pc = find_pc(find_party_records(args.darkrun), args.pc)
+    # Each file is patched at the offsets its own TOC gives: the two
+    # drift apart as soon as the engine writes one without the other.
+    outputs: list[tuple[Path, bytes, bytes]] = []
     print(f"PC {pc['index']}: {pc['name']}")
-    for line in log:
-        print(line)
+    for path in (args.darkrun, args.save01):
+        records = find_party_records(path)
+        i = pc["index"]
+        if i >= len(records) or records[i]["name"] != pc["name"]:
+            found = records[i]["name"] if i < len(records) else "nobody"
+            raise SystemExit(
+                f"{path} has {found} in party slot {i}, not {pc['name']};"
+                " the two files are from different saves. Nothing written."
+            )
+        original = path.read_bytes()
+        buf = bytearray(original)
+        print(f"{path.name}:")
+        for record, off, new, label in edits:
+            base = records[i][f"{record}_abs"]
+            if base < 0:
+                raise SystemExit(
+                    f"{path}: no complete SAVE-6 record for {pc['name']};"
+                    f" cannot set {label}. Nothing written."
+                )
+            at = base + off
+            print(f"  {label}: {buf[at : at + len(new)].hex(' ')} -> {new.hex(' ')}")
+            buf[at : at + len(new)] = new
+        outputs.append((path, original, bytes(buf)))
 
     if args.dry_run:
         print("\ndry-run: no file written.")
         return 0
 
-    # Backup both files (latest mtime in the filename for collision-free)
-    import time
-
-    ts = int(time.time())
-    dr_bak = args.darkrun.with_name(args.darkrun.name + f".bak.ds1-party-edit.{ts}")
-    sv_bak = args.save01.with_name(args.save01.name + f".bak.ds1-party-edit.{ts}")
-    if not args.no_backup:
-        shutil.copy(args.darkrun, dr_bak)
-        shutil.copy(args.save01, sv_bak)
-    args.darkrun.write_bytes(bytes(darkrun_buf))
-    args.save01.write_bytes(bytes(save01_buf))
-    print(f"\nwrote {args.darkrun}")
-    print(f"wrote {args.save01}")
-    if not args.no_backup:
-        print(f"backups: {dr_bak}\n         {sv_bak}")
+    backups = [] if args.no_backup else backup_pair([p for p, _, _ in outputs])
+    done: list[tuple[Path, bytes]] = []
+    try:
+        for path, original, new in outputs:
+            SI.write_atomic(path, new)
+            done.append((path, original))
+    except OSError:
+        # One edited file and one not is the state a reload undoes.
+        for path, original in done:
+            SI.write_atomic(path, original)
+        raise
+    print()
+    for path, _, _ in outputs:
+        print(f"wrote {path}")
+    for backup in backups:
+        print(f"backup: {backup}")
     return 0
 
 
+def backup_pair(paths: list[Path]) -> list[Path]:
+    """Copy every path to <name>.bak.ds1-party-edit.<stamp>[.<n>].
+
+    All copies share one stamp, and no existing backup is replaced.
+    """
+    base = str(int(time.time()))
+    stamp, n = base, 0
+    while True:
+        targets = [p.with_name(f"{p.name}{BACKUP_TAG}{stamp}") for p in paths]
+        if not any(t.exists() for t in targets):
+            break
+        n += 1
+        stamp = f"{base}.{n}"
+    for path, target in zip(paths, targets, strict=True):
+        with target.open("xb") as out:
+            out.write(path.read_bytes())
+    return targets
+
+
+def backup_stamps(path: Path) -> dict[tuple[int, ...], Path]:
+    """Every backup of path, keyed so that later ones sort last."""
+    out = {}
+    prefix = path.name + BACKUP_TAG
+    for candidate in path.parent.iterdir():
+        parts = candidate.name.removeprefix(prefix).split(".")
+        if candidate.name.startswith(prefix) and all(p.isdigit() for p in parts):
+            out[tuple(int(p) for p in parts)] = candidate
+    return out
+
+
 def restore(args: argparse.Namespace) -> int:
-    # Find the most recent ds1-party-edit backup pair.
-    dr_baks = sorted(
-        args.darkrun.parent.glob(args.darkrun.name + ".bak.ds1-party-edit.*")
-    )
-    sv_baks = sorted(
-        args.save01.parent.glob(args.save01.name + ".bak.ds1-party-edit.*")
-    )
-    if not dr_baks or not sv_baks:
+    # The most recent stamp both files have, so the pair stays a pair.
+    darkrun, save01 = backup_stamps(args.darkrun), backup_stamps(args.save01)
+    shared = darkrun.keys() & save01.keys()
+    if not shared:
         print(
             f"no ds1-party-edit backups found alongside {args.darkrun}", file=sys.stderr
         )
         return 1
-    dr = dr_baks[-1]
-    sv = sv_baks[-1]
-    shutil.copy(dr, args.darkrun)
-    shutil.copy(sv, args.save01)
-    print(f"restored from:\n  {dr}\n  {sv}")
+    latest = max(shared)
+    print("restored from:")
+    for path, backup in (
+        (args.darkrun, darkrun[latest]),
+        (args.save01, save01[latest]),
+    ):
+        SI.write_atomic(path, backup.read_bytes())
+        print(f"  {backup}")
     return 0
 
 
@@ -375,14 +346,13 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="ds1-party-edit", description=__doc__.splitlines()[0]
     )
-    p.add_argument(
-        "--darkrun", type=Path, default=DEFAULT_DARKRUN, help="path to DARKRUN.GFF"
-    )
+    p.add_argument("--darkrun", type=Path, required=True, help="path to DARKRUN.GFF")
     p.add_argument(
         "--save01",
         type=Path,
-        default=DEFAULT_SAVE01,
-        help="path to SAVE01.SAV (engine reads this on load)",
+        default=None,
+        help="path to SAVE01.SAV, which the engine reads on load"
+        " (default: beside DARKRUN.GFF)",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -421,7 +391,13 @@ def main(argv: list[str] | None = None) -> int:
     p_restore.set_defaults(handler=restore)
 
     args = p.parse_args(argv)
-    return args.handler(args)
+    if args.save01 is None:
+        args.save01 = args.darkrun.with_name("SAVE01.SAV")
+    try:
+        return args.handler(args)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

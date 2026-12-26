@@ -320,7 +320,7 @@ Tool-by-tool assignment:
 |---------------------------------------|---------------------------------------------------|
 | `verify-install`                      | Python                                            |
 | `gff-edit` (library) + `gff-cat` (CLI)| Rust                                              |
-| `repro/` (DOSBox harness)             | Shell + Python glue                               |
+| `repro/` (DOSBox harness)             | Python                                            |
 | `gpl-disasm`                          | Rust                                              |
 | `dialog-extract`                      | Python                                            |
 | `save-inspect`                        | Python                                            |

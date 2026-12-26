@@ -34,16 +34,25 @@ AUDIO_OPS = {SOUND_OP: "sound", MUSIC_OP: "music"}
 
 
 def locate_gpl_disasm(hint: str | None) -> str:
-    candidates = ([hint] if hint else []) + ["gpl-disasm"]
-    for c in candidates:
-        if c and shutil.which(c):
-            return c
-        if c and Path(c).is_file():
-            return c
-    for profile in ("release", "debug"):
-        candidate = HERE.parent.parent.parent / "target" / profile / "gpl-disasm"
-        if candidate.is_file():
-            return str(candidate)
+    """--gpl-disasm, then the newer workspace build, then PATH.
+
+    An explicit path that does not exist is an error, not a reason to
+    run some other build.
+    """
+    if hint:
+        found = shutil.which(hint)
+        if found:
+            return found
+        print(f"error: --gpl-disasm {hint}: not an executable", file=sys.stderr)
+        raise SystemExit(2)
+    target = HERE.parent.parent.parent / "target"
+    built = [target / p / "gpl-disasm" for p in ("release", "debug")]
+    built = [p for p in built if p.is_file()]
+    if built:
+        return str(max(built, key=lambda p: p.stat().st_mtime))
+    found = shutil.which("gpl-disasm")
+    if found:
+        return found
     print(
         "error: gpl-disasm not found (build it: cargo build -p gpl-disasm)",
         file=sys.stderr,
