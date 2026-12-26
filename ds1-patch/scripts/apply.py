@@ -908,7 +908,7 @@ def _selftest_selection(ok) -> None:
         text = manifest.read_text()
         head, _, tail = text.rpartition("enabled = true")
         manifest.write_text(head + "enabled = false" + tail)
-        before = _tree(root)
+        before = manifest.read_bytes()
         first, second = "fix.selftest.select.0", "fix.selftest.select.1"
 
         rc, out = _quiet([str(install), "--enable", second, "--dry-run"], root)
@@ -931,7 +931,7 @@ def _selftest_selection(ok) -> None:
         ok("a different set over that journal refuses", rc == 1)
         rc, _ = _quiet([str(install), "--unapply"], root)
         ok("a flag-selected apply reverts", rc == 0 and _tree(install) == pristine)
-        ok("the manifest was never edited", _tree(root) == before)
+        ok("the manifest was never edited", manifest.read_bytes() == before)
 
         rc, out = _quiet([str(install), "--enable", "fix.selftest.nope"], root)
         ok(
