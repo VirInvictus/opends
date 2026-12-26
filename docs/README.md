@@ -45,7 +45,7 @@ end-to-end fix authoring guide (GPL edit or binary patch, and how
 to choose); [`fix-format.md`](reference/fix-format.md) is the
 authoritative patch artifact specification (what the applier
 runs). The appliers are real: [`../ds1-patch/`](../ds1-patch/)
-(darkfix-ds1, at 0.2.0-beta.6: the deadtrigger and script-repair
+(darkfix-ds1, at 0.2.0-beta.7: the deadtrigger and script-repair
 families enabled, plus the beta script repairs adopted from
 yuan-ti and the sweep-triage fixes, runtime-gated by
 [QA](qa/)) and [`../ds2-patch/`](../ds2-patch/) (darkfix-ds2, at
@@ -194,6 +194,7 @@ evergreen docs; the dates are in the filenames.
 | [`darksunrus-mining-2026-12-19.md`](reports/darksunrus-mining-2026-12-19.md) | First pass over darksunrus, the public yuan-ti continuation. |
 | [`ledger-crosscheck-2026-12-19.md`](reports/ledger-crosscheck-2026-12-19.md) | The two community original-engine bug ledgers checked row by row against known-bugs. |
 | [`upstream-mining-2026-12-19.md`](reports/upstream-mining-2026-12-19.md) | Audit of every Dark Sun project we know of against these docs. |
+| [`preserver-tables-2026-12-26.md`](reports/preserver-tables-2026-12-26.md) | Preserver's DS1 limits and slips tables checked against our DSUN.EXE. |
 
 ## qa/: runtime QA
 

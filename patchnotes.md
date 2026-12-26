@@ -4,6 +4,26 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.7 (2026-12-26): Make the final-battle edit an option
+
+- The final battle keeps its original wait between stages by default.
+  The edit that skipped it, part of `fix.ds1.script-repairs` until now,
+  is a separate fix that ships off. Turn it on with
+  `--enable fix.ds1.stage-gate`. The original waits and then goes on; it
+  does not break, as the old description said (#109).
+- `fix.ds1.script-repairs` keeps its other two repairs unchanged: the
+  hermit/ranger loop and Linara's dead end.
+- To upgrade: `--unapply` with your current release, then apply this
+  one.
+
+## Reference additions (2026-12-26): Preserver's DS1 tables checked
+
+- All 223 fixed limits Preserver listed match `DSUN.EXE`; the
+  [review](docs/reports/preserver-tables-2026-12-26.md) sums them up.
+- Five of their 299 slips are now in known-bugs §3.11, re-read by us.
+  One explains a step that never runs: used psionic powers were meant to
+  refresh as time passes (#111).
+
 ## Reference corrections (2026-12-26): Weapon transfer, idle scripts and text formatting
 
 Three open questions about the original games, settled from their bytes.

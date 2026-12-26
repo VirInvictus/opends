@@ -1,11 +1,8 @@
-"""fix.ds1.script-repairs: three same-length script repairs from the
+"""fix.ds1.script-repairs: two same-length script repairs from the
 2026-10-07 DS1 sweep triage (docs/reports/ds1-sweep-triage-2026-10-07.md):
-the Lava Rifts hermit/ranger occlusion, the Linara conversation
-dead-end, and the final-battle stage-gate pause. See
-002-script-repairs.md for the full analysis and the safety
-arguments. Disabled by default: this fix targets GPLDATA.GFF, and
-spec 5 allows only one enabled fix per target file (001-deadtriggers
-ships enabled); enable this one and toggle 001 off to take it.
+the Lava Rifts hermit/ranger occlusion and the Linara conversation
+dead-end. See 002-script-repairs.md for the analysis. The final-battle
+stage-gate edit it used to carry is fix.ds1.stage-gate (013).
 """
 
 from darkfix.patcher import apply_gpl_repairs
@@ -41,16 +38,6 @@ REPAIRS = [
     # one-line dead end with no menu; 209 is the general menu every
     # other branch of the conversation uses (the Jasmine spellbook
     # topic becomes discussable again).
-    {
-        "kind": "GPL",
-        "chunk_id": 62,
-        "offset": 0x10F1,
-        "expect": "10f9",
-        "replace": "00ef",
-    },  # GPL-62@0x10f1 noorderstrigger entry 4345 -> 239: the
-    # inter-stage time gate 4345 exits and retries while a stage
-    # cleared early is still inside its window; arming the driver
-    # 239 directly removes that (intended) inter-stage pause.
 ]
 
 

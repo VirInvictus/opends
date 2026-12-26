@@ -11,8 +11,8 @@ Status: v0.1.1 ships `fix.ds1.deadtriggers` (the Darkhold
 dead-trigger family: enemies in the endgame that refuse to engage
 and look text that stops working). v0.1.2 adds
 `fix.ds1.script-repairs` (the Lava Rifts hermit/ranger loop, the
-Linara conversation dead-end, and the final-battle stage-gate
-pause), shipped disabled for one day under the old
+Linara conversation dead-end, and an edit that skips the wait
+between final-battle stages), shipped disabled for one day under the old
 one-enabled-fix-per-file rule, then enabled by default when spec 5
 was amended to compose disjoint same-file fixes (v0.1.3;
 [`fixes/002-script-repairs.md`](fixes/002-script-repairs.md)).
@@ -28,11 +28,11 @@ playing Calvin's replacement lines once the Legcrusher is dead)
 and `fix.ds1.trustee-rounds` (the slave-pens Trustee stall,
 verified from the Obsidian relay); beta.4 added two own-authored
 detour fixes (`fix.ds1.slave-follow`, `fix.ds1.alhena-campfire`);
-beta.5 corrected the bytes of `fix.ds1.tracking`. The current
-release, beta.6, hardens the applier (recovery, upgrades,
-lowercase installs), adds `--enable`, `--disable` and `--dry-run`,
-and stops touching `DSUN.EXE`. Ten fixes ship disabled pending the
-runtime QA run. See [`../roadmap.md`](../roadmap.md) and `fixes/`
+beta.5 corrected the bytes of `fix.ds1.tracking`; beta.6 hardened the applier (recovery, upgrades,
+lowercase installs), added `--enable`, `--disable` and `--dry-run`,
+and stopped touching `DSUN.EXE`. The current release, beta.7, turns
+the final-battle edit into its own option, `fix.ds1.stage-gate`, off
+by default. Ten more fixes ship disabled pending the runtime QA run. See [`../roadmap.md`](../roadmap.md) and `fixes/`
 for per-fix writeups.
 
 ## Layout

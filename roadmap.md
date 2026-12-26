@@ -28,7 +28,7 @@ independent of whether later phases happen.
 ## Where we are (snapshot 2026-12-26)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
-The patch program is live: darkfix-ds1 0.2.0-beta.6 carries ten
+The patch program is live: darkfix-ds1 0.2.0-beta.7 carries ten
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
 candidates) gated by
 runtime QA (#18); darkfix-ds2 0.2.0 carries the dead-trigger
@@ -215,7 +215,8 @@ explicit "won't fix" note with rationale.
       no-static-site verdicts with evidence. The headline: the
       final-battle family's stage gate is a proven delay (it
       retries until its window elapses, #109) that the shipped fix
-      removes; the scroll (variant 1) and the
+      removes (a separate option, off by default, since
+      0.2.0-beta.7); the scroll (variant 1) and the
       early-exit race (variant 2) have NO static site at all.)
 
 ## Phase 10: v1.0 for both games

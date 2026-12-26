@@ -660,7 +660,7 @@ def _check_all(layout: Layout, install: Path, manifest: dict) -> None:
 # GPLDATA.GFF after each patch's default enabled set. Update it in the
 # commit that changes a default-on fix, never to quiet a failure.
 SHIPPED_GPLDATA_SHA256 = {
-    "ds1": "2c851deeaafcde86d5eba118e1d62f5d7320a3c6f47cffdb719b2590a9fa315f",
+    "ds1": "03524211766e950f67272ca3bc0009b46047e82ae6fe0be1b79a06134eb4ae46",
     "ds2": "316bbe66b5a0cee9ab7b5451a59b9295115e925369e4a02bf12aaaa11f7a393a",
 }
 

@@ -226,7 +226,8 @@ the game is unwinnable. Known trigger conditions and variants:
    out each fight works around it. Source: kibbitz 3.33. Surface
    guess: GPL sequencing or GPL-VM scheduling.
    ROOT CAUSE + FIXED 2026-10-07 (darkfix-ds1 0.1.2,
-   `fix.ds1.script-repairs`, default-on from 0.1.3): the stage gate GPL-62@4323
+   `fix.ds1.script-repairs`, default-on from 0.1.3; since 0.2.0-beta.7 the
+   separate option `fix.ds1.stage-gate`, off): the stage gate GPL-62@4323
    arms entry 4345, which exits without re-arming when the window
    has not elapsed; the fix arms the driver 239 directly. See the
    triage doc 3.1(5).
@@ -1305,6 +1306,29 @@ entries are counted 0-based.
     their emulator runs, and the facing guard is untested in
     play -- our #18 runtime QA exercises every exit handler in
     normal play and can watch both.
+
+### 3.11. Preserver's slips table: rows re-read by us (2026-12-26, issue #111)
+
+Preserver Engine's table lists 299 slips in DSUN.EXE. The
+[review](../reports/preserver-tables-2026-12-26.md) has the counts and
+method. These rows we read ourselves; none was tried in play:
+
+1. **Used psionic powers are not refreshed by the clock.** The mover
+   loop (`0x206BD`) has a once-a-minute step that clears bit 2 of each
+   party member's power bytes (`0x221EE`). It subtracts the clock from
+   the last time instead of the other way round (`0x206FE`..`0x20712`),
+   so it runs only after the clock has gone back by more than 60.
+2. **A called creature always joins the party's side.** `0x7B227`
+   writes allegiance 1 for it (`0x7B3AF`) whoever called it.
+3. **A cancelled question still picks a value.** In `0x86B3F` the answer
+   is compared with 1, 2 and 3 (`0x86BC3`..`0x86BD0`); anything else
+   falls through to `0x86BDA` and takes the first of four values.
+   Preserver reports the answer is 0 when the player closes it.
+4. **Stepping the alignment down skips the ninth.** `0x649D4` wraps
+   above 9 to 1, but below 1 to 8.
+5. **The disk check asks the wrong DOS function.** `0x35C6B` calls 0x1C
+   (drive data), not 0x36 (free space), so the second word it returns
+   is not the count of free clusters.
 
 ## 4. SSI patch lineage
 

@@ -116,3 +116,11 @@ enabled = false
 id = "fix.ds1.alhena-campfire"
 path = "fixes/012-alhena-campfire.py"
 enabled = false
+
+# ---- 0.2.0-beta.7: an option, not a repair --------------------------
+# Split out of fix.ds1.script-repairs when issue #109 showed that the
+# original waits between stages on purpose.
+[[fixes]]
+id = "fix.ds1.stage-gate"
+path = "fixes/013-stage-gate.py"
+enabled = false

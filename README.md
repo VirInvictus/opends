@@ -91,7 +91,7 @@ phase-6 patch pipeline have shipped: the toolkit phases
 exploration tools, assembler, the overlay map, the naming
 campaign, the bug-site census, and the EXE patch authoring
 surface) plus the darkfix authoring and distribution machinery.
-The patches are live: darkfix-ds1 0.2.0-beta.6 (the Darkhold
+The patches are live: darkfix-ds1 0.2.0-beta.7 (the Darkhold
 deadtrigger family and the script-repair family enabled by
 default; the six yuan-ti beta script repairs and the four
 sweep-triage fixes ship disabled, gated on the runtime QA run)

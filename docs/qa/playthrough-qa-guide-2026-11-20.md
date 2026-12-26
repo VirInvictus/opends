@@ -644,7 +644,7 @@ to conserve slots, **both Walls of Fire pre-cast by slot 4 before
 entering combat** (furthest wall first; allies will walk into them,
 leave maneuvering room).
 
-> ## 🔊 QA CHECKPOINT D6: Final battle stage gate (fix.ds1.script-repairs, GPL-62 @4323)
+> ## 🔊 QA CHECKPOINT D6: Final battle stage gate (fix.ds1.stage-gate since beta.7, off by default, GPL-62 @4323)
 > **Save:** `QA-D6-pre` immediately before the War triggers · clear a
 > stage quickly, inside the inter-stage time window.
 > **Pass:** the next stage still starts. Unpatched: it starts only

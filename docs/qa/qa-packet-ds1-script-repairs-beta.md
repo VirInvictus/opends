@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.6)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.7)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,8 +27,8 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.6)
-   (the zip is the release; beta.6 carries every beta fix so far.
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.7)
+   (the zip is the release; beta.7 carries every beta fix so far.
    Do not test tracking on beta.4 or older: its bytes were wrong),
    unzip it, and apply with the default set (001 + 002, enabled,
    previously shipped):
@@ -69,9 +69,6 @@ Shipped fixes (001 + 002, enabled by default in this beta):
 - **D5. Gedron, Linara**: deliver the extract, then talk to
   Linara again. Pass: her menu opens (unpatched: a one-line dead
   end), and Jasmine's spellbook topic is discussable.
-- **D6. Final battle stages**: clear a stage of the final battle
-  quickly (inside the inter-stage time window). Pass: the next
-  stage still starts (unpatched: it starts only after a pause).
 
 Beta fixes (turn on with `--enable`):
 
@@ -140,6 +137,13 @@ Not in this beta: the re-ask half of the Mindhome bug.
   endgame with the caravan raided earlier in the run, win the
   final battle, then arrive at the campfire. Pass: Alhena spawns
   and greets (unpatched: she never materializes).
+
+Option (turn on with `--enable`):
+
+- **D6. Final battle stages (fix.ds1.stage-gate, beta.7)**: clear a
+  stage of the final battle quickly. Pass: the next stage starts at
+  once. Without the option it starts after a wait; tell us roughly how
+  long, with the walk cursor active.
 
 ## Reporting
 

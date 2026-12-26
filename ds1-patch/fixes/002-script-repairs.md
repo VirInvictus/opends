@@ -1,16 +1,18 @@
 # fix.ds1.script-repairs
 
-**Bug**: three script-level defects from the 2026-10-07 DS1 sweep
+**Bug**: two script-level defects from the 2026-10-07 DS1 sweep
 triage (docs/reports/ds1-sweep-triage-2026-10-07.md): a trigger re-arm in
 the Lava Rifts occludes the ranger's own handler with the hermit's
 (the endless-dialog-loop and duplicate Iron Necklace bug); a
 Linara conversation route dead-ends with no menu after the extract
-delivery (the Jasmine spellbook topic never becomes discussable);
-and the final battle's inter-stage time gate holds the next stage back
-when a stage is cleared too quickly.
+delivery (the Jasmine spellbook topic never becomes discussable).
+
+A third edit, for the final battle's stage gate, was part of this fix
+until 0.2.0-beta.6. It is now the separate, disabled
+[`fix.ds1.stage-gate`](013-stage-gate.md).
 
 **Repro**: the static proofs are in the triage doc (byte-level
-readings of the three sites plus the flag/registration censuses
+readings of the sites plus the flag/registration censuses
 behind them); the in-game scene confirmations ride the Phase 10
 playthrough, as with 001.
 
@@ -41,26 +43,6 @@ the fingerprint):
    observable delta is the full menu appearing where a dead end
    stood; the thank-you line is the only content lost.
 
-3. **Final-battle stage gate** (`GPL-62@0x10f1`): each
-   stage-advance handler records the clock and arms `noorder-
-   strigger 4345, 62, -1297`; entry 4345 checks whether a full
-   window (clock/20) has elapsed and, if not, executes
-   `gpl exit gpl`. The script stays registered, so the engine runs
-   4345 again on the object's next idle pass until the window has
-   elapsed, and only then does the next stage spawn. This matches
-   the community report ("dragging out each fight works around it":
-   a slow clear leaves no window to wait for). Fix: the arm's entry
-   4345 -> 239, the driver handler the gate would eventually arm, so
-   the chain advances immediately. What changes in play is the loss
-   of the intended inter-stage pause. *(Corrected 2026-12-26, issue
-   #109: this file said the early exit killed the chain for good.
-   The engine trace in `docs/reference/exploration-flow.md` 6.1
-   shows it retries. The patched bytes are unchanged.)* This repair is the
-   one member of the final-battle family with a proven faulty
-   datum; the other five variants are triaged in the sweep doc
-   (two no-static-site negatives, one engine-side, one text-only,
-   one documented-not-patched).
-
 **Surface**: GPL (`GPLDATA.GFF`)
 
 **Verified on**: GOG 1.10 (DS1)
@@ -77,18 +59,15 @@ file (re-checking each fingerprint in sequence), journals the
 merged patched hash, and still refuses overlapping ranges at
 check time with the offsets named. v0.1.3 ships this fix ENABLED
 beside `fix.ds1.deadtriggers`: the default enabled set applies
-both (the composed patched `GPLDATA.GFF` hash
-`2c851deeaafcde86d5eba118e1d62f5d7320a3c6f47cffdb719b2590a9fa315f`
-is the applier selftest's regression pin), and purists can still
+both. The applier selftest pins the composed `GPLDATA.GFF` hash
+(`03524211766e950f67272ca3bc0009b46047e82ae6fe0be1b79a06134eb4ae46`
+since 0.2.0-beta.7, `2c851dee...` before), and purists can still
 disable either fix in `manifest.toml`.
 
 ## Details
 
 Authoring ran the standard data-surface pipeline: every edit's
 `expect` bytes were verified against the canonical install; the
-patched file re-disassembles 250/250 chunks aligned and the three
-sites decode as intended (the orphaned gate body at GPL-62@0x10f9
-is never called). The applier selftest pins the composed patched `GPLDATA.GFF`
-hash for the default enabled set (001 + 002 together,
-`2c851dee...` above); this fix alone patches to
-`482796e3da9f27b1feee5dce5cc8db59ecfaf2b5e75b8ff760180f7578111a95`.
+patched file re-disassembles 250/250 chunks aligned and both sites
+decode as intended. This fix alone patches to
+`14f2060e2c1f925e6551536fcc4de1a6b7e99e5fdbbb18f7e314d5757862d41b`.
