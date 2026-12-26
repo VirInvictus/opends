@@ -108,8 +108,8 @@ comments next to the relevant code.
 | ETAB entity records (8-byte layout incl. the mirrored bit 0x80 and negative-OJFF encoding) | `JohnGlassmyer/dsun_music` `region-tool/RegionTool.java` lines 300-317 | MIT |
 | OJFF entity anchor (+0x2 / +0x4 / +0xC fields) | `JohnGlassmyer/dsun_music` `region-tool/RegionTool.java` lines 319-331 | MIT |
 | Mirror compositing (west-wall mirror pass) | `JohnGlassmyer/dsun_music` `region-tool/RegionTool.java` line 346 | MIT |
-
 | DS1 region-palette rule (dsun-exe-re.md §3.3 update, 2026-12-19): the region loader (`fn_31ADB`, file 0x26EDB) reads `PAL `/region from GPLDATA.GFF (ids 1..45) using the region number itself as the id -- no indirection table; the 46-byte table at file 0x4CA20 is unreferenced; corrections vs older capture mappings 0x1A -> PAL 26, 0x1C -> PAL 28, 0x2A -> PAL 42 | Zenlor's darksun commit `fcd457c` (byte decode, "the region number IS the PAL id") + Arkana's Dec 10 capture comment in [opends #49](https://github.com/VirInvictus/opends/issues/49#issuecomment-7575857670) (loader reconstruction `sub_31ADB`, capture-verified regions 2 and 0x2A) | Facts relayed with attribution (Zenlor: no license declared in-repo; Arkana: GPL-3.0); two independent confirmations folded into [`docs/reference/dsun-exe-re.md`](docs/reference/dsun-exe-re.md) §3.3; our own DOSBox runtime pass stays the gate before region-render grows the lookup (opends #53) |
+| `--overlay-triggers` / `--overlay-gmap`: the idea of a region debug layer, the scan of the `MAS ` script and the `GPL ` chunks it calls, and the tile/box trigger operand layouts (`tools/region-render/src/overlay.rs`, region-render 0.10.0) | `CalvinRodo/yuan-ti` `src/region_debug.py` | MIT |
 
 **OpenDS code that consumes the above:**
 - `tools/region-render/src/lib.rs`: geometry constants, wall
@@ -208,6 +208,7 @@ adoption wave.
 | GPL transliteration: `tools/font-extract/src/translit.rs` ports `GplTransliteration`'s display-to-game-charset encode/decode, and `tools/font-extract/data/cyrillic_rules.txt` redistributes the committed Cyrillic mapping (`FontTool/CyrillicOutput/cyrillic_rules.txt`) | `TimQuester/DarkSunTools` `Common/Gpl/GplTransliteration.cs` + `FontTool/CyrillicOutput/` | Apache-2.0 (2026-11-17, font-extract 0.1.0) |
 | Uncompressed (0x02) string form corroboration: payload byte = character rotated right 2, terminator stored 0xC0. The decode is ours (`docs/reference/gpl-vm.md`, the 2026-09-19 interpreter read; implemented in gpl-disasm 0.9.1 / gpl-asm 0.10.1, and no shipped chunk carries one), with the codec's own comment as the independent corroboration | `TimQuester/DarkSunTools` `Common/Gpl/GplStringCodec.cs` (comment) | Apache-2.0; corroboration credit, the decode is ours |
 | GPL string editing: `tools/gpl-text/src/lib.rs` ports the `GPLDocument` validate/apply layer (every string operand's packed span tracked as payload offset + length with a per-span self-check; a replacement validated to the fixed-length invariant, 7-bit only, no terminator; spliced in place; length changes refused, since that is a gpl-asm detour job) | `TimQuester/DarkSunTools` `DarkSunRE/Models/GPLDocument.cs` | Apache-2.0 (2026-11-17, gpl-text 0.1.0) |
+| JSON translation workflow (export, translate, import) in `tools/gpl-text/src/batch.rs`; the format and code are ours (gpl-text 0.2.0) | `TimQuester/DarkSunTools` | Apache-2.0 |
 
 ## Community findings (Preserver Engine)
 

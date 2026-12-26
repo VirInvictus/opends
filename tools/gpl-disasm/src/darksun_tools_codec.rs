@@ -47,9 +47,11 @@ pub fn decode(data: &[u8], content_start: usize) -> Option<(String, usize)> {
     let mut shift: u8 = 1;
     let mut pos = content_start;
     let mut chars: Vec<u8> = Vec::with_capacity(64);
-    while pos < data.len() && chars.len() < MAX_CHARS {
+    while chars.len() < MAX_CHARS {
+        // Upstream's C# also asks for a byte when shift is 0, so it
+        // fails on a terminator that ends exactly at the data's end.
         if shift > 0 {
-            buffer = (((buffer << 8) as u32 | data[pos] as u32) & 0xFFFF) as u16;
+            buffer = (((buffer << 8) as u32 | *data.get(pos)? as u32) & 0xFFFF) as u16;
             pos += 1;
         }
         let ch = ((buffer >> shift) & 0x7F) as u8;
@@ -114,13 +116,8 @@ mod tests {
 
     #[test]
     fn pack_decode_round_trip() {
-        // Decoded with one trailing context byte, the way the codec
-        // always runs inside a chunk stream: a payload whose bit
-        // count is an exact multiple of 8 ends its terminator
-        // extraction on a non-consuming step, and the loop gate
-        // (`pos < len`) still demands one more byte to be present.
-        // Upstream C# has the same shape; the engine's chunk always
-        // provides the continuation.
+        // With one trailing byte, the way the codec runs inside a
+        // chunk; decoding at the exact end is tested in `lib.rs`.
         for text in ["", "Hello!", "TYRGAR MINE LEVEL 1", "tab\tand\nnewline"] {
             let packed = pack(text).expect("pack");
             assert_eq!(packed.len(), packed_length(text.chars().count()).unwrap());

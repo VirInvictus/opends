@@ -9,8 +9,9 @@ in-game region actually looks like without firing up the engine.
 - **Version**: see [`VERSION`](VERSION).
 - **License**: MIT.
 
-Depends on `gff-edit` for GFF I/O and `image-extract` for the
-`Palette` + `Bitmap` decoders. PNG output uses the `png` crate.
+Depends on `gff-edit` for GFF I/O, `image-extract` for the
+`Palette` + `Bitmap` decoders, and `gpl-disasm` to read triggers
+from the scripts. PNG output uses the `png` crate.
 
 ## What it renders
 
@@ -175,3 +176,30 @@ listing tools use; entity *names* stay out until the OBJEX name
 chain is decoded (no NAME chunks exist in SEGOBJEX; the engine's
 name tables are undecoded). Composes with the single-frame PNG
 path only; `--gif` / `--animate-*` conflict.
+
+## `--overlay-gmap` and `--overlay-triggers`
+
+Show where the party can walk and which script a step sets off,
+without starting the game:
+
+```sh
+region-render .games/ds1/RGN02.GFF -o rgn02.png \
+    --overlay-gmap --overlay-triggers .games/ds1/GPLDATA.GFF
+```
+
+- `--overlay-gmap` shades cells by their `GMAP` flags: blue where
+  movement is blocked (0x40), green where line of sight is (0x80), red
+  where something stands (0x20). Colours mix: a cell that blocks both is
+  cyan.
+- `--overlay-triggers <GPLDATA.GFF>` outlines move triggers in green
+  and door triggers in orange. The label is the script that runs, as
+  `chunk@offset` with the offset in hex. The same list goes to stderr,
+  with the script that registers each trigger.
+
+The triggers are those registered by the region's own `MAS ` script and
+the `GPL ` scripts it calls. Conditions around them are not evaluated,
+so a trigger that is only set later in the story is drawn too. Triggers
+whose position is computed at run time are listed as skipped.
+
+Both work with `--annotate`, not with `--gif` or `--animate-*`. Without
+these flags the output is the same indexed PNG as before.

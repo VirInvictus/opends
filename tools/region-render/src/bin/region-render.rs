@@ -5,7 +5,7 @@ use clap::Parser;
 use gff_edit::{FourCC, Gff};
 use image_extract::gif::{assemble_gif, remove_stale_frames};
 use image_extract::{PALETTE_CHUNK_LEN, Palette};
-use region_render::{PaletteCycle, RegionMap, inline_palette};
+use region_render::{PaletteCycle, RegionMap, inline_palette, overlay};
 
 #[derive(Parser)]
 #[command(
@@ -70,6 +70,18 @@ struct Cli {
     /// (conflicts with --gif / --animate-*).
     #[arg(long = "annotate", conflicts_with_all = &["gif", "animate_entities", "animate_palette", "no_entities"])]
     annotate: bool,
+    /// Shade the cells with GMAP flags: blue where movement is
+    /// blocked, green where sight is, red where something stands,
+    /// mixed for several flags. Writes an RGB PNG.
+    #[arg(long = "overlay-gmap", conflicts_with_all = &["gif", "animate_entities", "animate_palette"])]
+    overlay_gmap: bool,
+    /// Outline the move triggers (green) and door triggers (orange)
+    /// that the region's script in this GPLDATA.GFF and the scripts
+    /// it calls register, labelled with the handler as
+    /// `chunk@offset` (offset in hex), and list them on stderr.
+    /// Conditions are not evaluated. Writes an RGB PNG.
+    #[arg(long = "overlay-triggers", value_name = "GPLDATA.GFF", conflicts_with_all = &["gif", "animate_entities", "animate_palette"])]
+    overlay_triggers: Option<PathBuf>,
     /// Animate the entity layer: decode every frame of each
     /// ETAB-referenced BMP and emit a numbered PNG sequence
     /// stepping through the cycles. `-o` becomes a directory;
@@ -270,17 +282,37 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if cli.annotate {
-        let rgb = region.render_rgb();
-        let annotated = annotate::draw_entity_labels(
-            rgb,
-            region_render::REGION_PIXEL_WIDTH as u32,
-            region_render::REGION_PIXEL_HEIGHT as u32,
-            &region.entities,
-        );
+    if cli.annotate || cli.overlay_gmap || cli.overlay_triggers.is_some() {
+        let mut rgb = region.render_rgb();
+        if cli.overlay_gmap {
+            let gmap = region.gmap.as_deref().ok_or_else(|| {
+                anyhow!("--overlay-gmap: {} has no GMAP chunk", cli.file.display())
+            })?;
+            overlay::draw_gmap(&mut rgb, gmap);
+        }
+        if let Some(path) = cli.overlay_triggers.as_deref() {
+            let scripts = Gff::open(path).with_context(|| format!("opening {}", path.display()))?;
+            let number = overlay::region_number(&gff).ok_or_else(|| {
+                anyhow!(
+                    "--overlay-triggers: {} has no GMAP or ETAB chunk to take the region number from",
+                    cli.file.display()
+                )
+            })?;
+            let scan = overlay::find_triggers(&scripts, number);
+            overlay::draw_triggers(&mut rgb, &scan.triggers);
+            print_triggers(number, &scan);
+        }
+        if cli.annotate {
+            rgb = annotate::draw_entity_labels(
+                rgb,
+                region_render::REGION_PIXEL_WIDTH as u32,
+                region_render::REGION_PIXEL_HEIGHT as u32,
+                &region.entities,
+            );
+        }
         annotate::write_rgb_png(
             &cli.output,
-            &annotated,
+            &rgb,
             region_render::REGION_PIXEL_WIDTH as u32,
             region_render::REGION_PIXEL_HEIGHT as u32,
         )
@@ -524,53 +556,35 @@ fn resolve_entities_gff_path(explicit: Option<&Path>, region_path: &Path) -> Opt
     None
 }
 
+fn print_triggers(region: i32, scan: &overlay::TriggerScan) {
+    eprintln!(
+        "triggers of region {region}: {} drawn, {} skipped",
+        scan.triggers.len(),
+        scan.skipped.len()
+    );
+    for t in &scan.triggers {
+        let (kind, id, offset) = t.source;
+        eprintln!(
+            "  {} {},{} {}x{} runs GPL {} @{:#06x} (set by {kind}{id} @{offset:#06x})",
+            if t.door { "door" } else { "move" },
+            t.x,
+            t.y,
+            t.width,
+            t.height,
+            t.handler_chunk,
+            t.handler_offset,
+        );
+    }
+    for skipped in &scan.skipped {
+        eprintln!("  skipped {skipped}");
+    }
+}
+
 /// The --annotate pass: entity index markers drawn on the RGB
-/// render with a 3x5 embedded digit font (the escape hatch the
-/// backlog box named). Entity names stay out until the OBJEX name
+/// render in the overlay module's 3x5 font. Entity names stay out until the OBJEX name
 /// chain is decoded; markers reference the ETAB order.
 mod annotate {
-    use region_render::EntityRecord;
-
-    /// 3x5 digit glyphs, one u32 per digit: row-major, bit 0 = left.
-    const DIGITS: [u32; 10] = [
-        0b010_101_101_101_010, // 0
-        0b010_110_010_010_111, // 1
-        0b111_001_010_100_111, // 2
-        0b111_001_010_001_111, // 3
-        0b101_101_111_001_001, // 4
-        0b111_100_111_001_111, // 5
-        0b111_100_111_101_111, // 6
-        0b111_001_010_010_010, // 7
-        0b111_101_010_101_111, // 8
-        0b111_101_111_001_111, // 9
-    ];
-
-    fn draw_digit(image: &mut [u8], w: u32, h: u32, x0: i32, y0: i32, d: u32, scale: u32) {
-        let glyph = DIGITS[d as usize];
-        for row in 0..5u32 {
-            for col in 0..3u32 {
-                let on = glyph & (1 << (14 - row * 3 - col)) != 0;
-                if !on {
-                    continue;
-                }
-                for sy in 0..scale {
-                    for sx in 0..scale {
-                        let px = x0 + (col * scale + sx) as i32;
-                        let py = y0 + (row * scale + sy) as i32;
-                        if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
-                            continue;
-                        }
-                        let at = ((py as u32 * w + px as u32) * 3) as usize;
-                        // Black outline effect: darken a 1px halo by
-                        // skipping; keep it simple, white pixels only.
-                        image[at] = 255;
-                        image[at + 1] = 255;
-                        image[at + 2] = 255;
-                    }
-                }
-            }
-        }
-    }
+    use region_render::{EntityRecord, overlay::draw_text};
 
     /// Draw `#idx` at each entity's anchor pixel. Returns the image.
     pub fn draw_entity_labels(
@@ -593,13 +607,7 @@ mod annotate {
                     image[at + 2] = 255;
                 }
             }
-            let text = format!("{i}");
-            let mut dx = x + 3;
-            for c in text.chars() {
-                let d = c as u8 - b'0';
-                draw_digit(&mut image, w, h, dx, y - 6, d as u32, 1);
-                dx += 4;
-            }
+            draw_text(&mut image, x + 3, y - 6, &i.to_string());
         }
         image
     }

@@ -325,6 +325,12 @@ abandoned; nothing here is scheduled.
       after the embedded-font blocker fell away; the box was
       left unticked against the ledger below until the
       2026-11-22 docs sweep caught it.
+- [x] **`region-render --overlay-gmap` / `--overlay-triggers`.**
+      Blocked cells and script triggers on the rendered map (#103).
+      SHIPPED in region-render 0.10.0 (2026-12-26).
+- [x] **`gpl-text export` / `import`.** Every string as JSON for
+      translation, imported all or none (#101). SHIPPED in
+      gpl-text 0.2.0 (2026-12-26).
 - [ ] **`dialog-extract` path-aware caller picking.** For the
       32 LSTR reads resolved via `possible_writers` arrays:
       CFG-distance ordering or symbolic trace instead of the

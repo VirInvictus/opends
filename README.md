@@ -28,10 +28,10 @@ written down. Every utility we build gets published.
   | [`gpl-asm`](tools/gpl-asm/) | GPL reassembler and patch authoring: 600/600 corpus chunks round-trip byte-identical. |
   | [`save-inspect`](tools/save-inspect/) | Save-file inspector and editor: dump, diff, edit PCs and items, write back safely. |
   | [`dialog-extract`](tools/dialog-extract/) | Pull NPC dialog out of GPL chunks as JSON, transcript, or browsable HTML. |
-  | [`gpl-text`](tools/gpl-text/) | Edit fixed-length GPL strings in place; the consumer side of the 7-bit packed string decoder. |
+  | [`gpl-text`](tools/gpl-text/) | Edit fixed-length GPL strings, one at a time or as a JSON table for translation. |
   | [`font-extract`](tools/font-extract/) | Extract and repack FONT bitmap fonts, with a transliteration preview. |
   | [`image-extract`](tools/image-extract/) | Decode bitmap chunks to PNG and pack edited PNGs back (sprite modding). |
-  | [`region-render`](tools/region-render/) | Composite a region's tiles, walls, and entities into a map PNG or animated GIF. |
+  | [`region-render`](tools/region-render/) | Composite a region's tiles, walls, and entities into a map PNG or animated GIF, with optional overlays for blocked cells and script triggers. |
   | [`audio-extract`](tools/audio-extract/) | Dump and decode GFF audio chunks to WAV plus an inventory JSON of every audio-bearing chunk. |
   | [`xmi2mid`](tools/xmi2mid/) | Branch-aware XMI→MIDI converter with an adaptive-music sidecar for the sequence-switching tracks. |
   | [`atlas`](tools/atlas/) | Static-HTML site generator: browse a whole install's sprites, maps, and dialog offline. |

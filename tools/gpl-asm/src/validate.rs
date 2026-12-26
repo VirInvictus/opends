@@ -28,7 +28,9 @@
 //!   refuses to recurse further, so a hand-edited listing that
 //!   does is guaranteed unencodable.
 
-use gpl_disasm::{DisasmResult, Expression, Instruction, MAX_RETVAL_DEPTH};
+use gpl_disasm::{
+    DisasmResult, Expression, Instruction, MAX_RETVAL_DEPTH, branch_target_slot, literal_target,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -93,29 +95,12 @@ pub fn validate(disasm: &DisasmResult) -> ValidationReport {
     ValidationReport { errors }
 }
 
-/// For each branch-class opcode, which param slot holds the
-/// target, and whether that target may legitimately fall outside
-/// this chunk (`gpl global sub` only).
-fn branch_slot(opcode: u8) -> Option<(usize, bool)> {
-    match opcode {
-        0x12 => Some((0, false)),        // gpl jump
-        0x13 => Some((0, false)),        // gpl local sub
-        0x14 => Some((0, true)),         // gpl global sub (cross-chunk)
-        0x27 => Some((1, false)),        // gpl ifcompare
-        0x3E | 0x63 => Some((0, false)), // gpl if, gpl while
-        0x3F => Some((0, false)),        // gpl else
-        0x64 => Some((0, false)),        // gpl wend
-        _ => None,
-    }
-}
-
 fn check_branch_target(instr: &Instruction, total: usize, errors: &mut Vec<ValidationError>) {
-    let Some((slot, allow_oob)) = branch_slot(instr.opcode) else {
+    // `gpl global sub` has no slot here: its target is in another
+    // chunk, so this chunk's size says nothing about it.
+    let Some(slot) = branch_target_slot(instr.opcode) else {
         return;
     };
-    if allow_oob {
-        return;
-    }
     let Some(param) = instr.params.get(slot) else {
         return;
     };
@@ -187,22 +172,6 @@ fn retval_depth(expr: &Expression) -> usize {
                 .unwrap_or(0)
         }
         _ => 0,
-    }
-}
-
-/// Extract a literal target offset from a single-expression
-/// param. Mirrors `gpl_disasm::literal_target` (which is
-/// private to that crate) so the validator doesn't depend on
-/// internal symbols.
-fn literal_target(param: &[Expression]) -> Option<i64> {
-    if param.len() != 1 {
-        return None;
-    }
-    match &param[0] {
-        Expression::Immediate14 { value } => Some(*value as i64),
-        Expression::ImmediateByte { value } => Some(*value as i64),
-        Expression::ImmediateBigNum { value } => Some(*value as i64),
-        _ => None,
     }
 }
 

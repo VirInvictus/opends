@@ -2,8 +2,8 @@
 
 Fixed-length GPL string editing for *Dark Sun: Shattered Lands* and
 *Wake of the Ravager*: list the string operands inside a GPL/MAS
-chunk with their exact packed spans, validate a same-length
-replacement against the format's rules, and splice it in place.
+chunk, replace one with a text of the same length, or export every
+string to JSON, translate, and import them all at once.
 
 Part of the [OpenDS](../../README.md) community toolkit. The
 editing rules are a port of TimQuester's DarkSunTools
@@ -15,7 +15,6 @@ Length changes are refused by design -- a length-changing edit is
 a `gpl-asm` detour job (see
 [`../../docs/reference/detour-repairs.md`](../../docs/reference/detour-repairs.md)),
 not a string edit.
-
 
 Uncompressed (0x02) string spans are refused since 0.1.1: the
 engine's kind-2 form cannot terminate (gpl-vm.md; opends #54/#59).
@@ -37,12 +36,47 @@ gpl-text edit /path/to/GPLDATA.GFF --kind GPL --id 141 \
   --index 4 --text "I see you made it. Well, back to the 'pens until the next bout!"
 ```
 
-`edit` validates before writing (character count, 7-bit, no
-terminator), splices the repacked payload at the recorded offset,
-and writes the GFF in place. Chunks whose walk is untrusted (a
-best-effort instruction such as `gpl menu`, after which spans
-would be mislocated) list only the strings before that point and
-print a warning.
+`edit` checks the text (character count, 7-bit, no terminator), then
+disassembles the edited chunk again and refuses to write unless every
+instruction is where it was and every string reads as intended. It
+writes the GFF in place, or to another file with `-o`. If a chunk has
+an instruction that cannot be decoded, only the strings before it are
+listed, with a warning.
+
+### Translate many strings
+
+```sh
+gpl-text export GPLDATA.GFF --all -o strings.json
+# fill in "replacement" for the strings to change
+gpl-text import GPLDATA.GFF strings.json --dry-run
+gpl-text import GPLDATA.GFF strings.json -o GPLDATA-new.GFF
+```
+
+`export` takes one chunk with `--kind` and `--id`, or every script with
+`--all`, and never overwrites an existing file. Each string looks like
+this:
+
+```json
+{
+  "kind": "GPL",
+  "id": 141,
+  "index": 4,
+  "payload_offset": 750,
+  "packed_len": 57,
+  "sub_type": "compressed",
+  "original": "I see you made it. Well, back to the 'pens until the next fight.",
+  "replacement": null
+}
+```
+
+Only `replacement` is for editing; null leaves a string alone. The
+other fields identify the string, and `import` refuses the table if any
+of them does not match the GFF, for example because it is from another
+version of the game. An import is all or nothing: one bad entry and no
+file is written. The file starts with `"schema_version": 1`.
+
+A write goes to a temporary file first and then replaces the target, so
+an interrupted one leaves the old file whole.
 
 ## Tests
 
@@ -50,5 +84,6 @@ print a warning.
 cargo test -p gpl-text
 ```
 
-Unit tests cover the fixed-length validation refusals, the splice
-round-trip, and disassembler re-reading of the patched chunk.
+They cover the refusals, single and batch edits on a small synthetic
+GFF, and, when the games are in `.games/`, an export and import of
+every shipped string that ends byte-identical.

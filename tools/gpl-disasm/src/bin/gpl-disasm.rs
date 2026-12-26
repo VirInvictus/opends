@@ -5,8 +5,8 @@ use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
 use gpl_disasm::{
-    Cfg, ChunkSummary, DisasmResult, EdgeKind, OPCODES, Symbols, build_global_cfg, disassemble,
-    render_text, write_dot, write_global_cfg_dot,
+    ChunkSummary, DisasmResult, OPCODES, Symbols, build_global_cfg, disassemble, render_text,
+    write_dot, write_global_cfg_dot,
 };
 
 #[derive(Parser)]
@@ -110,7 +110,7 @@ fn main() -> Result<()> {
     if let Some(ref raw) = cli.raw_chunk {
         let bytes = read_raw_chunk(raw)?;
         let kind = cli.kind.clone().unwrap_or_else(|| "GPL".to_string());
-        let fourcc = parse_kind_padded(&kind)?;
+        let fourcc = FourCC::parse_padded(&kind)?;
         if fourcc != FourCC(*b"GPL ") && fourcc != FourCC(*b"MAS ") {
             return Err(anyhow!(
                 "--raw-chunk needs a GPL or MAS chunk kind (got {})",
@@ -156,12 +156,7 @@ fn main() -> Result<()> {
             let mut result = disassemble(bytes);
             let kind_str_padded = String::from_utf8_lossy(c.kind.as_bytes()).into_owned();
             if let Some(syms) = symbols.as_ref() {
-                if let Some(cfg) = result.cfg.as_mut() {
-                    syms.apply_to_labels(cfg, &file_basename, &kind_str_padded, c.id);
-                }
-                syms.apply_to_mnemonics(&mut result);
-                syms.apply_to_variables(&mut result);
-                syms.apply_to_locals(&mut result, &file_basename, &kind_str_padded, c.id);
+                syms.decorate(&mut result, &file_basename, &kind_str_padded, c.id);
             }
             chunks.push((kind_str_padded, c.id, result));
         }
@@ -222,12 +217,7 @@ fn main() -> Result<()> {
             let mut result = disassemble(bytes);
             if let Some(syms) = symbols.as_ref() {
                 let kind_str_padded = String::from_utf8_lossy(c.kind.as_bytes()).into_owned();
-                if let Some(cfg) = result.cfg.as_mut() {
-                    syms.apply_to_labels(cfg, &file_basename, &kind_str_padded, c.id);
-                }
-                syms.apply_to_mnemonics(&mut result);
-                syms.apply_to_variables(&mut result);
-                syms.apply_to_locals(&mut result, &file_basename, &kind_str_padded, c.id);
+                syms.decorate(&mut result, &file_basename, &kind_str_padded, c.id);
             }
             if result.aligned {
                 aligned_count += 1;
@@ -281,7 +271,7 @@ fn main() -> Result<()> {
         .clone()
         .ok_or_else(|| anyhow!("--kind is required (or pass --all / --opcodes)"))?;
     let id = cli.id.ok_or_else(|| anyhow!("--id is required"))?;
-    let fourcc = parse_kind_padded(&kind)?;
+    let fourcc = FourCC::parse_padded(&kind)?;
     let bytes = gff
         .read(fourcc, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", fourcc, id, file.display()))?;
@@ -301,12 +291,7 @@ fn render_single_chunk(
     let mut result = disassemble(bytes);
     if let Some(syms) = symbols {
         let kind_str_padded = String::from_utf8_lossy(fourcc.as_bytes()).into_owned();
-        if let Some(cfg) = result.cfg.as_mut() {
-            syms.apply_to_labels(cfg, basename, &kind_str_padded, id);
-        }
-        syms.apply_to_mnemonics(&mut result);
-        syms.apply_to_variables(&mut result);
-        syms.apply_to_locals(&mut result, basename, &kind_str_padded, id);
+        syms.decorate(&mut result, basename, &kind_str_padded, id);
     }
 
     if cli.entries {
@@ -379,71 +364,12 @@ fn write_or_stdout(target: Option<&std::path::Path>, body: &[u8], label: &str) -
 // output and the gpl-asm round-trip test go through the same
 // path.
 
-#[allow(dead_code)] // keep `Cfg` and `EdgeKind` re-exports compile-time-reachable
-fn _ensure_imports(_c: &Cfg, _e: EdgeKind) {}
-
-/// Resolve the symbols directory and load the catalogue. Precedence:
-/// 1. `--no-syms`: skip entirely (returns `None`).
-/// 2. `--syms <path>`: required to exist; loads from there.
-/// 3. Default: `tools/gpl-disasm/syms/` next to the running binary
-///    (one workspace level up from `target/release/`), if present.
+/// `--no-syms`, else [`Symbols::discover`].
 fn load_symbols(explicit: Option<&std::path::Path>, no_syms: bool) -> Result<Option<Symbols>> {
     if no_syms {
         return Ok(None);
     }
-    let dir = if let Some(p) = explicit {
-        if !p.is_dir() {
-            return Err(anyhow!("--syms directory does not exist: {}", p.display()));
-        }
-        Some(p.to_path_buf())
-    } else {
-        default_syms_dir()
-    };
-    let Some(dir) = dir else {
-        return Ok(None);
-    };
-    let syms = Symbols::load_from_dir(&dir)
-        .with_context(|| format!("loading symbols from {}", dir.display()))?;
-    if syms.opcodes.is_empty()
-        && syms.functions.is_empty()
-        && syms.variables.is_empty()
-        && syms.locals.is_empty()
-    {
-        return Ok(None);
-    }
-    Ok(Some(syms))
-}
-
-/// Walk up from the binary's directory looking for a sibling
-/// `tools/gpl-disasm/syms/` directory. Returns `None` if not
-/// found, which is the expected case when running outside the
-/// workspace.
-fn default_syms_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let mut dir = exe.parent()?.to_path_buf();
-    for _ in 0..8 {
-        let candidate = dir.join("tools/gpl-disasm/syms");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    None
-}
-
-/// Parse a 3- or 4-character FOURCC string, padding with a
-/// trailing space for 3-char inputs (DOS convention: `GPL` →
-/// `"GPL "`).
-fn parse_kind_padded(s: &str) -> Result<FourCC> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 || bytes.len() > 4 {
-        return Err(anyhow!("FOURCC must be 3 or 4 characters: {s:?}"));
-    }
-    let mut padded = [b' '; 4];
-    padded[..bytes.len()].copy_from_slice(bytes);
-    Ok(FourCC::new(padded))
+    Symbols::discover(explicit).context("loading symbols")
 }
 
 fn install_pipe_exit_hook() {

@@ -35,6 +35,9 @@ chunks so modders can read what a script does.
   not a silent disagreement.
 - **JSON output** (`--json`) is the machine contract consumed by
   `gpl-asm`, `dialog-extract` and `opcode-fuzz`.
+- **String locations** for `gpl-text`: `parse_string_operand_spans`
+  gives the exact offset and length of every string operand, wherever
+  it is in its instruction.
 - **Round-trippable text rendering** via the public
   `render_text` API, which `gpl-asm`'s text path depends on.
 

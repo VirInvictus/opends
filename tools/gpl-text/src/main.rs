@@ -1,48 +1,51 @@
-//! `gpl-text`: fixed-length GPL string editing. List the string
-//! operands of a chunk (with exact packed spans), validate and
-//! apply a same-length replacement, and verify the result. The
-//! editing rules are GPLDocument's (DarkSunTools, Apache-2.0):
-//! same character count implies the same packed byte count, 7-bit
-//! symbols only, and no length changes (those are gpl-asm detour
-//! territory, see docs/reference/detour-repairs.md).
+//! `gpl-text`: fixed-length GPL string editing, one string at a time
+//! or as a JSON table. The editing rules are GPLDocument's
+//! (DarkSunTools, Apache-2.0): same character count implies the same
+//! packed byte count, 7-bit symbols only, and no length changes
+//! (those are gpl-asm detour territory, see
+//! docs/reference/detour-repairs.md).
 
-use anyhow::{Context, Result};
-use clap::Parser;
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser};
 use gff_edit::{FourCC, Gff};
-use gpl_text::{apply, collect_spans, validate_replacement};
+use gpl_text::batch::{self, StringTable, read_chunk, script_kind};
+use gpl_text::{collect_spans, replace_strings, write_atomic};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(about = "Fixed-length GPL string editing for Dark Sun chunks")]
+#[command(version, about = "Fixed-length GPL string editing for Dark Sun chunks")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
 
+#[derive(Args)]
+struct ChunkArgs {
+    /// Chunk kind (GPL or MAS).
+    #[arg(long, default_value = "GPL")]
+    kind: String,
+    /// Chunk id.
+    #[arg(long)]
+    id: i32,
+}
+
 #[derive(clap::Subcommand)]
 enum Command {
-    /// List every editable string operand with its packed span.
+    /// List every string operand with its packed span.
     List {
         /// GFF file (typically GPLDATA.GFF).
         gff: PathBuf,
-        /// Chunk kind (GPL or MAS).
-        #[arg(long, default_value = "GPL")]
-        kind: String,
-        /// Chunk id.
-        #[arg(long)]
-        id: i32,
+        #[command(flatten)]
+        chunk: ChunkArgs,
     },
     /// Validate and apply a same-length replacement for one string.
     Edit {
         /// GFF file to modify.
         gff: PathBuf,
-        /// Chunk kind (GPL or MAS).
-        #[arg(long, default_value = "GPL")]
-        kind: String,
-        /// Chunk id.
-        #[arg(long)]
-        id: i32,
+        #[command(flatten)]
+        chunk: ChunkArgs,
         /// The string operand's index (from `list`).
         #[arg(long)]
         index: usize,
@@ -50,41 +53,63 @@ enum Command {
         /// count, 7-bit symbols, no 0x03.
         #[arg(long)]
         text: String,
+        /// Write the edited file here instead of over the input.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Export strings to a JSON table to translate.
+    Export {
+        /// GFF file (typically GPLDATA.GFF).
+        gff: PathBuf,
+        /// Chunk kind (GPL or MAS); used with --id.
+        #[arg(long, default_value = "GPL", conflicts_with = "all")]
+        kind: String,
+        /// Chunk id.
+        #[arg(long, required_unless_present = "all", conflicts_with = "all")]
+        id: Option<i32>,
+        /// Every GPL and MAS chunk in the file.
+        #[arg(long)]
+        all: bool,
+        /// New JSON file. An existing file is never overwritten.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Apply the replacements in a JSON table, all or none.
+    Import {
+        /// The GFF file the table was exported from.
+        gff: PathBuf,
+        /// The JSON table.
+        strings: PathBuf,
+        /// GFF file to write.
+        #[arg(short, long, required_unless_present = "dry_run")]
+        output: Option<PathBuf>,
+        /// Check everything and write nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
-fn kind_fourcc(kind: &str) -> Result<FourCC> {
-    let bytes = kind.as_bytes();
-    let four = match bytes.len() {
-        3 => [bytes[0], bytes[1], bytes[2], b' '],
-        4 => [bytes[0], bytes[1], bytes[2], bytes[3]],
-        _ => anyhow::bail!("kind must be 3 or 4 characters (GPL or MAS)"),
-    };
-    Ok(FourCC(four))
+fn load(gff: &Path) -> Result<Gff> {
+    let bytes = fs::read(gff).with_context(|| format!("reading {}", gff.display()))?;
+    Gff::from_bytes(bytes).with_context(|| format!("parsing {}", gff.display()))
 }
 
-fn load_chunk(gff: &PathBuf, kind: &str, id: i32) -> Result<(Gff, Vec<u8>, usize)> {
-    let four = kind_fourcc(kind)?;
-    let bytes = fs::read(gff).with_context(|| format!("reading {}", gff.display()))?;
-    let parsed = Gff::from_bytes(bytes).with_context(|| format!("parsing {}", gff.display()))?;
-    let body = parsed
-        .read(four, id)
-        .with_context(|| format!("no {kind} chunk with id {id} in {}", gff.display()))?
-        .to_vec();
-    let index = parsed
-        .chunks()
-        .iter()
-        .position(|c| c.kind == four && c.id == id)
-        .with_context(|| format!("no {kind} chunk with id {id} in {}", gff.display()))?;
-    Ok((parsed, body, index))
+fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
+fn warn(warnings: impl IntoIterator<Item = String>) {
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
-    match cli.command {
-        Command::List { gff, kind, id } => {
-            let (_, chunk, _) = load_chunk(&gff, &kind, id)?;
-            let (spans, warning) = collect_spans(&chunk).context("collecting string spans")?;
+    match Cli::parse().command {
+        Command::List { gff, chunk } => {
+            let parsed = load(&gff)?;
+            let (spans, warning) =
+                collect_spans(read_chunk(&parsed, script_kind(&chunk.kind)?, chunk.id)?);
             for span in &spans {
                 println!(
                     "#{:<4} offset {:#06x} packed {:>3}B chars {:>2} {:?} {:?}",
@@ -96,41 +121,87 @@ fn main() -> Result<()> {
                     span.text
                 );
             }
-            if let Some(w) = &warning {
-                println!("warning: {w}");
-            }
+            warn(warning);
             println!("{} string(s)", spans.len());
         }
         Command::Edit {
             gff,
-            kind,
-            id,
+            chunk: ChunkArgs { kind, id },
             index,
             text,
+            output,
         } => {
-            let (parsed, chunk, chunk_index) = load_chunk(&gff, &kind, id)?;
-            let (spans, warning) = collect_spans(&chunk).context("collecting string spans")?;
-            if let Some(w) = &warning {
-                println!("warning: {w}");
-            }
-            let span = spans.get(index).with_context(|| {
-                format!("string index {index} out of range ({} spans)", spans.len())
-            })?;
-            let replacement = validate_replacement(span, &text)?;
-            let patched_chunk = apply(&chunk, span, &replacement);
-            let patched_gff = parsed
-                .replace_chunk(kind_fourcc(&kind)?, id, &patched_chunk)
-                .with_context(|| format!("replacing {kind} {id}"))?;
-            fs::write(&gff, patched_gff).with_context(|| format!("writing {}", gff.display()))?;
-            let _ = chunk_index;
+            let parsed = load(&gff)?;
+            let four = script_kind(&kind)?;
+            let chunk = read_chunk(&parsed, four, id)?;
+            let (spans, warning) = collect_spans(chunk);
+            warn(warning);
+            let patched = replace_strings(chunk, &[(index, &text)])?;
+            let span = &spans[index]; // in range, or the edit failed
+            let output = output.unwrap_or(gff);
+            save(&output, &parsed.replace_chunk(four, id, &patched)?)?;
             println!(
-                "string #{index} in {kind} {id}: {:?} -> {:?} (packed {}B at {:#x}); {} written",
+                "string #{index} in {kind} {id}: {:?} -> {text:?} (packed {}B at {:#x}); {} written",
                 span.text,
-                text,
-                replacement.len(),
+                span.packed_len,
                 span.payload_offset,
-                gff.display()
+                output.display()
             );
+        }
+        Command::Export {
+            gff,
+            kind,
+            id,
+            all: _,
+            output,
+        } => {
+            let parsed = load(&gff)?;
+            let chunks: Vec<(FourCC, i32)> = match id {
+                Some(id) => vec![(script_kind(&kind)?, id)],
+                None => parsed
+                    .chunks()
+                    .iter()
+                    .filter(|c| matches!(&c.kind.0, b"GPL " | b"MAS "))
+                    .map(|c| (c.kind, c.id))
+                    .collect(),
+            };
+            if chunks.is_empty() {
+                bail!("{} has no GPL or MAS chunks", gff.display());
+            }
+            let (table, warnings) = batch::export(&parsed, &chunks)?;
+            warn(warnings);
+            let mut json = serde_json::to_string_pretty(&table)?;
+            json.push('\n');
+            // The file may hold someone's translations already.
+            fs::File::create_new(&output)
+                .and_then(|mut f| f.write_all(json.as_bytes()))
+                .with_context(|| format!("creating {}", output.display()))?;
+            println!(
+                "{} string(s) from {} chunk(s); {} written",
+                table.strings.len(),
+                chunks.len(),
+                output.display()
+            );
+        }
+        Command::Import {
+            gff,
+            strings,
+            output,
+            dry_run,
+        } => {
+            let parsed = load(&gff)?;
+            let json = fs::read_to_string(&strings)
+                .with_context(|| format!("reading {}", strings.display()))?;
+            let table: StringTable = serde_json::from_str(&json)
+                .with_context(|| format!("parsing {}", strings.display()))?;
+            let (bytes, changed) = batch::import(&parsed, &table)?;
+            match output {
+                Some(output) if !dry_run => {
+                    save(&output, &bytes)?;
+                    println!("{changed} string(s) changed; {} written", output.display());
+                }
+                _ => println!("dry run: {changed} string(s) would change"),
+            }
         }
     }
     Ok(())

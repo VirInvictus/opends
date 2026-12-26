@@ -32,12 +32,14 @@ use gpl_disasm::{
     DisasmResult, EXTENDED_VAR, Expression, GPL_ACCM, GPL_COMPLEX_LOW, GPL_HI_CLOSE_PAREN,
     GPL_HI_OPEN_PAREN, GPL_IMMED_BIGNUM, GPL_IMMED_BYTE, GPL_IMMED_NAME, GPL_IMMED_STRING,
     GPL_IMMED_WORD, GPL_RETVAL, Instruction, MAX_KNOWN_OPCODE, PARAM_COUNTS, ParamSpec,
-    STRING_COMPRESSED, STRING_INTRODUCE, STRING_TERMINATOR, StringSubType,
+    STRING_COMPRESSED, STRING_INTRODUCE, StringSubType, darksun_tools_codec,
 };
 use thiserror::Error;
 
 pub mod parse;
-pub use parse::{ParseError, assemble_movable, error_line, error_span, format_with_caret, parse};
+pub use parse::{
+    ParseError, assemble_movable, error_line, error_span, format_with_caret, parse, parse_with_root,
+};
 
 pub mod edit;
 pub use edit::{EditError, Editor, can_edit_opcode, retarget_branches};
@@ -74,6 +76,10 @@ pub enum EncodeError {
         "instruction at offset {offset}: compressed string payload {value:?} is not ASCII; the 7-bit packed format cannot encode bytes >= 0x80, so writing it would silently corrupt the chunk"
     )]
     NonAsciiString { offset: usize, value: String },
+    #[error(
+        "instruction at offset {offset}: the string contains 0x03, which ends a packed string; the game would read the rest as code"
+    )]
+    TerminatorInString { offset: usize },
     #[error("encoded output is {actual} bytes but DisasmResult reported {expected}")]
     LengthMismatch { expected: usize, actual: usize },
     #[error(
@@ -546,15 +552,8 @@ fn encode_string_payload(
     Ok(())
 }
 
-/// Pack `value`'s characters into the 7-bit MSB-first bitstream
-/// terminated by `STRING_TERMINATOR` (0x03). Inverse of
-/// `decode_compressed` in `gpl-disasm`'s lib.rs.
-///
-/// Each character contributes 7 bits, packed MSB-first. After the
-/// terminator (7 more bits = 0x03), trailing bits are left-aligned
-/// into a final byte. The decoder ignores bits past the terminator
-/// (it returns as soon as it sees 0x03), so the padding bits we
-/// emit don't affect a re-decode.
+/// Append `value` as a 7-bit packed string with its 0x03 terminator,
+/// by way of `gpl-disasm`'s packer.
 ///
 /// Non-ASCII input is refused: the 7-bit format can only carry
 /// bytes < 0x80 (the decoder can never produce one), so packing
@@ -567,25 +566,9 @@ pub fn pack_compressed_string(out: &mut Vec<u8>, offset: usize, value: &str) -> 
             value: value.to_string(),
         });
     }
-    let mut buffer: u32 = 0;
-    let mut nbits: u32 = 0;
-    let push_seven = |out: &mut Vec<u8>, buffer: &mut u32, nbits: &mut u32, v: u8| {
-        *buffer = (*buffer << 7) | (v as u32 & 0x7F);
-        *nbits += 7;
-        while *nbits >= 8 {
-            *nbits -= 8;
-            out.push(((*buffer >> *nbits) & 0xFF) as u8);
-            *buffer &= (1u32 << *nbits) - 1;
-        }
-    };
-    for c in value.bytes() {
-        push_seven(out, &mut buffer, &mut nbits, c);
-    }
-    push_seven(out, &mut buffer, &mut nbits, STRING_TERMINATOR);
-    if nbits > 0 {
-        // Left-justify the trailing bits into one final byte.
-        out.push(((buffer << (8 - nbits)) & 0xFF) as u8);
-    }
+    let packed =
+        darksun_tools_codec::pack(value).ok_or(EncodeError::TerminatorInString { offset })?;
+    out.extend_from_slice(&packed);
     Ok(())
 }
 

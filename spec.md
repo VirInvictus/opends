@@ -324,9 +324,9 @@ Tool-by-tool assignment:
 | `gpl-disasm`                          | Rust                                              |
 | `dialog-extract`                      | Python                                            |
 | `save-inspect`                        | Python                                            |
-| `region-render`                       | Rust                                              |
+| `region-render` (maps, script overlays) | Rust                                            |
 | `gpl-asm`                             | Rust                                              |
-| `gpl-text` (fixed-length GPL strings) | Rust                                              |
+| `gpl-text` (fixed-length GPL strings, JSON tables) | Rust                                 |
 | `font-extract` (FONT codec)           | Rust                                              |
 | `image-extract`                       | Rust                                              |
 | `audio-extract`                       | Python                                            |

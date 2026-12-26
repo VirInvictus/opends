@@ -1,0 +1,225 @@
+//! The command line on a synthetic GFF, and an export/import round
+//! trip over the shipped scripts when `.games/` is there.
+
+use gff_edit::{FourCC, Gff, GffBuilder};
+use gpl_disasm::{StringSubType, darksun_tools_codec::pack};
+use gpl_text::batch::{export, import};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// `gpl print string TEXT, 7`: the string is not the last operand.
+fn print(text: &str) -> Vec<u8> {
+    let mut chunk = vec![0x4F, 0x92, 0x05];
+    chunk.extend(pack(text).unwrap());
+    chunk.extend([0x00, 0x07]);
+    chunk
+}
+
+fn gff(gpl: [&str; 2], mas: &str) -> Vec<u8> {
+    let mut b = GffBuilder::new();
+    b.add_chunk(FourCC(*b"GPL "), 5, [print(gpl[0]), print(gpl[1])].concat());
+    b.add_chunk(FourCC(*b"MAS "), 5, print(mas));
+    b.add_chunk(FourCC(*b"TEXT"), 5, b"not a script".to_vec());
+    b.build().unwrap()
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Self(dir);
+        std::fs::write(dir.path("in.gff"), gff(["Hello", "World"], "Hi")).unwrap();
+        dir
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_gpl-text"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+    fn ok(&self, args: &[&str]) {
+        let out = self.run(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {err}");
+    }
+    /// Run a command that must fail, and return its message.
+    fn fails(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    }
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+    fn table(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.path("s.json")).unwrap()).unwrap()
+    }
+    fn set_table(&self, table: &Value) {
+        std::fs::write(self.path("s.json"), table.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn edit_writes_in_place_or_to_a_new_file() {
+    let d = Dir::new("edit");
+    let edit = ["edit", "in.gff", "--id", "5", "--index", "0", "--text"];
+    d.ok(&[&edit[..], &["Howdy", "-o", "out.gff"]].concat());
+    assert_eq!(
+        std::fs::read(d.path("out.gff")).unwrap(),
+        gff(["Howdy", "World"], "Hi")
+    );
+    assert_eq!(
+        std::fs::read(d.path("in.gff")).unwrap(),
+        gff(["Hello", "World"], "Hi")
+    );
+    assert!(
+        d.fails(&[&edit[..], &["Too long"]].concat())
+            .contains("exactly 5")
+    );
+    let missing = ["edit", "in.gff", "--id", "5", "--index", "2", "--text", "x"];
+    assert!(d.fails(&missing).contains("out of range"));
+    d.ok(&[&edit[..], &["Howdy"]].concat());
+    assert_eq!(
+        std::fs::read(d.path("in.gff")).unwrap(),
+        gff(["Howdy", "World"], "Hi")
+    );
+    assert_eq!(d.names(), ["in.gff", "out.gff"], "no temporary file left");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_through_a_symlink_keeps_the_link_and_the_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("symlink");
+    std::os::unix::fs::symlink("in.gff", d.path("link.gff")).unwrap();
+    let mode = std::fs::Permissions::from_mode(0o640);
+    std::fs::set_permissions(d.path("in.gff"), mode).unwrap();
+    d.ok(&[
+        "edit", "link.gff", "--kind", "MAS", "--id", "5", "--index", "0", "--text", "Jo",
+    ]);
+    assert!(d.path("link.gff").is_symlink());
+    assert_eq!(
+        std::fs::read(d.path("in.gff")).unwrap(),
+        gff(["Hello", "World"], "Jo")
+    );
+    let mode = d.path("in.gff").metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn export_translate_import() {
+    let d = Dir::new("batch");
+    d.ok(&["export", "in.gff", "--all", "-o", "s.json"]);
+    let mut table = d.table();
+    assert_eq!(table["schema_version"], 1);
+    assert_eq!(
+        table["strings"][1],
+        json!({
+            "kind": "GPL", "id": 5, "index": 1, "payload_offset": 14, "packed_len": 6,
+            "sub_type": table["strings"][1]["sub_type"], "original": "World", "replacement": null,
+        })
+    );
+    assert_eq!(table["strings"].as_array().unwrap().len(), 3);
+    // A table with translations in it is not overwritten.
+    let again = d.fails(&["export", "in.gff", "--all", "-o", "s.json"]);
+    assert!(again.contains("s.json"));
+
+    table["strings"][1]["replacement"] = json!("Monde");
+    table["strings"][2]["replacement"] = json!("Yo");
+    d.set_table(&table);
+    d.ok(&["import", "in.gff", "s.json", "--dry-run", "-o", "out.gff"]);
+    assert!(!d.path("out.gff").exists());
+    d.ok(&["import", "in.gff", "s.json", "-o", "out.gff"]);
+    assert_eq!(
+        std::fs::read(d.path("out.gff")).unwrap(),
+        gff(["Hello", "Monde"], "Yo")
+    );
+}
+
+#[test]
+fn a_bad_entry_stops_the_whole_import() {
+    let d = Dir::new("batch-bad");
+    d.ok(&["export", "in.gff", "--id", "5", "-o", "s.json"]);
+    let mut good = d.table();
+    assert_eq!(good["strings"].as_array().unwrap().len(), 2);
+    good["strings"][0]["replacement"] = json!("Howdy");
+    let import = ["import", "in.gff", "s.json", "-o", "out.gff"];
+    for (field, value, message) in [
+        ("replacement", json!("Too long"), "exactly 5"),
+        ("replacement", json!("Mond\u{e9}"), "non-7-bit"),
+        ("original", json!("Other"), "as it was exported"),
+        ("payload_offset", json!(2), "as it was exported"),
+        ("index", json!(9), "as it was exported"),
+        ("kind", json!("TEXT"), "not a script chunk"),
+        ("id", json!(6), "6"),
+        ("typo", json!(1), "typo"),
+    ] {
+        let mut table = good.clone();
+        table["strings"][1][field] = value;
+        d.set_table(&table);
+        let error = d.fails(&import);
+        assert!(error.contains(message), "{field}: {error}");
+    }
+    let mut twice = good.clone();
+    twice["strings"][1] = good["strings"][0].clone();
+    d.set_table(&twice);
+    assert!(d.fails(&import).contains("twice"));
+    let mut newer = good.clone();
+    newer["schema_version"] = json!(2);
+    d.set_table(&newer);
+    assert!(d.fails(&import).contains("schema_version 2"));
+    assert_eq!(d.names(), ["in.gff", "s.json"]);
+}
+
+#[test]
+fn every_shipped_string_survives_a_round_trip() {
+    let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.games");
+    for game in ["ds1", "ds2"] {
+        let Ok(bytes) = std::fs::read(games.join(game).join("GPLDATA.GFF")) else {
+            eprintln!("skipping {game}: no game files");
+            continue;
+        };
+        let gff = Gff::from_bytes(bytes.clone()).unwrap();
+        let chunks: Vec<_> = gff
+            .chunks()
+            .iter()
+            .filter(|c| matches!(&c.kind.0, b"GPL " | b"MAS "))
+            .map(|c| (c.kind, c.id))
+            .collect();
+        let (mut table, _) = export(&gff, &chunks).unwrap();
+        assert!(table.strings.len() > 10_000);
+        for entry in &mut table.strings {
+            entry.replacement = Some(entry.original.clone());
+        }
+        let (same, changed) = import(&gff, &table).unwrap();
+        assert!(same == bytes && changed == 0, "{game}");
+        // Change every packed string with an e, then change it back.
+        for entry in &mut table.strings {
+            if entry.sub_type != StringSubType::Compressed {
+                continue;
+            }
+            entry.replacement = Some(entry.original.replace('e', "3"));
+        }
+        let (new, changed) = import(&gff, &table).unwrap();
+        assert!(changed > 1000 && new.len() == bytes.len());
+        let (mut back, _) = export(&Gff::from_bytes(new.clone()).unwrap(), &chunks).unwrap();
+        for (entry, old) in back.strings.iter_mut().zip(&table.strings) {
+            entry.replacement = Some(old.original.clone());
+        }
+        let (restored, _) = import(&Gff::from_bytes(new).unwrap(), &back).unwrap();
+        assert!(restored == bytes, "{game}");
+    }
+}

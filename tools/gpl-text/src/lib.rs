@@ -12,9 +12,16 @@
 //! rules, and splices the repacked payload in place. Length
 //! changes are refused by design; a length-changing edit is a
 //! gpl-asm job (see `docs/reference/detour-repairs.md`), not a string edit.
+//!
+//! [`batch`] adds the JSON export/import used for translations.
 
-use gpl_disasm::{StringSubType, parse_string_operand_spans};
+use gpl_disasm::{StringSubType, darksun_tools_codec, disassemble, parse_string_operand_spans};
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::Path;
 use thiserror::Error;
+
+pub mod batch;
 
 #[derive(Debug, Error)]
 pub enum TextEditError {
@@ -38,8 +45,10 @@ pub enum TextEditError {
         index: usize,
         sub_type: StringSubType,
     },
-    #[error("chunk is not aligned ({unaligned_reason}); string spans need aligned instructions")]
-    Unaligned { unaligned_reason: String },
+    #[error("string {index} is edited twice")]
+    EditedTwice { index: usize },
+    #[error("the edited chunk does not read back as intended; nothing was changed")]
+    VerifyFailed,
     #[error(
         "string {index}: the uncompressed (0x02) form is not editable -- the original engine's kind-2 reader cannot terminate (it shifts instead of rotating; gpl-vm.md), so no repacked payload could decode back as the replacement text. Support decision is opends #54"
     )]
@@ -63,11 +72,9 @@ pub struct StringSpan {
 
 /// Collect the string spans of a chunk. Uses gpl-disasm's span
 /// walker, which reports each string operand's payload offset and
-/// packed length for aligned instructions; best-effort instructions
-/// (menus and other custom handlers) make the chunk's spans
-/// incomplete, so the walk refuses them rather than mislocating
-/// edits.
-pub fn collect_spans(chunk: &[u8]) -> Result<(Vec<StringSpan>, Option<String>), TextEditError> {
+/// packed length up to the first best-effort instruction. If there
+/// is one, the second value says where, and the list is incomplete.
+pub fn collect_spans(chunk: &[u8]) -> (Vec<StringSpan>, Option<String>) {
     let (spans, warning) = parse_string_operand_spans(chunk);
     let spans = spans
         .into_iter()
@@ -81,7 +88,7 @@ pub fn collect_spans(chunk: &[u8]) -> Result<(Vec<StringSpan>, Option<String>), 
             },
         )
         .collect();
-    Ok((spans, warning))
+    (spans, warning)
 }
 
 /// Validate a replacement against the fixed-length rules. Returns
@@ -104,131 +111,165 @@ pub fn validate_replacement(
             sub_type: span.sub_type,
         });
     }
-    let chars: Vec<char> = replacement.chars().collect();
-    if span.sub_type == StringSubType::Compressed {
-        let non_ascii: Vec<char> = chars.iter().copied().filter(|c| *c > '\x7f').collect();
-        if let Some(bad) = non_ascii.first().copied() {
-            return Err(TextEditError::NonSevenBit {
-                index: span.index,
-                chars: vec![bad],
-            });
-        }
-        if chars.contains(&'\x03') {
-            return Err(TextEditError::TerminatorChar { index: span.index });
-        }
-    }
-    if chars.len() != span.text.chars().count() {
-        return Err(TextEditError::LengthMismatch {
+    let expected = span.text.chars().count();
+    let got = replacement.chars().count();
+    if let Some(bad) = replacement.chars().find(|c| !c.is_ascii()) {
+        return Err(TextEditError::NonSevenBit {
             index: span.index,
-            expected: span.text.chars().count(),
-            packed_len: span.packed_len,
-            got: chars.len(),
+            chars: vec![bad],
         });
     }
-    Ok(repack(span, replacement))
-}
-
-/// Repack the replacement payload. The compressed form packs chars
-/// plus the 0x03 terminator into exactly `packed_len` bytes. (The
-/// uncompressed form was repacked with a rotate-right encoding
-/// until 0.1.1; it is refused now -- the engine's kind-2 form
-/// cannot terminate, opends #59.)
-fn repack(span: &StringSpan, replacement: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(span.packed_len);
-    match span.sub_type {
-        StringSubType::Uncompressed => {
-            // Unreachable: validate_replacement refuses the form
-            // before repack runs (opends #59).
-            unreachable!("uncompressed spans are refused by validate_replacement")
-        }
-        _ => {
-            // The same packer gpl-asm uses for corpus round trips.
-            let mut buffer: u32 = 0;
-            let mut bits: u32 = 0;
-            let push7 = |out: &mut Vec<u8>, buffer: &mut u32, bits: &mut u32, v: u8| {
-                *buffer = (*buffer << 7) | (v as u32 & 0x7F);
-                *bits += 7;
-                while *bits >= 8 {
-                    *bits -= 8;
-                    out.push(((*buffer >> *bits) & 0xFF) as u8);
-                    *buffer &= (1u32 << *bits) - 1;
-                }
-            };
-            for c in replacement.chars() {
-                push7(&mut out, &mut buffer, &mut bits, c as u8);
-            }
-            push7(&mut out, &mut buffer, &mut bits, 0x03);
-            if bits > 0 {
-                out.push(((buffer << (8 - bits)) & 0xFF) as u8);
-            }
-        }
+    if replacement.contains('\x03') {
+        return Err(TextEditError::TerminatorChar { index: span.index });
     }
-    out
+    if got != expected {
+        return Err(TextEditError::LengthMismatch {
+            index: span.index,
+            expected,
+            packed_len: span.packed_len,
+            got,
+        });
+    }
+    let packed = darksun_tools_codec::pack(replacement).ok_or(TextEditError::VerifyFailed)?;
+    if packed.len() != span.packed_len {
+        return Err(TextEditError::VerifyFailed);
+    }
+    Ok(packed)
 }
 
-/// Apply a validated replacement: splice the packed bytes into the
-/// chunk and return the patched chunk. Callers re-verify the
-/// result (disassemble + compare) before writing.
-pub fn apply(chunk: &[u8], span: &StringSpan, replacement_bytes: &[u8]) -> Vec<u8> {
+/// Replace strings of a chunk, given as (index, text), all or none.
+/// The result is disassembled again: every instruction must be where
+/// it was, and every string must read as intended.
+pub fn replace_strings(chunk: &[u8], edits: &[(usize, &str)]) -> Result<Vec<u8>, TextEditError> {
+    let (mut spans, _) = collect_spans(chunk);
+    let count = spans.len();
     let mut out = chunk.to_vec();
-    out[span.payload_offset..span.payload_offset + span.packed_len]
-        .copy_from_slice(replacement_bytes);
-    out
+    let mut texts = BTreeMap::new();
+    for &(index, text) in edits {
+        let span = spans
+            .get(index)
+            .ok_or(TextEditError::IndexOutOfRange { index, count })?;
+        let packed = validate_replacement(span, text)?;
+        if texts.insert(index, text).is_some() {
+            return Err(TextEditError::EditedTwice { index });
+        }
+        out.get_mut(span.payload_offset..span.payload_offset + span.packed_len)
+            .ok_or(TextEditError::VerifyFailed)?
+            .copy_from_slice(&packed);
+    }
+    for (index, text) in texts {
+        spans[index].text = text.to_string();
+    }
+    let layout = |bytes: &[u8]| -> Vec<(usize, usize, u8, bool)> {
+        disassemble(bytes)
+            .instructions
+            .iter()
+            .map(|i| (i.offset, i.length, i.opcode, i.best_effort))
+            .collect()
+    };
+    if collect_spans(&out).0 != spans || layout(&out) != layout(chunk) {
+        return Err(TextEditError::VerifyFailed);
+    }
+    Ok(out)
+}
+
+/// Write `bytes` to `path` through a temporary file beside it, so an
+/// interrupted write leaves the old file whole. A symlink's target is
+/// replaced, not the link, and the file keeps its permissions.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = target
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(format!(".{}.tmp", std::process::id()));
+    let temp = target.with_file_name(temp_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.sync_all()?;
+        std::fs::rename(&temp, &target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpl_disasm::disassemble;
 
-    /// A synthetic chunk: `gpl print string 115, "Hi"` packed.
+    /// `gpl print string 115, TEXT` then `gpl endif`.
     fn synth_chunk(text: &str) -> Vec<u8> {
-        let mut chunk = vec![0x4F];
-        chunk.push(0x8F);
-        chunk.push(115);
-        let mut buffer: u32 = 0;
-        let mut bits: u32 = 0;
-        let put = |chunk: &mut Vec<u8>, buffer: &mut u32, bits: &mut u32, v: u8| {
-            *buffer = (*buffer << 7) | (v as u32 & 0x7F);
-            *bits += 7;
-            while *bits >= 8 {
-                *bits -= 8;
-                chunk.push(((*buffer >> *bits) & 0xFF) as u8);
-                *buffer &= (1 << *bits) - 1;
-            }
-        };
-        chunk.push(0x92);
-        chunk.push(0x05);
-        for c in text.bytes() {
-            put(&mut chunk, &mut buffer, &mut bits, c);
-        }
-        put(&mut chunk, &mut buffer, &mut bits, 0x03);
-        if bits > 0 {
-            chunk.push(((buffer << (8 - bits)) & 0xFF) as u8);
-        }
+        let mut chunk = vec![0x4F, 0x8F, 115, 0x92, 0x05];
+        chunk.extend(darksun_tools_codec::pack(text).unwrap());
         chunk.push(0x67);
         chunk
+    }
+
+    fn spans(chunk: &[u8]) -> Vec<StringSpan> {
+        let (spans, warning) = collect_spans(chunk);
+        assert_eq!(warning, None);
+        spans
     }
 
     #[test]
     fn collect_and_edit_round_trip() {
         let chunk = synth_chunk("Hi");
-        let (spans, _warn) = collect_spans(&chunk).expect("spans");
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].text, "Hi");
+        assert_eq!(spans(&chunk)[0].text, "Hi");
+        let patched = replace_strings(&chunk, &[(0, "Jo")]).unwrap();
+        assert_eq!(patched, synth_chunk("Jo"));
+    }
 
-        let replacement = validate_replacement(&spans[0], "Jo").expect("validate");
-        let patched = apply(&chunk, &spans[0], &replacement);
-        let (spans2, _warn) = collect_spans(&patched).expect("spans after");
-        assert_eq!(spans2[0].text, "Jo");
-        // Same length by construction: the chunk size never moves.
-        assert_eq!(patched.len(), chunk.len());
+    #[test]
+    fn a_string_before_the_last_operand_is_edited_in_place() {
+        // The string is operand 0, a number follows it.
+        let build = |a: &str, b: &str| {
+            let mut chunk = vec![0x4F, 0x92, 0x05];
+            chunk.extend(darksun_tools_codec::pack(a).unwrap());
+            chunk.extend([0x00, 0x07]);
+            chunk.extend(synth_chunk(b));
+            chunk
+        };
+        let chunk = build("Hello", "seven77");
+        let patched = replace_strings(&chunk, &[(1, "SEVEN88"), (0, "Howdy")]).unwrap();
+        assert_eq!(patched, build("Howdy", "SEVEN88"));
+    }
+
+    #[test]
+    fn edits_are_all_or_none() {
+        let chunk = synth_chunk("Hi");
+        let err = replace_strings(&chunk, &[(0, "Jo"), (1, "Jo")]).unwrap_err();
+        assert!(matches!(
+            err,
+            TextEditError::IndexOutOfRange { index: 1, count: 1 }
+        ));
+        let err = replace_strings(&chunk, &[(0, "Jo"), (0, "Al")]).unwrap_err();
+        assert!(matches!(err, TextEditError::EditedTwice { index: 0 }));
+    }
+
+    #[test]
+    fn a_span_that_does_not_fit_the_packing_is_refused() {
+        let mut span = spans(&synth_chunk("Hi")).remove(0);
+        span.packed_len += 1;
+        assert!(matches!(
+            validate_replacement(&span, "Jo"),
+            Err(TextEditError::VerifyFailed)
+        ));
     }
 
     #[test]
     fn length_change_is_refused() {
         let chunk = synth_chunk("Hi");
-        let (spans, _warn) = collect_spans(&chunk).unwrap();
+        let spans = spans(&chunk);
         let err = validate_replacement(&spans[0], "Too long").unwrap_err();
         assert!(matches!(
             err,
@@ -243,7 +284,7 @@ mod tests {
     #[test]
     fn eight_bit_replacement_is_refused() {
         let chunk = synth_chunk("Hi");
-        let (spans, _warn) = collect_spans(&chunk).unwrap();
+        let spans = spans(&chunk);
         let err = validate_replacement(&spans[0], "Hé").unwrap_err();
         assert!(matches!(err, TextEditError::NonSevenBit { .. }));
     }
@@ -251,20 +292,8 @@ mod tests {
     #[test]
     fn terminator_character_is_refused() {
         let chunk = synth_chunk("Hi");
-        let (spans, _warn) = collect_spans(&chunk).unwrap();
+        let spans = spans(&chunk);
         let err = validate_replacement(&spans[0], "\u{3}i").unwrap_err();
         assert!(matches!(err, TextEditError::TerminatorChar { .. }));
-    }
-
-    #[test]
-    fn disassembler_reads_the_patched_chunk() {
-        let chunk = synth_chunk("Hi");
-        let (spans, _warn) = collect_spans(&chunk).unwrap();
-        let replacement = validate_replacement(&spans[0], "Jo").unwrap();
-        let patched = apply(&chunk, &spans[0], &replacement);
-        let result = disassemble(&patched);
-        assert!(result.aligned);
-        let rendered = format!("{}", result.instructions[0]);
-        assert!(rendered.contains("\"Jo\""), "{rendered}");
     }
 }

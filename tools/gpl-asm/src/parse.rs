@@ -74,6 +74,8 @@ pub enum ParseError {
         "line {line}: %search-tail conflicts with a `; raw_tail=...` trailer on the same instruction"
     )]
     DuplicateSearchTail { line: usize },
+    #[error("line {line}: %search-tail has no instruction after it")]
+    DanglingSearchTail { line: usize },
     #[error("line {line}: parameterised %define needs `<name>(<args>) <body>`")]
     BadParamMacroSyntax { line: usize },
     #[error("line {line}: parameterised %define {name:?}: parameter {param:?} appears twice")]
@@ -131,6 +133,7 @@ pub fn error_line(err: &ParseError) -> usize {
         | ParseError::DuplicateDefine { line, .. }
         | ParseError::BadSearchTailSyntax { line }
         | ParseError::DuplicateSearchTail { line }
+        | ParseError::DanglingSearchTail { line }
         | ParseError::BadParamMacroSyntax { line }
         | ParseError::DuplicateMacroParam { line, .. }
         | ParseError::MacroParamCount { line, .. }
@@ -185,6 +188,7 @@ pub fn error_span(err: &ParseError, source: &str) -> (usize, usize) {
         | ParseError::DuplicateDefine { .. }
         | ParseError::BadSearchTailSyntax { .. }
         | ParseError::DuplicateSearchTail { .. }
+        | ParseError::DanglingSearchTail { .. }
         | ParseError::BadParamMacroSyntax { .. }
         | ParseError::DuplicateMacroParam { .. }
         | ParseError::MacroParamCount { .. }
@@ -312,21 +316,23 @@ fn apply_defines(
         return Ok(line.to_string());
     }
     let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
+    // Bytes, because the walk is bytewise: every split point is
+    // ASCII, so the result is valid UTF-8 again.
+    let mut out: Vec<u8> = Vec::with_capacity(line.len());
     let mut i = 0usize;
     let mut in_string = false;
     let mut in_trailer = false;
     while i < bytes.len() {
         let b = bytes[i];
         if in_trailer {
-            out.push(b as char);
+            out.push(b);
             i += 1;
             continue;
         }
         if in_string {
-            out.push(b as char);
+            out.push(b);
             if b == b'\\' && i + 1 < bytes.len() {
-                out.push(bytes[i + 1] as char);
+                out.push(bytes[i + 1]);
                 i += 2;
                 continue;
             }
@@ -338,7 +344,7 @@ fn apply_defines(
         }
         if b == b'"' {
             in_string = true;
-            out.push('"');
+            out.push(b'"');
             i += 1;
             continue;
         }
@@ -350,7 +356,7 @@ fn apply_defines(
             && bytes[i + 3] == b' '
         {
             in_trailer = true;
-            out.push_str("  ; ");
+            out.extend_from_slice("  ; ".as_bytes());
             i += 4;
             continue;
         }
@@ -374,7 +380,7 @@ fn apply_defines(
                         // Unterminated `(`: leave the
                         // token untouched and let the
                         // downstream parser complain.
-                        out.push_str(token);
+                        out.extend_from_slice(token.as_bytes());
                         continue;
                     }
                 };
@@ -406,21 +412,21 @@ fn apply_defines(
                 // re-definition).
                 let expanded =
                     apply_defines(&macro_def.body, &local_defines, &HashMap::new(), line_no)?;
-                out.push_str(&expanded);
+                out.extend_from_slice(expanded.as_bytes());
                 i += args_consumed;
                 continue;
             }
             if let Some(replacement) = defines.get(token) {
-                out.push_str(replacement);
+                out.extend_from_slice(replacement.as_bytes());
             } else {
-                out.push_str(token);
+                out.extend_from_slice(token.as_bytes());
             }
             continue;
         }
-        out.push(b as char);
+        out.push(b);
         i += 1;
     }
-    Ok(out)
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Parse the parenthesised argument list of a parameterised
@@ -434,17 +440,18 @@ fn split_macro_call_args(s: &str) -> Option<(Vec<String>, usize)> {
     if bytes.is_empty() || bytes[0] != b'(' {
         return None;
     }
+    let text = |raw: &[u8]| String::from_utf8_lossy(raw).trim().to_string();
     let mut depth = 0i32;
     let mut in_string = false;
     let mut args: Vec<String> = Vec::new();
-    let mut current = String::new();
+    let mut current: Vec<u8> = Vec::new();
     let mut i = 0usize;
     while i < bytes.len() {
         let b = bytes[i];
         if in_string {
-            current.push(b as char);
+            current.push(b);
             if b == b'\\' && i + 1 < bytes.len() {
-                current.push(bytes[i + 1] as char);
+                current.push(bytes[i + 1]);
                 i += 2;
                 continue;
             }
@@ -457,31 +464,31 @@ fn split_macro_call_args(s: &str) -> Option<(Vec<String>, usize)> {
         match b {
             b'"' => {
                 in_string = true;
-                current.push('"');
+                current.push(b'"');
             }
             b'(' => {
                 depth += 1;
                 if depth > 1 {
-                    current.push('(');
+                    current.push(b'(');
                 }
             }
             b')' => {
                 depth -= 1;
                 if depth == 0 {
-                    let trimmed = current.trim().to_string();
+                    let trimmed = text(&current);
                     if !(trimmed.is_empty() && args.is_empty()) {
                         args.push(trimmed);
                     }
                     return Some((args, i + 1));
                 } else {
-                    current.push(')');
+                    current.push(b')');
                 }
             }
             b',' if depth == 1 => {
-                args.push(current.trim().to_string());
+                args.push(text(&current));
                 current.clear();
             }
-            _ => current.push(b as char),
+            _ => current.push(b),
         }
         i += 1;
     }
@@ -520,11 +527,7 @@ fn parse_hex_byte(s: &str) -> Option<u8> {
 /// top-level source; their content is inserted at the
 /// `@include` site and the post-expansion buffer is what the
 /// instruction-parsing stage sees.
-fn preprocess(input: &str) -> Result<Preprocessed> {
-    preprocess_with_root(input, std::path::Path::new("."))
-}
-
-fn preprocess_with_root(input: &str, include_root: &std::path::Path) -> Result<Preprocessed> {
+fn preprocess(input: &str, include_root: &std::path::Path) -> Result<Preprocessed> {
     let mut defines: HashMap<String, String> = HashMap::new();
     let mut macros: HashMap<String, ParamMacro> = HashMap::new();
     let mut search_tail_attachments: HashMap<usize, Vec<u8>> = HashMap::new();
@@ -544,6 +547,11 @@ fn preprocess_with_root(input: &str, include_root: &std::path::Path) -> Result<P
         &mut visited,
         /* depth */ 0,
     )?;
+    if pending_tail.is_some() {
+        return Err(ParseError::DanglingSearchTail {
+            line: input.lines().count(),
+        });
+    }
 
     Ok(Preprocessed {
         text: out_lines.join("\n"),
@@ -722,6 +730,13 @@ fn preprocess_recursive(
             continue;
         }
 
+        // A comment line is copied as it is: a macro name in prose
+        // is not a call.
+        if trimmed.starts_with(';') {
+            out_lines.push(raw_line.to_string());
+            continue;
+        }
+
         // Non-directive line. Apply `%define` substitution and
         // see whether this is the instruction line that the
         // pending `%search-tail` attaches to.
@@ -730,14 +745,20 @@ fn preprocess_recursive(
         let is_instruction = !stripped.is_empty()
             && !stripped.starts_with(';')
             && !stripped.ends_with(':')
-            && stripped.len() >= 4
-            && usize::from_str_radix(&stripped[0..4.min(stripped.len())], 16).is_ok();
+            && leading_offset(stripped).is_some();
         if is_instruction && let Some(bytes) = pending_tail.take() {
-            search_tail_attachments.insert(line_no, bytes);
+            // Keyed by line in the expanded text, which is what the
+            // instruction pass counts; `line_no` is this file's own.
+            search_tail_attachments.insert(out_lines.len() + 1, bytes);
         }
         out_lines.push(substituted);
     }
     Ok(())
+}
+
+/// The 4-hex-digit offset an instruction line starts with.
+fn leading_offset(line: &str) -> Option<usize> {
+    usize::from_str_radix(line.get(..4)?, 16).ok()
 }
 
 fn parse_quoted_include_path(s: &str) -> Option<String> {
@@ -745,21 +766,14 @@ fn parse_quoted_include_path(s: &str) -> Option<String> {
     if !trimmed.starts_with('"') {
         return None;
     }
-    let bytes = trimmed.as_bytes();
-    let mut i = 1usize;
     let mut out = String::new();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' && i + 1 < bytes.len() {
-            out.push(bytes[i + 1] as char);
-            i += 2;
-            continue;
+    let mut chars = trimmed.chars().skip(1);
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            _ => out.push(c),
         }
-        if b == b'"' {
-            return Some(out);
-        }
-        out.push(b as char);
-        i += 1;
     }
     None
 }
@@ -781,8 +795,17 @@ fn parse_quoted_include_path(s: &str) -> Option<String> {
 ///    Lines with a `; raw_tail=HEX` trailer or a preceding
 ///    `%search-tail` directive set the parsed Instruction's
 ///    `raw_tail` field.
+///
+/// A relative `@include` is looked up from the current directory;
+/// use [`parse_with_root`] for a listing that was read from a file.
 pub fn parse(input: &str) -> Result<DisasmResult> {
-    parse_with(input, 0)
+    parse_with_root(input, std::path::Path::new("."))
+}
+
+/// [`parse`], with relative `@include` paths looked up from
+/// `include_root` (the folder of the listing's own file).
+pub fn parse_with_root(input: &str, include_root: &std::path::Path) -> Result<DisasmResult> {
+    parse_with(input, 0, include_root)
 }
 
 /// Detour assembly mode (docs/reference/detour-repairs.md section 3; issue
@@ -796,11 +819,15 @@ pub fn parse(input: &str) -> Result<DisasmResult> {
 /// produce the same bytes. A rebased label landing past 0x7FFF hits
 /// the encoder's `Immediate14OutOfRange` (the 15-bit JUMP reach).
 pub fn assemble_movable(source: &str, base: usize) -> Result<DisasmResult> {
-    parse_with(source, base)
+    parse_with(source, base, std::path::Path::new("."))
 }
 
-fn parse_with(input: &str, label_base: usize) -> Result<DisasmResult> {
-    let processed = preprocess(input)?;
+fn parse_with(
+    input: &str,
+    label_base: usize,
+    include_root: &std::path::Path,
+) -> Result<DisasmResult> {
+    let processed = preprocess(input, include_root)?;
     let labels = collect_labels_with_base(&processed.text, label_base);
     let mut instructions: Vec<Instruction> = Vec::new();
     let mut total_bytes = 0usize;
@@ -827,10 +854,8 @@ fn parse_with(input: &str, label_base: usize) -> Result<DisasmResult> {
                 return Err(ParseError::DuplicateSearchTail { line: line_no });
             }
             instr.raw_tail = Some(tail.clone());
-            // Recompute length now that the tail is attached.
-            instr.length =
-                instruction_length(instr.opcode, &instr.params, instr.raw_tail.as_deref());
         }
+        instr.length = instruction_length(&instr);
         total_bytes += instr.length;
         instructions.push(instr);
     }
@@ -900,9 +925,7 @@ fn collect_labels_with_base(input: &str, base: usize) -> HashMap<String, usize> 
                 pending_label = Some(name);
                 continue;
             }
-            if line.len() >= 4
-                && let Ok(offset) = usize::from_str_radix(&line[0..4], 16)
-            {
+            if let Some(offset) = leading_offset(line) {
                 out.insert(name, offset + base);
             }
         }
@@ -964,24 +987,26 @@ fn parse_instruction_line(
     if line.len() < 10 {
         return Err(ParseError::MissingOffset { line: line_no });
     }
-    let offset_str = &line[0..4];
-    let offset = usize::from_str_radix(offset_str, 16).map_err(|_| ParseError::BadOffset {
+    // `get` rather than slicing: a multi-byte character can straddle
+    // any of these columns.
+    let field = |from: usize, to: usize| line.get(from..to).unwrap_or("not ASCII");
+    let offset = leading_offset(line).ok_or_else(|| ParseError::BadOffset {
         line: line_no,
-        got: offset_str.to_string(),
+        got: line.chars().take(4).collect(),
     })?;
-    if &line[4..6] != "  " {
+    if field(4, 6) != "  " {
         return Err(ParseError::MissingOffset { line: line_no });
     }
-    let opcode_str = &line[6..8];
-    let opcode = u8::from_str_radix(opcode_str, 16).map_err(|_| ParseError::BadOpcode {
+    let opcode = u8::from_str_radix(field(6, 8), 16).map_err(|_| ParseError::BadOpcode {
         line: line_no,
-        got: opcode_str.to_string(),
+        got: line.chars().skip(6).take(2).collect(),
     })?;
-    if &line[8..10] != "  " {
+    if field(8, 10) != "  " {
         return Err(ParseError::MissingOpcode { line: line_no });
     }
 
-    // The mnemonic + params area is the rest of the line.
+    // The mnemonic + params area is the rest of the line (column 10
+    // is a boundary: the bytes before it are spaces).
     let rest = &line[10..];
     // Strip the comment trailer (best-effort / string-run /
     // raw_tail). GPL strings can contain `;` but our string
@@ -990,51 +1015,17 @@ fn parse_instruction_line(
     // quoted regions.
     let (params_area, trailer) = split_trailer(rest);
     let raw_tail = trailer.and_then(parse_raw_tail_trailer);
-
-    // Now parse the mnemonic + params area. The mnemonic is left-
-    // padded to 22 chars. The rest may begin with two-space
-    // separator before params.
-    if params_area.len() < 22 {
-        // Some short mnemonics may have trailing spaces; the line
-        // could be shorter if there are no params. Just take the
-        // whole rest as mnemonic, no params.
-        let _mnemonic = params_area.trim_end();
-        return Ok(Instruction {
-            offset,
-            length: instruction_length(opcode, &[], raw_tail.as_deref()),
-            opcode,
-            mnemonic: opcode_name(opcode).map(Cow::Borrowed),
-            params: vec![],
-            best_effort: false,
-            string_run: None,
-            raw_tail,
-            request_name: None,
-        });
-    }
-    // The format string `{:<22}` left-pads to 22 chars. Mnemonic
-    // is `params_area[..22].trim_end()`. After char 22, params
-    // start (if any).
-    let _mnemonic = params_area[..22].trim_end();
-    let params_str = if params_area.len() > 22 {
-        &params_area[22..]
-    } else {
-        ""
-    };
-
-    // The first param is preceded by `"  "` (two spaces) per the
-    // Display impl: `for (i, param) in params.iter().enumerate()
-    // { write!(f, "{}", if i == 0 { "  " } else { ", " })?; }`.
-    let params_str = params_str.trim_start();
-
+    let params_str = split_mnemonic(params_area);
     let params = if params_str.is_empty() {
         vec![]
     } else {
-        parse_params(params_str, opcode, line_no, labels)?
+        parse_params(params_str, line_no, labels)?
     };
+    check_param_count(opcode, params.len(), line_no)?;
 
     Ok(Instruction {
         offset,
-        length: instruction_length(opcode, &params, raw_tail.as_deref()),
+        length: 0, // set by the caller, once any %search-tail is attached
         opcode,
         mnemonic: opcode_name(opcode).map(Cow::Borrowed),
         params,
@@ -1043,6 +1034,21 @@ fn parse_instruction_line(
         raw_tail,
         request_name: None,
     })
+}
+
+/// The params part of `MNEMONIC  PARAMS`. The renderer pads the
+/// mnemonic to 22 columns and adds two spaces, so the first double
+/// space ends it at any width, including in a hand-written line
+/// without padding. A mnemonic itself has only single spaces.
+fn split_mnemonic(area: &str) -> &str {
+    if let Some(end) = area.find("  ") {
+        return area[end..].trim();
+    }
+    // One space before params that start right at the old column.
+    match area.split_at_checked(22) {
+        Some((mnemonic, params)) if mnemonic.ends_with(' ') => params.trim(),
+        _ => "",
+    }
 }
 
 /// Parse a `; raw_tail=HEX` trailer's hex payload into bytes.
@@ -1093,165 +1099,45 @@ fn split_trailer(rest: &str) -> (&str, Option<&str>) {
     (rest, None)
 }
 
-/// Recompute an instruction's `length` from the encoded form.
-/// We can't borrow `gpl_asm::encode_instruction` here without a
-/// circular dependency, so we estimate: 1 byte for opcode + sum
-/// of each Expression's byte width.
-fn instruction_length(opcode: u8, params: &[Vec<Expression>], raw_tail: Option<&[u8]>) -> usize {
-    let mut len = 1usize;
-    let spec = if (opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-        PARAM_COUNTS[opcode as usize]
-    } else {
-        ParamSpec::None
-    };
-    match spec {
-        // gpl_search: the encoder writes params[0] then raw_tail
-        // verbatim; any params beyond [0] (conditional trailing
-        // expressions) are byte-for-byte inside raw_tail already,
-        // so counting them here double-counts.
-        ParamSpec::Search => {
-            if let Some(p) = params.first() {
-                for tok in p {
-                    len += expression_byte_len(tok);
-                }
-            }
-        }
-        // For LoadVar no adjustment is needed: the datatype /
-        // dispatch byte the encoder writes is the same byte
-        // expression_byte_len already counts on the
-        // Variable/ComplexAccess token.
-        _ => {
-            for p in params {
-                for tok in p {
-                    len += expression_byte_len(tok);
-                }
-            }
-        }
-    }
-    if let ParamSpec::Menu = spec {
-        len += 1; // 0x4A terminator
-    }
-    // gpl_setrecord: the access_complex body is read raw after the
-    // opcode with NO leading dispatch byte (encoder lib.rs,
-    // SetRecord arm), but expression_byte_len charges one for the
-    // ComplexAccess token. Uncount it.
-    if let ParamSpec::SetRecord = spec
-        && matches!(
-            params.first().and_then(|p| p.first()),
-            Some(Expression::ComplexAccess { .. })
-        )
-    {
-        len -= 1;
-    }
-    if let Some(tail) = raw_tail {
-        len += tail.len();
-    }
-    len
+/// An instruction's encoded length. For one the encoder refuses (the
+/// error surfaces when the program is encoded) it is the length of
+/// the part before the refusal.
+fn instruction_length(instr: &Instruction) -> usize {
+    let mut buf = Vec::new();
+    let _ = crate::encode_instruction(&mut buf, instr);
+    buf.len()
 }
 
-/// Byte length of one Expression token's encoded form.
-fn expression_byte_len(expr: &Expression) -> usize {
-    match expr {
-        Expression::Immediate14 { .. } => 2,
-        Expression::ImmediateByte { .. } => 2,
-        Expression::ImmediateBigNum { .. } => 5,
-        Expression::ImmediateName { .. } => 3,
-        Expression::ImmediateString { sub_type, value } => match sub_type {
-            StringSubType::Introduce | StringSubType::Uncompressed => 2,
-            StringSubType::Compressed => {
-                // marker (1) + STRING_COMPRESSED (1) +
-                // ceil(((chars + 1) * 7) / 8) bytes for the
-                // bitstream. Counted in bytes (== chars for the
-                // ASCII-only payload pack_compressed_string
-                // accepts; it refuses anything else).
-                let bits = (value.len() + 1) * 7;
-                1 + 1 + bits.div_ceil(8)
-            }
-        },
-        Expression::Variable { extended, .. } => 1 + if *extended { 2 } else { 1 },
-        Expression::BinaryOp { .. } => 1,
-        Expression::OpenParen | Expression::CloseParen => 1,
-        Expression::RetVal {
-            inner_opcode,
-            inner_params,
-            inner_raw_tail,
-            ..
-        } => {
-            let mut n = 2; // 0x8C + inner_opcode
-            // Mirror the encoder's RetVal dispatch (lib.rs): a
-            // Search inner opcode encodes only inner_params[0] then
-            // appends inner_raw_tail verbatim; every other spec
-            // encodes all inner_params and never writes a tail.
-            // Counting all params + tail unconditionally miscounts
-            // total_bytes on chunks with nested gpl_search.
-            let spec = if (*inner_opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-                PARAM_COUNTS[*inner_opcode as usize]
-            } else {
-                ParamSpec::Custom
-            };
-            if let ParamSpec::Search = spec {
-                if let Some(p) = inner_params.first() {
-                    for tok in p {
-                        n += expression_byte_len(tok);
-                    }
-                }
-                if let Some(tail) = inner_raw_tail {
-                    n += tail.len();
-                }
-            } else {
-                for p in inner_params {
-                    for tok in p {
-                        n += expression_byte_len(tok);
-                    }
-                }
-            }
-            n
-        }
-        Expression::ComplexAccess { elements, .. } => 1 + 2 + 1 + elements.len(),
-        Expression::AccmError => 1,
-        Expression::ImmediWordUnimplemented => 1,
-        Expression::Unknown { .. } => 1,
-    }
-}
-
-/// Parse the params region of an instruction line for an opcode
-/// of known `opcode`. Splits on commas at the top level (not
-/// inside parens, quotes, or brackets) then parses each part as
-/// a single param (a sequence of Expression tokens).
+/// Parse the params region of an instruction line. Splits on
+/// commas at the top level (not inside parens, quotes, or brackets)
+/// then parses each part as a single param (a sequence of
+/// Expression tokens).
 fn parse_params(
     s: &str,
-    opcode: u8,
     line_no: usize,
     labels: &HashMap<String, usize>,
 ) -> Result<Vec<Vec<Expression>>> {
-    let parts = split_top_level_commas(s);
-    let mut params: Vec<Vec<Expression>> = Vec::with_capacity(parts.len());
-    for part in parts {
-        let tokens = parse_param_tokens(part.trim(), line_no, labels)?;
-        params.push(tokens);
-    }
+    split_top_level_commas(s)
+        .into_iter()
+        .map(|part| parse_param_tokens(part.trim(), line_no, labels))
+        .collect()
+}
 
-    let spec = if (opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-        PARAM_COUNTS[opcode as usize]
-    } else {
-        ParamSpec::None
-    };
-    match spec {
-        ParamSpec::Fixed(n) if params.len() != n as usize => {
-            return Err(ParseError::ParamCount {
-                line: line_no,
-                opcode,
-                expected: n.to_string(),
-                found: params.len(),
-            });
-        }
-        ParamSpec::Search => {
-            // Search needs the caller to also have parsed a
-            // `; raw_tail=HEX` trailer (gpl-disasm v0.4.6+).
-            // We can't verify that here without re-plumbing,
-            // so we accept any number of params; the encoder
-            // will surface a clear error if raw_tail is None.
-        }
+/// Refuse a param count the opcode cannot have, so a param lost to a
+/// typo is an error rather than a shorter instruction.
+fn check_param_count(opcode: u8, found: usize, line_no: usize) -> Result<()> {
+    if opcode > MAX_KNOWN_OPCODE {
+        return Ok(()); // the encoder refuses the opcode itself
+    }
+    let (ok, expected) = match PARAM_COUNTS[opcode as usize] {
+        ParamSpec::None => (found == 0, "0".to_string()),
+        ParamSpec::Fixed(n) => (found == n as usize, n.to_string()),
+        ParamSpec::Log => (found == 1, "1".to_string()),
+        ParamSpec::LoadVar | ParamSpec::SetRecord => (found == 2, "2".to_string()),
+        ParamSpec::Menu => (found % 3 == 1, "a title plus 3 per item".to_string()),
+        // The bytes after param 0 live in raw_tail, which the encoder
+        // requires; the listing shows some of them as extra params.
+        ParamSpec::Search => (found >= 1, "at least 1".to_string()),
         ParamSpec::Custom => {
             return Err(ParseError::UnsupportedOpcode {
                 line: line_no,
@@ -1260,9 +1146,16 @@ fn parse_params(
                 reason: "Custom-shape opcodes are not modelled (no decoder case to invert)",
             });
         }
-        _ => {}
+    };
+    if ok {
+        return Ok(());
     }
-    Ok(params)
+    Err(ParseError::ParamCount {
+        line: line_no,
+        opcode,
+        expected,
+        found,
+    })
 }
 
 /// Split `s` on `", "` at the top level (not inside parens,
@@ -1506,7 +1399,7 @@ fn parse_compressed_string(s: &str, line_no: usize) -> Result<(Expression, usize
                 b'r' => '\r',
                 b't' => '\t',
                 b'x' if i + 3 < bytes.len() => {
-                    let hex = &s[i + 2..i + 4];
+                    let hex = s.get(i + 2..i + 4).unwrap_or("not ASCII");
                     let v = u8::from_str_radix(hex, 16).map_err(|e| ParseError::BadExpression {
                         line: line_no,
                         position: hex.to_string(),
@@ -1666,6 +1559,7 @@ fn parse_retval_inner(
         }
         out
     };
+    check_param_count(inner_opcode, inner_params.len(), line_no)?;
     Ok((
         Expression::RetVal {
             inner_opcode,
@@ -2068,6 +1962,120 @@ fn parse_integer_immediate(s: &str, line_no: usize) -> Result<(Expression, usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("gpl-asm-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const SEARCH: &str = "0000  33  gpl search              5";
+
+    #[test]
+    fn search_tail_binds_in_and_after_an_include() {
+        let dir = scratch("tail");
+        std::fs::write(
+            dir.join("inc.asm"),
+            format!("; one\n; two\n%search-tail 01 02\n{SEARCH}\n"),
+        )
+        .unwrap();
+        let main = format!("@include \"inc.asm\"\n%search-tail 03 04\n{SEARCH}\n{SEARCH}\n");
+        // Nothing here changes the working directory, so this also
+        // shows the include is found from the root it is given.
+        let got = parse_with_root(&main, &dir).unwrap();
+        let tails: Vec<_> = got
+            .instructions
+            .iter()
+            .map(|i| i.raw_tail.clone())
+            .collect();
+        assert_eq!(tails, [Some(vec![1, 2]), Some(vec![3, 4]), None]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_search_tail_with_nothing_after_it_is_an_error() {
+        let err = parse("0000  67  gpl endif\n%search-tail 01\n").unwrap_err();
+        assert!(matches!(err, ParseError::DanglingSearchTail { line: 2 }));
+    }
+
+    #[test]
+    fn include_paths_may_be_non_ascii() {
+        let dir = scratch("utf8");
+        std::fs::write(dir.join("d\u{e9}j\u{e0}.asm"), "0000  67  gpl endif\n").unwrap();
+        let got = parse_with_root("@include \"d\u{e9}j\u{e0}.asm\"", &dir).unwrap();
+        assert_eq!(got.instructions.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_macro_name_in_a_comment_is_not_a_call() {
+        let src = "%define two(a, b) a\n; two(1) is not a call\n0000  67  gpl endif\n";
+        assert_eq!(parse(src).unwrap().instructions.len(), 1);
+    }
+
+    #[test]
+    fn a_multi_byte_character_anywhere_never_panics() {
+        let src = "%define n 5\n%define m(a) a\n; note\nentry_0x0000:\nmine:\n\
+                   0000  12  gpl jump                mine\n\
+                   0003  4F  gpl print string        \"a\\x41;\", m(n)  ; raw_tail=0102\n\
+                   0009  33  gpl search              RETVAL(gpl rand 5), NAME(-3)\n\
+                   %search-tail 01 02\n\
+                   0010  12  gpl jump  COMPLEX(0x30, 1, depth=1, [2])\n@include \"x\"\n";
+        for line in src.lines() {
+            for at in (0..=line.len()).filter(|&i| line.is_char_boundary(i)) {
+                for wide in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
+                    let damaged = format!("{}{wide}{}", &line[..at], &line[at..]);
+                    // With and without defines, which take another path.
+                    for prefix in ["", "%define q 1\n%define r(a) a\n"] {
+                        let text = format!("{prefix}{damaged}");
+                        if let Err(e) = parse(&text) {
+                            format_with_caret(&e, &text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn defines_leave_non_ascii_text_alone() {
+        let defines = HashMap::from([("n".to_string(), "5".to_string())]);
+        let got = apply_defines("n \"caf\u{e9} n\" \u{20ac}", &defines, &HashMap::new(), 1);
+        assert_eq!(got.unwrap(), "5 \"caf\u{e9} n\" \u{20ac}");
+    }
+
+    #[test]
+    fn unpadded_lines_keep_their_params() {
+        let src = "L1:\n0000  12  gpl jump  L1\n0003  12  gpl jump  0  ; note\n";
+        let got = parse(src).unwrap();
+        for instr in &got.instructions {
+            assert_eq!(instr.params, [[Expression::Immediate14 { value: 0 }]]);
+            assert_eq!(instr.length, 3);
+        }
+        assert_eq!(got.total_bytes, 6);
+    }
+
+    #[test]
+    fn a_wrong_param_count_is_an_error() {
+        for line in [
+            "0000  12  gpl jump",
+            "0000  12  gpl jump L1",
+            "0000  12  gpl jump                ",
+            "0000  12  gpl jump                1, 2",
+            "0000  67  gpl endif               1",
+            "0000  16  gpl load variable       1",
+            "0000  48  gpl menu                1, 2",
+            "0000  33  gpl search",
+            "0000  12  gpl jump                RETVAL(gpl rand)",
+        ] {
+            let got = parse(line);
+            assert!(
+                matches!(got, Err(ParseError::ParamCount { .. })),
+                "{line:?}: {got:?}"
+            );
+        }
+    }
     use crate::encode;
 
     #[test]
@@ -2377,7 +2385,7 @@ mod tests {
         std::fs::write(&inc_path, "%define MY_SLOT 17\n").expect("write");
         let main_src =
             "@include \"inc.asm\"\n0000  03  gpl_load              GBYTE[MY_SLOT]\n".to_string();
-        let parsed = preprocess_with_root(&main_src, &dir).expect("preprocess");
+        let parsed = preprocess(&main_src, &dir).expect("preprocess");
         assert!(
             parsed.text.contains("GBYTE[17]"),
             "include + define expansion failed: {}",
@@ -2397,7 +2405,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("create");
         std::fs::write(dir.join("a.asm"), "@include \"b.asm\"\n").unwrap();
         std::fs::write(dir.join("b.asm"), "@include \"a.asm\"\n").unwrap();
-        let err = preprocess_with_root("@include \"a.asm\"\n", &dir).unwrap_err();
+        let err = preprocess("@include \"a.asm\"\n", &dir).unwrap_err();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             matches!(err, ParseError::CircularInclude { .. }),
@@ -2409,7 +2417,7 @@ mod tests {
     fn include_missing_file_is_flagged() {
         let dir = std::env::temp_dir().join("gpl-asm-missing-include-test");
         std::fs::create_dir_all(&dir).expect("create");
-        let err = preprocess_with_root("@include \"does-not-exist.asm\"\n", &dir).unwrap_err();
+        let err = preprocess("@include \"does-not-exist.asm\"\n", &dir).unwrap_err();
         assert!(matches!(err, ParseError::IncludeIo { .. }), "got {err:?}");
     }
 

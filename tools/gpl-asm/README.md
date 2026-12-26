@@ -56,8 +56,12 @@ apply cleanly` without writing any output.
 
 `@include <file>` pastes another listing's contents at the
 directive's position (nested includes supported, depth-limited).
-Paths are relative to the including file. Shipped with the
-v0.7.0 text-parser rewrite.
+Paths are relative to the including file (since 0.10.3 also in the
+file given on the command line; before, that one used the current
+directory).
+
+`%search-tail <hex bytes>` gives the next `gpl search` line the bytes
+after its first parameter. Having no instruction after it is an error.
 
 ### Symbol catalogue lookup
 

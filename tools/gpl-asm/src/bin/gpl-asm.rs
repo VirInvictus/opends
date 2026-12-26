@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use gpl_asm::{encode, format_with_caret, parse as parse_text, validate};
+use gpl_asm::{encode, format_with_caret, parse_with_root, validate};
 use gpl_disasm::{DisasmResult, Symbols, build_cfg, disassemble};
 use serde::Deserialize;
 
@@ -384,50 +384,13 @@ fn cmd_patch(
     Ok(())
 }
 
-/// Load `functions.toml` symbols for `--patch` name resolution.
-/// Mirrors gpl-disasm's CLI: an explicit `--syms` dir must
-/// exist; otherwise walk up from the binary looking for
-/// `tools/gpl-disasm/syms/`, silently loading nothing when
-/// absent (the expected case outside the workspace).
+/// The symbol catalogue `--patch` resolves names with: `--no-syms`,
+/// else [`Symbols::discover`].
 fn load_symbols(explicit: Option<&Path>, no_syms: bool) -> Result<Option<Symbols>> {
     if no_syms {
         return Ok(None);
     }
-    let dir = if let Some(p) = explicit {
-        if !p.is_dir() {
-            return Err(anyhow!("--syms directory does not exist: {}", p.display()));
-        }
-        Some(p.to_path_buf())
-    } else {
-        default_syms_dir()
-    };
-    let Some(dir) = dir else {
-        return Ok(None);
-    };
-    let syms = Symbols::load_from_dir(&dir)
-        .with_context(|| format!("loading symbols from {}", dir.display()))?;
-    if syms.functions.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(syms))
-}
-
-/// Walk up from the binary's directory looking for a sibling
-/// `tools/gpl-disasm/syms/` directory (the gpl-disasm CLI's
-/// default-lookup precedent). `None` when not found.
-fn default_syms_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let mut dir = exe.parent()?.to_path_buf();
-    for _ in 0..8 {
-        let candidate = dir.join("tools/gpl-disasm/syms");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    None
+    Symbols::discover(explicit).context("loading symbols")
 }
 
 enum InputMode {
@@ -455,13 +418,15 @@ fn load_disasm_result(path: &Path, mode: &InputMode) -> Result<DisasmResult> {
         InputMode::Json => {
             serde_json::from_str(&body).with_context(|| format!("parsing JSON {}", path.display()))
         }
-        InputMode::Text => parse_text(&body).map_err(|e| {
-            // Render the parse error with the same caret-style
-            // pointer the v0.5.0 helpers produce. Far more useful
-            // than the bare `line N: ...` string when authoring.
-            let caret = format_with_caret(&e, &body);
-            anyhow!("parsing text listing {}:\n{}", path.display(), caret)
-        }),
+        InputMode::Text => {
+            parse_with_root(&body, path.parent().unwrap_or(Path::new(""))).map_err(|e| {
+                // Render the parse error with the same caret-style
+                // pointer the v0.5.0 helpers produce. Far more useful
+                // than the bare `line N: ...` string when authoring.
+                let caret = format_with_caret(&e, &body);
+                anyhow!("parsing text listing {}:\n{}", path.display(), caret)
+            })
+        }
     }
 }
 

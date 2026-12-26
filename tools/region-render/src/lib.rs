@@ -39,6 +39,8 @@ use gff_edit::{FourCC, Gff};
 use image_extract::{Bitmap, ImageError, Palette, RowOrder};
 use thiserror::Error;
 
+pub mod overlay;
+
 /// Tiles across the region grid (`RegionTool.java:167`).
 pub const REGION_TILE_WIDTH: usize = 128;
 /// Tiles tall (`RegionTool.java:168`).

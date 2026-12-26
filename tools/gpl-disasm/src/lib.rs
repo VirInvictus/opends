@@ -1019,14 +1019,9 @@ pub fn build_global_cfg(
 ) -> GlobalCfg {
     let mut nodes: Vec<ChunkNode> = Vec::with_capacity(chunks.len());
     let mut edges: Vec<CrossEdge> = Vec::new();
+    // Calls into each `GPL ` chunk. `gpl global sub` never targets a
+    // `MAS ` chunk, even one with the same id.
     let mut inbound: BTreeMap<i32, usize> = BTreeMap::new();
-
-    // Per-chunk: build a sorted entry-offset list for "nearest
-    // enclosing entry" lookups when resolving from_function_name.
-    let chunk_entries: BTreeMap<i32, Vec<usize>> = chunks
-        .iter()
-        .map(|cs| (cs.chunk_id, cs.cfg.entry_points.clone()))
-        .collect();
 
     for cs in chunks {
         for call in cs.cross_chunk_calls {
@@ -1038,10 +1033,7 @@ pub fn build_global_cfg(
                 &cs.kind,
                 cs.chunk_id,
                 call.from_offset,
-                chunk_entries
-                    .get(&cs.chunk_id)
-                    .map(|v| v.as_slice())
-                    .unwrap_or(&[]),
+                &cs.cfg.entry_points,
             );
             let to_offset = if call.target_offset >= 0 {
                 call.target_offset as usize
@@ -1071,7 +1063,11 @@ pub fn build_global_cfg(
             entry_count: cs.cfg.entry_points.len(),
             block_count: cs.cfg.blocks.len(),
             outbound_calls: cs.cross_chunk_calls.len(),
-            inbound_calls: *inbound.get(&cs.chunk_id).unwrap_or(&0),
+            inbound_calls: if cs.kind == "GPL " {
+                inbound.get(&cs.chunk_id).copied().unwrap_or(0)
+            } else {
+                0
+            },
         });
     }
 
@@ -1612,7 +1608,65 @@ impl Symbols {
         }
     }
 
-    /// Apply every decoration this catalogue carries: the curated
+    /// Load the catalogue a command-line tool should use: `explicit`
+    /// (which must exist), else the first `tools/gpl-disasm/syms/`
+    /// found walking up from the running binary. `None` when there is
+    /// no such folder, the normal case outside the workspace, or when
+    /// it holds no entries.
+    pub fn discover(explicit: Option<&Path>) -> Result<Option<Self>, SymbolsLoadError> {
+        let dir = match explicit {
+            Some(dir) if dir.is_dir() => dir.to_path_buf(),
+            Some(dir) => {
+                return Err(SymbolsLoadError::MissingDir {
+                    path: dir.display().to_string(),
+                });
+            }
+            None => {
+                let found = std::env::current_exe().ok().and_then(|exe| {
+                    exe.ancestors()
+                        .skip(1)
+                        .take(8)
+                        .map(|dir| dir.join("tools/gpl-disasm/syms"))
+                        .find(|dir| dir.is_dir())
+                });
+                let Some(dir) = found else {
+                    return Ok(None);
+                };
+                dir
+            }
+        };
+        let syms = Self::load_from_dir(&dir)?;
+        Ok((!syms.is_empty()).then_some(syms))
+    }
+
+    /// True if no catalogue file contributed an entry.
+    pub fn is_empty(&self) -> bool {
+        self.opcodes.is_empty()
+            && self.functions.is_empty()
+            && self.variables.is_empty()
+            && self.locals.is_empty()
+            && self.requests.is_empty()
+    }
+
+    /// Apply every decoration to the disassembly of one chunk of
+    /// `file_basename`: labels, mnemonics, REQUEST names, variables
+    /// and locals.
+    pub fn decorate(
+        &self,
+        result: &mut DisasmResult,
+        file_basename: &str,
+        kind: &str,
+        chunk_id: i32,
+    ) {
+        if let Some(cfg) = result.cfg.as_mut() {
+            self.apply_to_labels(cfg, file_basename, kind, chunk_id);
+        }
+        self.apply(result);
+        self.apply_to_variables(result);
+        self.apply_to_locals(result, file_basename, kind, chunk_id);
+    }
+
+    /// Apply the decorations keyed by opcode: the curated
     /// opcode-name overrides of [`Self::apply_to_mnemonics`] plus the
     /// REQUEST-code names for `gpl request` (0x22) from
     /// `syms/requests.toml` (v0.9.0). The name lands on
@@ -1726,6 +1780,8 @@ struct LocalEntry {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SymbolsLoadError {
+    #[error("symbols directory does not exist: {path}")]
+    MissingDir { path: String },
     #[error("reading {path}: {source}")]
     Io {
         path: String,
@@ -1786,10 +1842,15 @@ fn read_complex_access(bytes: &[u8], cursor: usize) -> Option<(i32, u8, Vec<u8>,
 /// loop also continues while paren depth is positive.
 #[cfg(test)]
 fn read_expression(bytes: &[u8], cursor: usize) -> ReadNumber {
-    read_expression_with_depth(bytes, cursor, 0)
+    read_expression_with_depth(bytes, cursor, 0, &mut Vec::new())
 }
 
-fn read_expression_with_depth(bytes: &[u8], cursor: usize, retval_depth: u8) -> ReadNumber {
+fn read_expression_with_depth(
+    bytes: &[u8],
+    cursor: usize,
+    retval_depth: u8,
+    strings: &mut Vec<StringSite>,
+) -> ReadNumber {
     let mut pos = cursor;
     let mut tokens: Vec<Expression> = Vec::with_capacity(2);
     let mut paren_level: i32 = 0;
@@ -1885,6 +1946,7 @@ fn read_expression_with_depth(bytes: &[u8], cursor: usize, retval_depth: u8) -> 
                                 bytes,
                                 pos,
                                 retval_depth + 1,
+                                strings,
                             );
                             pos += inner_result.consumed;
                             if inner_result.best_effort {
@@ -1929,6 +1991,7 @@ fn read_expression_with_depth(bytes: &[u8], cursor: usize, retval_depth: u8) -> 
                     // GPL_IMMED_STRING | 0x80
                     x if x == (GPL_IMMED_STRING | 0x80) => match read_text(bytes, pos) {
                         Some((sub_type, value, consumed)) => {
+                            strings.push(StringSite::new(pos, consumed, sub_type, &value));
                             pos += consumed;
                             tokens.push(Expression::ImmediateString { sub_type, value });
                         }
@@ -2101,10 +2164,12 @@ fn decode_compressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
     let mut idx: u8 = 1;
     let mut chars: Vec<u8> = Vec::with_capacity(64);
     let mut i = cursor;
-    while chars.len() < MAX_PACKED_STRING_LEN && i < bytes.len() {
+    while chars.len() < MAX_PACKED_STRING_LEN {
+        // idx 0 reads the symbol already in the buffer, so a
+        // terminator there needs no byte after the last one.
         if idx > 0 {
             buffer = (buffer << 8) & 0xFF00;
-            buffer |= bytes[i] as u32;
+            buffer |= *bytes.get(i)? as u32;
             i += 1;
         }
         let ch = ((buffer >> idx) & 0x7F) as u8;
@@ -2117,7 +2182,7 @@ fn decode_compressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
             idx = 0;
         }
     }
-    // Ran off the end of the chunk without seeing 0x03. Soft-fail.
+    // No 0x03 within the length cap. Soft-fail.
     None
 }
 
@@ -2161,75 +2226,55 @@ fn decode_uncompressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
     None
 }
 
-/// Walk a chunk and report every string operand's payload span:
-/// `(running index, payload byte offset, packed payload length,
-/// sub-type, decoded text)`. Spans are reported only while the
-/// linear walk is trustworthy: a best-effort instruction consumes
-/// just its opcode byte and may misalign everything after it, so
-/// the walk stops there and returns the reason. Each span is
-/// self-checked by re-decoding the payload at the reported offset.
+/// Where the decoder read one string operand.
+struct StringSite {
+    /// Offset of the payload, one past the sub-type marker.
+    payload_offset: usize,
+    /// Payload length through its last byte, marker excluded.
+    payload_len: usize,
+    sub_type: StringSubType,
+    value: String,
+}
+
+impl StringSite {
+    /// `marker` and `consumed` as [`read_text`] takes and returns them.
+    fn new(marker: usize, consumed: usize, sub_type: StringSubType, value: &str) -> Self {
+        Self {
+            payload_offset: marker + 1,
+            payload_len: consumed - 1,
+            sub_type,
+            value: value.to_string(),
+        }
+    }
+}
+
 /// One reported string span: (running index, payload byte
 /// offset, packed payload length, sub-type, decoded text).
 pub type StringSpanTuple = (usize, usize, usize, StringSubType, String);
 
+/// Walk a chunk and report every string operand's payload span, in
+/// stream order, wherever the operand sits in its instruction (and
+/// inside nested `RetVal` calls). The offsets are the ones the
+/// decoder read from. Spans are reported only while the linear walk
+/// is trustworthy: a best-effort instruction may misalign everything
+/// after it, so the list stops there and the reason is returned.
 pub fn parse_string_operand_spans(chunk: &[u8]) -> (Vec<StringSpanTuple>, Option<String>) {
-    let result = disassemble(chunk);
-    let mut spans = Vec::new();
-    let mut index = 0usize;
-    for instr in &result.instructions {
-        if instr.best_effort {
-            return (
-                spans,
-                Some(format!(
-                    "instruction at offset {:#x} (opcode {:#04x}) is best-effort; string spans after it are unreliable",
-                    instr.offset, instr.opcode
-                )),
-            );
-        }
-        for param in &instr.params {
-            for tok in param {
-                if let Expression::ImmediateString { sub_type, value } = tok {
-                    let chars = value.chars().count();
-                    let payload_len = match sub_type {
-                        StringSubType::Compressed => ((chars + 1) * 7).div_ceil(8),
-                        StringSubType::Uncompressed => chars + 1,
-                        StringSubType::Introduce => 0,
-                    };
-                    if payload_len == 0 {
-                        spans.push((
-                            index,
-                            instr.offset + instr.length,
-                            0,
-                            *sub_type,
-                            value.clone(),
-                        ));
-                        index += 1;
-                        continue;
-                    }
-                    let payload_offset = instr.offset + instr.length - payload_len;
-                    // Self-check: the bytes at the computed span must
-                    // decode back to the listed text.
-                    let check = read_text(chunk, payload_offset - 1);
-                    match check {
-                        Some((st, text, consumed))
-                            if st == *sub_type && text == *value && consumed == payload_len + 1 => {
-                        }
-                        _ => {
-                            return (
-                                spans,
-                                Some(format!(
-                                    "string span self-check failed at offset {payload_offset:#x}; spans after it are unreliable"
-                                )),
-                            );
-                        }
-                    }
-                    spans.push((index, payload_offset, payload_len, *sub_type, value.clone()));
-                    index += 1;
-                }
-            }
-        }
-    }
-    (spans, None)
+    let (result, sites) = disassemble_with_strings(chunk);
+    let bad = result.instructions.iter().find(|i| i.best_effort);
+    let end = bad.map_or(chunk.len(), |i| i.offset);
+    let spans = sites
+        .into_iter()
+        .take_while(|site| site.payload_offset <= end)
+        .enumerate()
+        .map(|(index, s)| (index, s.payload_offset, s.payload_len, s.sub_type, s.value))
+        .collect();
+    let warning = bad.map(|i| {
+        format!(
+            "instruction at offset {:#x} (opcode {:#04x}) is best-effort; string spans after it are unreliable",
+            i.offset, i.opcode
+        )
+    });
+    (spans, warning)
 }
 
 fn string_from_lossy(bytes: &[u8]) -> String {
@@ -2258,6 +2303,7 @@ fn read_instruction_params_with_depth(
     bytes: &[u8],
     cursor: usize,
     retval_depth: u8,
+    strings: &mut Vec<StringSite>,
 ) -> InstructionParams {
     let mut pos = cursor;
     let mut params: Vec<Vec<Expression>> = Vec::new();
@@ -2268,7 +2314,7 @@ fn read_instruction_params_with_depth(
         ParamSpec::None => {}
         ParamSpec::Fixed(n) => {
             for _ in 0..n {
-                let r = read_expression_with_depth(bytes, pos, retval_depth);
+                let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
                 pos += r.consumed;
                 be |= r.best_effort;
                 params.push(r.tokens);
@@ -2280,6 +2326,7 @@ fn read_instruction_params_with_depth(
         }
         ParamSpec::Log => {
             if let Some((sub_type, value, consumed)) = read_text(bytes, pos) {
+                strings.push(StringSite::new(pos, consumed, sub_type, &value));
                 pos += consumed;
                 params.push(vec![Expression::ImmediateString { sub_type, value }]);
             } else {
@@ -2287,7 +2334,7 @@ fn read_instruction_params_with_depth(
             }
         }
         ParamSpec::LoadVar => {
-            let r = read_expression_with_depth(bytes, pos, retval_depth);
+            let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
             pos += r.consumed;
             be |= r.best_effort;
             params.push(r.tokens);
@@ -2349,7 +2396,7 @@ fn read_instruction_params_with_depth(
                         depth,
                         elements,
                     }]);
-                    let r = read_expression_with_depth(bytes, pos, retval_depth);
+                    let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
                     pos += r.consumed;
                     be |= r.best_effort;
                     params.push(r.tokens);
@@ -2360,14 +2407,14 @@ fn read_instruction_params_with_depth(
             }
         }
         ParamSpec::Menu => {
-            let r = read_expression_with_depth(bytes, pos, retval_depth);
+            let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
             pos += r.consumed;
             be |= r.best_effort;
             params.push(r.tokens);
             let mut items = 0;
             while items < 24 && pos < bytes.len() && bytes[pos] != 0x4A {
                 for _ in 0..3 {
-                    let r = read_expression_with_depth(bytes, pos, retval_depth);
+                    let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
                     if r.consumed == 0 {
                         be = true;
                         break;
@@ -2383,7 +2430,7 @@ fn read_instruction_params_with_depth(
             }
         }
         ParamSpec::Search => {
-            let r = read_expression_with_depth(bytes, pos, retval_depth);
+            let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
             pos += r.consumed;
             be |= r.best_effort;
             params.push(r.tokens);
@@ -2413,7 +2460,7 @@ fn read_instruction_params_with_depth(
                     let type_ = bytes[pos];
                     pos += 1;
                     if (4..=6).contains(&type_) {
-                        let r = read_expression_with_depth(bytes, pos, retval_depth);
+                        let r = read_expression_with_depth(bytes, pos, retval_depth, strings);
                         if r.consumed == 0 {
                             be = true;
                             break;
@@ -2450,6 +2497,11 @@ fn read_instruction_params_with_depth(
 /// [`ParamSpec`] and reads the corresponding parameters via
 /// [`read_instruction_params_with_depth`]. Stops at end of input.
 pub fn disassemble(bytes: &[u8]) -> DisasmResult {
+    disassemble_with_strings(bytes).0
+}
+
+fn disassemble_with_strings(bytes: &[u8]) -> (DisasmResult, Vec<StringSite>) {
+    let mut strings = Vec::new();
     let mut cursor = 0usize;
     let mut instructions: Vec<Instruction> = Vec::new();
     let mut any_best_effort = false;
@@ -2459,7 +2511,7 @@ pub fn disassemble(bytes: &[u8]) -> DisasmResult {
         let opcode = bytes[cursor];
         cursor += 1;
         let mnemonic = opcode_name(opcode).map(Cow::Borrowed);
-        let r = read_instruction_params_with_depth(opcode, bytes, cursor, 0);
+        let r = read_instruction_params_with_depth(opcode, bytes, cursor, 0, &mut strings);
         cursor += r.consumed;
         let be = r.best_effort;
         let params = r.params;
@@ -2497,14 +2549,15 @@ pub fn disassemble(bytes: &[u8]) -> DisasmResult {
         (None, Vec::new())
     };
 
-    DisasmResult {
+    let result = DisasmResult {
         aligned,
         bytes_consumed: cursor,
         total_bytes,
         instructions,
         cfg,
         cross_chunk_calls,
-    }
+    };
+    (result, strings)
 }
 
 // ---------- CFG construction (v0.3.0) ----------
@@ -2566,7 +2619,7 @@ fn classify_branch(opcode: u8) -> BranchClass {
 /// of the immediate-literal forms (`Immediate14`, `ImmediateByte`,
 /// `ImmediateBigNum`). Returns `None` for variable references,
 /// computed expressions, `RetVal`, etc.
-fn literal_target(param: &[Expression]) -> Option<i64> {
+pub fn literal_target(param: &[Expression]) -> Option<i64> {
     if param.len() != 1 {
         return None;
     }
@@ -2576,6 +2629,11 @@ fn literal_target(param: &[Expression]) -> Option<i64> {
         Expression::ImmediateBigNum { value } => Some(*value as i64),
         _ => None,
     }
+}
+
+/// [`literal_target`] as an offset; a negative literal is not one.
+fn literal_offset(param: &[Expression]) -> Option<usize> {
+    usize::try_from(literal_target(param)?).ok()
 }
 
 /// If `target` is the offset of a `gpl else` (0x3F) instruction,
@@ -2833,8 +2891,8 @@ fn successors_for(
             let target = last
                 .params
                 .first()
-                .and_then(|p| literal_target(p))
-                .map(|v| redirect_past_else(v as usize, instructions, offset_to_idx));
+                .and_then(|p| literal_offset(p))
+                .map(|v| redirect_past_else(v, instructions, offset_to_idx));
             (
                 TerminatorKind::Unconditional,
                 target
@@ -2852,11 +2910,7 @@ fn successors_for(
             // its param (the matching endif). Do NOT redirect: this
             // is the goto the runtime executes when reached by
             // fall-through from a then-block.
-            let target = last
-                .params
-                .first()
-                .and_then(|p| literal_target(p))
-                .map(|v| v as usize);
+            let target = last.params.first().and_then(|p| literal_offset(p));
             (
                 TerminatorKind::UnconditionalElse,
                 target
@@ -2873,8 +2927,8 @@ fn successors_for(
             let target = last
                 .params
                 .first()
-                .and_then(|p| literal_target(p))
-                .map(|v| redirect_past_else(v as usize, instructions, offset_to_idx));
+                .and_then(|p| literal_offset(p))
+                .map(|v| redirect_past_else(v, instructions, offset_to_idx));
             (
                 TerminatorKind::Unconditional,
                 target
@@ -2891,8 +2945,8 @@ fn successors_for(
             let target = last
                 .params
                 .first()
-                .and_then(|p| literal_target(p))
-                .map(|v| redirect_past_else(v as usize, instructions, offset_to_idx));
+                .and_then(|p| literal_offset(p))
+                .map(|v| redirect_past_else(v, instructions, offset_to_idx));
             let mut edges = vec![Edge {
                 target_offset: next_block_offset,
                 kind: EdgeKind::ConditionalTaken,
@@ -2909,8 +2963,8 @@ fn successors_for(
             let target = last
                 .params
                 .get(1)
-                .and_then(|p| literal_target(p))
-                .map(|v| redirect_past_else(v as usize, instructions, offset_to_idx));
+                .and_then(|p| literal_offset(p))
+                .map(|v| redirect_past_else(v, instructions, offset_to_idx));
             let mut edges = vec![Edge {
                 target_offset: next_block_offset,
                 kind: EdgeKind::ConditionalTaken,
@@ -3293,29 +3347,23 @@ fn format_param_into(out: &mut String, tokens: &[Expression]) -> fmt::Result {
     Ok(())
 }
 
-/// Return `(param_index, target_offset)` for branch
-/// instructions whose first or second param is a literal target
-/// offset. The returned `param_index` is which params slot is
-/// the target (0 for most; 1 for `gpl ifcompare`).
+/// Which param of a same-chunk branch opcode holds the target
+/// offset: 1 for `gpl ifcompare`, 0 for the others, `None` for
+/// opcodes that do not branch within the chunk (`gpl global sub`
+/// targets another chunk).
+pub fn branch_target_slot(opcode: u8) -> Option<usize> {
+    match opcode {
+        0x12 | 0x13 | 0x3E | 0x3F | 0x63 | 0x64 => Some(0),
+        0x27 => Some(1),
+        _ => None,
+    }
+}
+
+/// Return `(param_index, target_offset)` for branch instructions
+/// whose target is a literal offset.
 fn branch_target_param(instr: &Instruction) -> Option<(usize, usize)> {
-    let (idx, target_param) = match instr.opcode {
-        0x12 | 0x13 | 0x3E | 0x3F | 0x63 | 0x64 => (0, instr.params.first()?),
-        0x27 => (1, instr.params.get(1)?),
-        _ => return None,
-    };
-    if target_param.len() != 1 {
-        return None;
-    }
-    let v = match &target_param[0] {
-        Expression::Immediate14 { value } => *value as i64,
-        Expression::ImmediateByte { value } => *value as i64,
-        Expression::ImmediateBigNum { value } => *value as i64,
-        _ => return None,
-    };
-    if v < 0 {
-        return None;
-    }
-    Some((idx, v as usize))
+    let slot = branch_target_slot(instr.opcode)?;
+    Some((slot, literal_offset(instr.params.get(slot)?)?))
 }
 
 fn write_param_tokens(f: &mut fmt::Formatter<'_>, tokens: &[Expression]) -> fmt::Result {
@@ -3342,6 +3390,159 @@ fn write_param_tokens(f: &mut fmt::Formatter<'_>, tokens: &[Expression]) -> fmt:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `0x92 0x05` + the packed text, as an operand.
+    fn string_operand(text: &str) -> Vec<u8> {
+        let mut out = vec![GPL_IMMED_STRING | 0x80, STRING_COMPRESSED];
+        out.extend(darksun_tools_codec::pack(text).unwrap());
+        out
+    }
+
+    /// Offset and text of each span, checked to decode from there.
+    fn spans_of(chunk: &[u8]) -> Vec<(usize, String)> {
+        let (spans, warning) = parse_string_operand_spans(chunk);
+        assert_eq!(warning, None);
+        for (n, (index, offset, len, _, text)) in spans.iter().enumerate() {
+            assert_eq!(*index, n);
+            let packed = darksun_tools_codec::pack(text).unwrap();
+            assert_eq!(chunk[*offset..offset + len], packed);
+        }
+        spans.into_iter().map(|s| (s.1, s.4)).collect()
+    }
+
+    #[test]
+    fn string_spans_are_exact_in_any_operand() {
+        // print string "Hello", 3: the string is not the last operand.
+        let mut chunk = vec![0x4F];
+        chunk.extend(string_operand("Hello"));
+        chunk.extend([0x00, 0x03]);
+        // string compare "ab", "seven77": two in one instruction.
+        let second = chunk.len();
+        chunk.push(0x5A);
+        chunk.extend(string_operand("ab"));
+        let third = chunk.len();
+        chunk.extend(string_operand("seven77"));
+        // menu "M", ("one", 1, 2), end.
+        let menu = chunk.len();
+        chunk.push(0x48);
+        chunk.extend(string_operand("M"));
+        let item = chunk.len();
+        chunk.extend(string_operand("one"));
+        chunk.extend([0, 1, 0, 2, 0x4A]);
+        // if (string compare "x", "y"): nested in a RetVal.
+        let nested = chunk.len();
+        chunk.extend([0x4F, GPL_RETVAL | 0x80, 0x5A]);
+        chunk.extend(string_operand("x"));
+        let nested2 = chunk.len();
+        chunk.extend(string_operand("y"));
+        chunk.extend([0x00, 0x01, 0x67]);
+        let want = [
+            (3, "Hello"),
+            (second + 3, "ab"),
+            (third + 2, "seven77"),
+            (menu + 3, "M"),
+            (item + 2, "one"),
+            (nested + 5, "x"),
+            (nested2 + 2, "y"),
+        ];
+        let got = spans_of(&chunk);
+        assert_eq!(
+            got.iter()
+                .map(|(o, t)| (*o, t.as_str()))
+                .collect::<Vec<_>>(),
+            want
+        );
+    }
+
+    #[test]
+    fn a_capped_uncompressed_string_does_not_underflow() {
+        // Log takes the sub-type marker with no 0x92 before it.
+        let log = (0..=MAX_KNOWN_OPCODE)
+            .find(|&op| matches!(param_spec(op), ParamSpec::Log))
+            .unwrap();
+        let mut chunk = vec![log, STRING_UNCOMPRESSED];
+        chunk.extend([0x11; MAX_PACKED_STRING_LEN]);
+        chunk.push(0x67);
+        let (spans, warning) = parse_string_operand_spans(&chunk);
+        assert_eq!(warning, None);
+        assert_eq!((spans[0].1, spans[0].2), (2, MAX_PACKED_STRING_LEN));
+    }
+
+    #[test]
+    fn spans_stop_at_a_best_effort_instruction() {
+        let mut chunk = vec![0x4F];
+        chunk.extend(string_operand("ok"));
+        chunk.extend([0x00, 0x03]);
+        let bad = chunk.len();
+        // Its own string is dropped too: the second operand is cut off.
+        chunk.push(0x5A);
+        chunk.extend(string_operand("lost"));
+        let (spans, warning) = parse_string_operand_spans(&chunk);
+        assert_eq!(spans.len(), 1);
+        assert!(warning.unwrap().contains(&format!("{bad:#x}")));
+    }
+
+    #[test]
+    fn packed_strings_may_end_exactly_at_the_chunk_end() {
+        for len in 0..=24 {
+            let text = "abcdefghijklmnopqrstuvwxyz"[..len].to_string();
+            let packed = darksun_tools_codec::pack(&text).unwrap();
+            let want = Some((text, packed.len()));
+            assert_eq!(decode_compressed(&packed, 0), want);
+            assert_eq!(darksun_tools_codec::decode(&packed, 0), want);
+            let cut = &packed[..packed.len() - 1];
+            assert_eq!(decode_compressed(cut, 0), None);
+            assert_eq!(darksun_tools_codec::decode(cut, 0), None);
+        }
+    }
+
+    #[test]
+    fn negative_branch_targets_are_not_offsets() {
+        for (opcode, edges) in [(0x12, 0), (0x3F, 0), (0x64, 0), (0x3E, 1)] {
+            let chunk = [opcode, GPL_IMMED_BYTE | 0x80, 0xFF, 0x67];
+            let cfg = disassemble(&chunk).cfg.unwrap();
+            assert_eq!(cfg.blocks[0].successors.len(), edges, "{opcode:#x}");
+        }
+    }
+
+    #[test]
+    fn global_cfg_keeps_gpl_and_mas_chunks_with_one_id_apart() {
+        // global sub 1, 7 from both GPL 7 and MAS 7; MAS 7 also has
+        // more code, so its entry points differ.
+        let call = [0x14, 0, 1, 0, 7];
+        let gpl = disassemble(&call);
+        let mas = disassemble(&[&[0x67][..], &call, &[0x13, 0, 6]].concat());
+        let chunks: Vec<ChunkSummary> = [("GPL ", &gpl), ("MAS ", &mas)]
+            .into_iter()
+            .map(|(kind, r)| ChunkSummary {
+                kind: kind.to_string(),
+                chunk_id: 7,
+                cfg: r.cfg.as_ref().unwrap(),
+                cross_chunk_calls: &r.cross_chunk_calls,
+            })
+            .collect();
+        let symbol = |kind: &str, offset, name: &str| FunctionSymbol {
+            file: "T.GFF".to_string(),
+            kind: kind.to_string(),
+            chunk_id: 7,
+            offset,
+            name: name.to_string(),
+            notes: None,
+        };
+        let syms = Symbols {
+            functions: vec![symbol("GPL ", 0, "g"), symbol("MAS ", 1, "m")],
+            ..Default::default()
+        };
+        let gcfg = build_global_cfg("T.GFF", &chunks, Some(&syms));
+        let inbound: Vec<_> = gcfg.nodes.iter().map(|n| n.inbound_calls).collect();
+        assert_eq!(inbound, [2, 0]);
+        let from: Vec<_> = gcfg
+            .edges
+            .iter()
+            .map(|e| e.from_function_name.as_deref())
+            .collect();
+        assert_eq!(from, [Some("g"), Some("m")]);
+    }
 
     #[test]
     fn opcodes_table_covers_0x00_through_0x80() {

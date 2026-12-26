@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "gpl-asm"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "gpl-disasm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -209,12 +209,14 @@ dependencies = [
 
 [[package]]
 name = "gpl-text"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
  "gff-edit",
  "gpl-disasm",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -337,11 +339,12 @@ dependencies = [
 
 [[package]]
 name = "region-render"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "clap",
  "gff-edit",
+ "gpl-disasm",
  "image-extract",
  "png",
  "thiserror",

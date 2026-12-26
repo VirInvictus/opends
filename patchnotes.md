@@ -4,6 +4,62 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## gpl-disasm v0.11.0 (2026-12-26): Locate every string and name requests
+
+- `parse_string_operand_spans` reports where each string really is.
+  It assumed the string was the last operand, so strings in `gpl print
+  string`, `gpl string compare`, `gpl menu` and nested calls got wrong
+  offsets, or stopped the list (#80).
+- The command line applies `syms/requests.toml`: `request_name` was
+  never filled in JSON output. A `--syms` folder with only that file
+  counts too (#79). Text listings are unchanged.
+- `--global-cfg` keeps a `GPL` and a `MAS` chunk with the same number
+  apart. Calls to the `GPL` chunk were also counted for the `MAS` one
+  (#94).
+- Packed strings of 7, 15, 23 and so on characters decode at the very
+  end of a chunk, and negative branch targets are ignored (#94).
+- The library exports the string packer, the branch-target helpers and
+  `Symbols::discover` / `Symbols::decorate`, which replace copies in
+  the other tools (#102).
+
+## gpl-asm v0.10.3 (2026-12-26): Fix includes and short lines
+
+- `%search-tail` binds to the right instruction in and after an
+  `@include`, and having none after it is an error (#90).
+- `@include` in the main file is looked up beside that file, as the
+  README said, not in the current directory (#90).
+- A line without padding keeps its parameters. They used to be dropped
+  without a word. A wrong number of parameters is now an error (#90).
+- Non-ASCII characters no longer crash the parser or get garbled in
+  include paths and macros, and a macro name in a comment line is not
+  expanded (#90).
+- A string containing the 0x03 end marker is refused.
+- Text and JSON from all 600 shipped scripts still assemble
+  byte-identical.
+
+## gpl-text v0.2.0 (2026-12-26): Edit safely and translate in batches
+
+- New `export` and `import` commands turn strings into a JSON table and
+  back. An import checks every entry against the file and writes all
+  changes or none; `--dry-run` only checks (#101).
+- `edit` disassembles the edited chunk again before writing, and writes
+  through a temporary file, so an interrupted write cannot damage the
+  GFF. `-o` writes to another file (#89).
+- Strings that are not the last operand can be edited; they used to be
+  missing or mislocated (#80).
+- Only `GPL` and `MAS` chunks are accepted. Warnings go to stderr.
+- Library: `replace_strings` replaces `apply`, which could crash on a
+  wrong length, and `collect_spans` no longer returns a `Result`.
+
+## region-render v0.10.0 (2026-12-26): Overlay blocked tiles and triggers
+
+- `--overlay-gmap` shades cells where movement or sight is blocked
+  (#103).
+- `--overlay-triggers <GPLDATA.GFF>` outlines the move and door
+  triggers that the region's scripts register, labels them with the
+  script they run, and lists them on stderr (#103).
+- Without these flags every shipped region renders exactly as before.
+
 ## gff-edit v0.7.0 (2026-12-26): Keep extracted files inside the output folder
 
 - `gff-cat extract --all` and `dump-text` write bytes that are unsafe

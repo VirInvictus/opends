@@ -22,7 +22,7 @@
 use crate::{EncodeError, encode_instruction};
 use gpl_disasm::{
     DisasmResult, Expression, Instruction, MAX_KNOWN_OPCODE, OPCODES, PARAM_COUNTS, ParamSpec,
-    opcode_name,
+    branch_target_slot, literal_target, opcode_name,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -327,18 +327,12 @@ pub fn retarget_branches(slice: &mut [Instruction], cutoff: usize, delta: isize)
 
 fn retarget_in(slice: &mut [Instruction], cutoff: usize, delta: isize) -> Result<()> {
     for instr in slice.iter_mut() {
-        if let Some(param_idx) = branch_target_param_index(instr) {
+        if let Some(param_idx) = branch_target_slot(instr.opcode) {
             let Some(param) = instr.params.get_mut(param_idx) else {
                 continue;
             };
-            if param.len() != 1 {
+            let Some(target) = literal_target(param) else {
                 continue;
-            }
-            let target = match &param[0] {
-                Expression::Immediate14 { value } => *value as i64,
-                Expression::ImmediateByte { value } => *value as i64,
-                Expression::ImmediateBigNum { value } => *value as i64,
-                _ => continue,
             };
             if target < 0 || (target as usize) < cutoff {
                 continue;
@@ -356,16 +350,6 @@ fn retarget_in(slice: &mut [Instruction], cutoff: usize, delta: isize) -> Result
         }
     }
     Ok(())
-}
-
-/// Which param index of a branch instruction holds the target
-/// offset. Returns `None` for non-branch opcodes.
-fn branch_target_param_index(instr: &Instruction) -> Option<usize> {
-    match instr.opcode {
-        0x12 | 0x13 | 0x3E | 0x3F | 0x63 | 0x64 => Some(0),
-        0x27 => Some(1),
-        _ => None,
-    }
 }
 
 /// True if `opcode`'s `ParamSpec` is one the editor knows how to
