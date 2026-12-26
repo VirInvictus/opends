@@ -23,19 +23,20 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
 - `image-pack --frames-dir` orders numbered files by value. `frame-10`
   used to come before `frame-2`, which scrambled animations of more
-  than ten frames (#82).
+  than ten frames (#76).
 - `image-pack --kind` accepts any case and refuses kinds that hold no
-  bitmap. Lowercase `bmp` used to pack the image upside down.
+  bitmap. Lowercase `bmp` used to pack the image upside down (#92).
 - `--frames-all` deletes the chunk's numbered frames from an earlier
-  run first, so a shorter animation no longer ends with old frames.
+  run first, so a shorter animation no longer ends with old frames
+  (#92).
 - `--gif-fps 0` is refused, and `--all` can no longer be combined with
   `--id`, `--frame`, `--frames-all` or `--gif`, which it ignored.
 - GIF assembly is now one library module, `image_extract::gif`, shared
   with `region-render`. It uses a private temporary folder that is
   removed on failure too, and accepts paths containing `%` or starting
-  with `-`.
+  with `-` (#92, #102).
 - The DS1 RLE decoder refuses a run that reads past its own span. Every
-  shipped image decodes as before.
+  shipped image decodes as before (#76).
 
 ## font-extract v0.1.1 (2026-12-26): Check glyph dimensions
 
@@ -48,7 +49,7 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 ## ovr-carve v0.1.2 (2026-12-26): Reject malformed maps
 
 - Refuse a file shorter than its header and map offsets outside the
-  file with a clear error. They used to crash or wrap around (#86).
+  file with a clear error. They used to crash or wrap around (#82).
 - The "too large" error names the real limit, 33553920 bytes.
 - Output for both games is unchanged.
 
@@ -56,11 +57,11 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
 - Draw entities stored as `PLNR` or `PLAN` the right way up. They were
   flipped top to bottom, which affected 20 Wake of the Ravager regions
-  (#92). Shattered Lands output is unchanged.
+  (#86). Shattered Lands output is unchanged.
 - Refuse a wall map of the wrong length and a region number too large
-  for wall lookup. Both used to crash.
+  for wall lookup. Both used to crash (#86).
 - Remove numbered frames from an earlier run before writing an
-  animation, and refuse `--gif-fps 0`.
+  animation, and refuse `--gif-fps 0` (#92).
 
 ## repro v0.5.1 (2026-12-26): Keep the overlay on paths with spaces
 
