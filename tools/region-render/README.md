@@ -172,7 +172,7 @@ constants (`128`, `98`, `16`) come straight from there. See
 ## `--annotate`
 
 Draws an index marker (ETAB order number, tiny embedded digit
-font, white on a 2x2 anchor) at every entity's anchor pixel on the
+font, white with a black outline, next to a 2x2 white anchor) at every entity's anchor pixel on the
 single-frame PNG. The marker references the ETAB order that
 listing tools use; entity *names* stay out until the OBJEX name
 chain is decoded (no NAME chunks exist in SEGOBJEX; the engine's

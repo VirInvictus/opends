@@ -247,6 +247,21 @@ pub fn draw_text(image: &mut [u8], x: i32, y: i32, text: &str) {
     }
 }
 
+/// [`draw_text`] with a one-pixel black outline, for text that has no
+/// box behind it.
+pub fn draw_outlined_text(image: &mut [u8], x: i32, y: i32, text: &str) {
+    for (c, x) in text.chars().zip((x..).step_by(4)) {
+        for bit in 0..15 {
+            if glyph(c) & (1 << (14 - bit)) != 0 {
+                for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
+                    put(image, x + bit % 3 + dx, y + bit / 3 + dy, [0; 3]);
+                }
+            }
+        }
+    }
+    draw_text(image, x, y, text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +389,20 @@ mod tests {
             assert_eq!(pixel(&image, 35, y), [255; 3]);
             assert_eq!(pixel(&image, 37, y), [255; 3]);
         }
+    }
+
+    #[test]
+    fn outlined_text_has_a_black_edge() {
+        let mut image = blank();
+        draw_outlined_text(&mut image, 10, 10, "11");
+        // The top of a 1 is `.X.`, its bottom row `XXX`.
+        assert_eq!(pixel(&image, 11, 10), [255; 3]);
+        assert_eq!(pixel(&image, 11, 9), [0; 3]);
+        assert_eq!(pixel(&image, 13, 14), [0; 3], "between the digits");
+        assert_eq!(pixel(&image, 14, 14), [255; 3], "over the first one's edge");
+        assert_eq!(pixel(&image, 11, 8), [100; 3]);
+        draw_outlined_text(&mut image, -2, -2, "8");
+        draw_outlined_text(&mut image, W - 1, H - 1, "8");
     }
 
     #[test]

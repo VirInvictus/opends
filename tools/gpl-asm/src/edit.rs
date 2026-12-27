@@ -49,6 +49,7 @@ pub type Result<T> = std::result::Result<T, EditError>;
 /// In-memory edit buffer for one disassembled chunk. Tracks the
 /// instruction list, recomputes total_bytes on every edit, and
 /// shifts branch targets through inserts/deletes/replaces.
+/// An edit that returns an error leaves the buffer as it was.
 pub struct Editor {
     instructions: Vec<Instruction>,
     total_bytes: usize,
@@ -174,16 +175,16 @@ impl Editor {
             instr.length = encoded_length(&instr)?;
         }
         let delta = instr.length as isize;
+        // Retarget first: it is the only step that can fail. The
+        // inserted instruction's own branch target shifts too if
+        // it's >= before_offset (e.g., a forward jump around the
+        // newly inserted code).
+        retarget_in(std::slice::from_mut(&mut instr), before_offset, delta)?;
+        retarget_branches(&mut self.instructions, before_offset, delta)?;
         // Shift subsequent instruction offsets.
         for later in &mut self.instructions[idx..] {
             later.offset = (later.offset as isize + delta) as usize;
         }
-        // Shift branch targets >= before_offset.
-        retarget_branches(&mut self.instructions, before_offset, delta)?;
-        // Also retarget the inserted instruction's own branch
-        // target if it's >= before_offset (e.g., a forward jump
-        // around the newly inserted code).
-        retarget_in(std::slice::from_mut(&mut instr), before_offset, delta)?;
         self.instructions.insert(idx, instr);
         shift_labels(&mut self.labels, before_offset, delta);
         self.total_bytes = (self.total_bytes as isize + delta) as usize;
@@ -212,10 +213,13 @@ impl Editor {
             .ok_or(EditError::NoInstructionAt { offset: at_offset })?;
         let removed = self.instructions.remove(idx);
         let delta = -(removed.length as isize);
+        if let Err(e) = retarget_branches(&mut self.instructions, at_offset + 1, delta) {
+            self.instructions.insert(idx, removed);
+            return Err(e);
+        }
         for later in &mut self.instructions[idx..] {
             later.offset = (later.offset as isize + delta) as usize;
         }
-        retarget_branches(&mut self.instructions, at_offset + 1, delta)?;
         // Labels at the deleted offset are removed; labels above
         // shift down.
         self.labels.retain(|_, off| *off != at_offset);
@@ -256,10 +260,13 @@ impl Editor {
         let old = std::mem::replace(&mut self.instructions[idx], new);
         if delta != 0 {
             let after_offset = at_offset + old_len;
+            if let Err(e) = retarget_branches(&mut self.instructions, after_offset, delta) {
+                self.instructions[idx] = old;
+                return Err(e);
+            }
             for later in &mut self.instructions[idx + 1..] {
                 later.offset = (later.offset as isize + delta) as usize;
             }
-            retarget_branches(&mut self.instructions, after_offset, delta)?;
             shift_labels(&mut self.labels, after_offset, delta);
         }
         self.total_bytes = (self.total_bytes as isize + delta) as usize;
@@ -320,34 +327,35 @@ fn encoded_length(instr: &Instruction) -> Result<usize> {
 }
 
 /// Shift branch targets `>= cutoff` by `delta` across all
-/// instructions in `slice`.
+/// instructions in `slice`. On an error nothing is changed.
 pub fn retarget_branches(slice: &mut [Instruction], cutoff: usize, delta: isize) -> Result<()> {
     retarget_in(slice, cutoff, delta)
 }
 
 fn retarget_in(slice: &mut [Instruction], cutoff: usize, delta: isize) -> Result<()> {
-    for instr in slice.iter_mut() {
-        if let Some(param_idx) = branch_target_slot(instr.opcode) {
-            let Some(param) = instr.params.get_mut(param_idx) else {
-                continue;
-            };
-            let Some(target) = literal_target(param) else {
-                continue;
-            };
-            if target < 0 || (target as usize) < cutoff {
-                continue;
-            }
-            let new_target = target + delta as i64;
-            // Branch targets are Immediate14 operands: 15 bits, high
-            // byte < 0x80. u16::MAX would encode a byte the VM and the
-            // disassembler read as an opcode.
-            if !(0..=0x7FFF).contains(&new_target) {
-                return Err(EditError::BranchOverflow { target: new_target });
-            }
-            param[0] = Expression::Immediate14 {
-                value: new_target as u16,
-            };
+    // Work out every new target before writing any.
+    let mut shifted = Vec::new();
+    for (i, instr) in slice.iter().enumerate() {
+        let Some(param_idx) = branch_target_slot(instr.opcode) else {
+            continue;
+        };
+        let Some(target) = instr.params.get(param_idx).and_then(|p| literal_target(p)) else {
+            continue;
+        };
+        if target < 0 || (target as usize) < cutoff {
+            continue;
         }
+        let new_target = target + delta as i64;
+        // Branch targets are Immediate14 operands: 15 bits, high
+        // byte < 0x80. u16::MAX would encode a byte the VM and the
+        // disassembler read as an opcode.
+        if !(0..=0x7FFF).contains(&new_target) {
+            return Err(EditError::BranchOverflow { target: new_target });
+        }
+        shifted.push((i, param_idx, new_target as u16));
+    }
+    for (i, param_idx, value) in shifted {
+        slice[i].params[param_idx][0] = Expression::Immediate14 { value };
     }
     Ok(())
 }
@@ -535,5 +543,56 @@ mod tests {
             matches!(err, EditError::BranchOverflow { target: 0x8000 }),
             "got {err:?}"
         );
+    }
+
+    /// What an edit can change, for comparing before and after.
+    fn state(ed: &Editor) -> (Vec<Instruction>, usize, HashMap<String, usize>) {
+        (ed.instructions.clone(), ed.total_bytes, ed.labels.clone())
+    }
+
+    /// Two branches, the second aimed at the Immediate14 ceiling, so
+    /// growing the chunk fails after the first one was reached.
+    fn chunk_at_the_ceiling() -> Editor {
+        let mut bytes = vec![0x3E, 0x00, 0x07, 0x3E, 0x7F, 0xFF];
+        bytes.extend(vec![0x67; 0x7FFF]);
+        Editor::from_result(synth_chunk(&bytes))
+    }
+
+    #[test]
+    fn a_failed_insert_changes_nothing() {
+        let mut ed = chunk_at_the_ceiling();
+        let before = state(&ed);
+        let endif = Editor::make_simple(0x67).unwrap();
+        ed.insert_instruction(0x06, endif).unwrap_err();
+        assert!(state(&ed) == before);
+
+        // The inserted instruction's own target overflows.
+        let mut ed = Editor::from_result(synth_chunk(&[0x3E, 0x00, 0x04, 0x67, 0x67]));
+        let before = state(&ed);
+        let target = vec![Expression::Immediate14 { value: 0x7FFF }];
+        let jump = Editor::make_instruction(0x12, vec![target], None).unwrap();
+        ed.insert_instruction(0x03, jump).unwrap_err();
+        assert!(state(&ed) == before);
+    }
+
+    #[test]
+    fn a_failed_replace_changes_nothing() {
+        let mut ed = chunk_at_the_ceiling();
+        let before = state(&ed);
+        let target = vec![Expression::Immediate14 { value: 0 }];
+        let jump = Editor::make_instruction(0x12, vec![target], None).unwrap();
+        ed.replace_instruction(0x06, jump).unwrap_err();
+        assert!(state(&ed) == before);
+    }
+
+    #[test]
+    fn a_failed_delete_changes_nothing() {
+        // The last branch aims inside the first instruction, so taking
+        // that one out would leave it a negative target.
+        let result = synth_chunk(&[0x3E, 0x00, 0x06, 0x3E, 0x00, 0x06, 0x3E, 0x00, 0x01]);
+        let mut ed = Editor::from_result(result);
+        let before = state(&ed);
+        ed.delete_instruction(0).unwrap_err();
+        assert!(state(&ed) == before);
     }
 }

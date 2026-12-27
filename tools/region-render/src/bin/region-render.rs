@@ -584,7 +584,7 @@ fn print_triggers(region: i32, scan: &overlay::TriggerScan) {
 /// render in the overlay module's 3x5 font. Entity names stay out until the OBJEX name
 /// chain is decoded; markers reference the ETAB order.
 mod annotate {
-    use region_render::{EntityRecord, overlay::draw_text};
+    use region_render::{EntityRecord, overlay::draw_outlined_text};
 
     /// Draw `#idx` at each entity's anchor pixel. Returns the image.
     pub fn draw_entity_labels(
@@ -607,7 +607,7 @@ mod annotate {
                     image[at + 2] = 255;
                 }
             }
-            draw_text(&mut image, x + 3, y - 6, &i.to_string());
+            draw_outlined_text(&mut image, x + 3, y - 6, &i.to_string());
         }
         image
     }

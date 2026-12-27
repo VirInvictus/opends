@@ -12,6 +12,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -25,12 +26,20 @@ VERSION = (HERE / "VERSION").read_text().strip()
 REPO_ROOT = HERE.parents[1]
 DEFAULT_MANIFEST_DIR = REPO_ROOT / "docs" / "source-hashes"
 
-DEFAULT_PATHS = {
-    "ds1": Path.home() / ".wine" / "drive_c" / "GOG Games" / "Dark Sun",
-    "ds2": Path.home() / ".wine" / "drive_c" / "GOG Games" / "Dark Sun 2",
-}
+GOG_FOLDERS = {"ds1": "Dark Sun", "ds2": "Dark Sun 2"}
 
 BACKUP_DIR = "__verify-install-backup"
+
+
+def default_paths(game: str) -> list[Path]:
+    """Where an install is looked for without --path, in this order."""
+    wine = Path(os.environ.get("WINEPREFIX") or Path.home() / ".wine")
+    paths = [wine / "drive_c" / "GOG Games" / GOG_FOLDERS[game]]
+    if os.name == "nt":
+        paths.insert(0, Path("C:/GOG Games") / GOG_FOLDERS[game])
+    # The unpacked copy the other tools and tests read.
+    paths.append(REPO_ROOT / ".games" / game)
+    return paths
 
 
 def sha256_file(path: Path) -> str:
@@ -542,7 +551,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--path",
         type=Path,
         default=None,
-        help="path to install (default: ~/.wine/drive_c/GOG Games/{Dark Sun, Dark Sun 2})",
+        help=(
+            "path to install (default: the GOG folder under C: or the Wine "
+            "prefix, then this repository's .games/<game>)"
+        ),
     )
     p.add_argument(
         "--manifest",
@@ -747,6 +759,35 @@ def _selftest_filename_case(tmp: Path, ok) -> None:
     ok("names differing only by case refuse", rc == 2 and "a.dat" in text)
 
 
+def _selftest_default_paths(tmp: Path, ok) -> None:
+    """Without --path the known places are tried in order (#112)."""
+    install, manifest, _ = _selftest_fixture(tmp)
+    missing = tmp / "missing"
+    global default_paths
+    real_paths = default_paths
+    try:
+        default_paths = lambda _game: [missing, install]  # noqa: E731
+        rc, text = _run_quiet("--manifest", str(manifest))
+        ok("the first existing place is used", rc == 0 and str(install) in text)
+        default_paths = lambda _game: [missing]  # noqa: E731
+        rc, text = _run_quiet("--manifest", str(manifest))
+        ok("no install names the places tried", rc == 2 and str(missing) in text)
+    finally:
+        default_paths = real_paths
+    old = os.environ.get("WINEPREFIX")
+    os.environ["WINEPREFIX"] = str(tmp)
+    try:
+        ok(
+            "WINEPREFIX is honoured",
+            any(tmp in p.parents for p in default_paths("ds1")),
+        )
+    finally:
+        if old is None:
+            del os.environ["WINEPREFIX"]
+        else:
+            os.environ["WINEPREFIX"] = old
+
+
 def selftest() -> int:
     """Checks that need no installer or game files: the repair clobber
     guard, the exit codes, and filename-case handling.
@@ -806,6 +847,8 @@ def selftest() -> int:
         _selftest_exit_codes(Path(td), ok)
     with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
         _selftest_filename_case(Path(td), ok)
+    with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
+        _selftest_default_paths(Path(td), ok)
 
     print()
     if failures:
@@ -821,7 +864,17 @@ def main(argv: list[str] | None = None) -> int:
         return selftest()
     args = build_parser().parse_args(argv)
     if args.path is None:
-        args.path = DEFAULT_PATHS[args.game]
+        places = default_paths(args.game)
+        args.path = next((p for p in places if p.is_dir()), None)
+        if args.path is None:
+            print(
+                "error: no install found; give its folder with --path", file=sys.stderr
+            )
+            for place in places:
+                print(f"  looked in {place}", file=sys.stderr)
+            return 2
+        # stderr: --json promises one document on stdout.
+        print(f"using the install at {args.path}", file=sys.stderr)
     if args.capture:
         return cmd_capture(args)
     return cmd_verify(args)

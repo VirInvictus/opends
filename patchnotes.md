@@ -4,6 +4,25 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## region-render v0.10.1 (2026-12-27): Outline the entity numbers
+
+- `--annotate` now draws its numbers with the black outline the help
+  always described, so they stay readable on light ground (#112).
+
+## verify-install v0.4.1 (2026-12-27): Find installs outside the Wine folder
+
+- With no `--path`, it now also looks in `C:\GOG Games` on Windows, in
+  the prefix named by `$WINEPREFIX`, and in this repository's
+  `.games/<game>`. It says which one it uses. The usual Wine folder still
+  comes first on Linux (#112).
+- If it finds none, it lists the places it looked in.
+
+## gpl-asm v0.10.4 (2026-12-27): Leave the chunk unchanged when an edit fails
+
+- An insert, delete or replace that fails because a jump target would no
+  longer fit now leaves the `Editor` as it was. Before, some targets and
+  offsets were already changed (#112).
+
 ## Release script fix (2026-12-26): Keep compiled Python files out of player zips
 
 - `tools/build-release.sh` now removes the caches its own checks write,

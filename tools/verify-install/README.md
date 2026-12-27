@@ -17,8 +17,10 @@ installer.
 ### Verify (default mode)
 
 ```sh
-# With no --path, it looks where Wine puts a GOG install:
-# ~/.wine/drive_c/GOG Games/Dark Sun (or "Dark Sun 2").
+# With no --path, it uses the first of these that exists, and says
+# which: C:\GOG Games\Dark Sun on Windows, the same folder in the Wine
+# prefix ($WINEPREFIX, or ~/.wine), then this repository's .games/ds1.
+# (For ds2 the folder is "Dark Sun 2".)
 python3 verify-install.py --game ds1
 
 # Verify a custom path.

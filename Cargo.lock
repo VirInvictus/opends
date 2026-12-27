@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "gpl-asm"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "region-render"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "clap",
