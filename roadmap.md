@@ -42,8 +42,8 @@ tool that had an open bug (versions in
 Open work: the backlog below, phases 7 to 10 (they need the game
 running), and the issue queue:
 
-- needs the game running: #18 (the QA that gates 0.2.0 final), #21,
-  #53, #67, #69;
+- needs the game running: #18 (the QA that gates 0.2.0 final), #21;
+- ready to do: #69;
 - waits for the DS2 translation data: #54;
 - community threads: #13, #14, #49, #66.
 
@@ -240,8 +240,6 @@ The [Godot spike](port-spike/) is historical. A replacement engine is not
 a later phase of this roadmap. Keep the existing patch and runtime QA
 gates, but spend new effort on the toolkit and the evidence behind it:
 
-- Check [the DS1 region palette hypothesis #53](https://github.com/VirInvictus/opends/issues/53)
-  independently and record what matches, what does not, and who found it.
 - Keep the [documentation index](docs/README.md) useful as the reference
   grows. Each new finding belongs in a canonical reference with its
   source, verification status, and a reproducible check when possible.

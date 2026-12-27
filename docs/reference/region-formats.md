@@ -49,7 +49,7 @@ id, shared with RMAP/MAP and GMAP):
 |---:|---|---|
 | 0 | s16 | xpos, 0..2047 px |
 | 2 | s16 | ypos, 0..1567 px |
-| 4 | s8 | zpos (small vertical nudge; libgff's name, region-render subtracts it from y; corpus values 0/10/30/32/36/64/85 in a handful of regions) |
+| 4 | s8 | zpos (small vertical nudge; libgff's name; the game subtracts it from y only once the object moves or animates, see below; corpus values 0/10/30/32/36/64/85 in a handful of regions) |
 | 5 | u8 | flags (below) |
 | 6 | s16 | object id: **DS1 always negative, DS2 always positive**; abs() = the OJFF/RDFF id (13,028 DS1 + 13,559 DS2 placements, 100% resolve) |
 
@@ -83,9 +83,10 @@ the 25 placements whose ETAB byte-4 z differs from the object's
 OWN OJFF zpos byte (+0x0A of the SEGOBJEX.GFF record) -- region
 8: 1, region 14: 11, region 42: 9, region 45: 4 -- because the
 build y subtracts the object's z while the recompute subtracts
-the ETAB z; 20 of the 25 are static-priority, and for those
-region-render's unconditional nudge (which matches the ETAB z)
-differs from the game until the object moves. The earlier "44
+the ETAB z; 20 of the 25 are static-priority. region-render
+follows the build y since 0.11.0, and the ETAB z only for the later
+frames of an animation. DS2's build routine (file 0x27E1B) uses the
+same formula, and none of its 13,559 placements differ. The earlier "44
 statics" framing was the wrong filter: 32 of those 44 have equal
 z in both records, and 8 placements with a zero ETAB z but a
 nonzero object z had been missed entirely. 137 DS1 placements

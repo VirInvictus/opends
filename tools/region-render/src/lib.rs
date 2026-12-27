@@ -24,8 +24,7 @@
 //!
 //! Out of scope for v0.2 were entities (`ETAB` + `OJFF` + `BMP `)
 //! and animated palette colors; both shipped later (v0.6.0 and
-//! v0.8.0). Still out of scope: GMAP flag visualisation, DS2 wall
-//! discovery, per-region DS1 palette selection, and DS2's
+//! v0.8.0). Still out of scope: DS2 wall discovery and DS2's
 //! palette-cycle registration site (only DS1's is decoded).
 //!
 //! See `docs/reference/file-formats.md` "Maps and world > Region geometry"
@@ -170,7 +169,9 @@ pub struct RegionMap {
 
 /// One entry from a region's `ETAB` chunk (8 bytes). Resolved
 /// through OJFF to a sprite placed at `(x - ojff.x_offset,
-/// y - ojff.y_offset - y_offset)`.
+/// y - ojff.y_offset - z)`, where `z` is the object's own height
+/// until it moves or animates, and `y_offset` after that
+/// (docs/reference/region-formats.md 3).
 #[derive(Debug, Clone)]
 pub struct EntityRecord {
     pub x: i16,
@@ -313,7 +314,8 @@ pub fn rotate_palette_range(palette: &mut Palette, first: u8, count: u8) {
 /// transparent. For entity sprites `x_offset` / `y_offset`
 /// come from the OJFF chunk's anchor metadata (subtracted from
 /// the ETAB record's position to find the top-left of the
-/// sprite); walls leave both at 0.
+/// sprite), and `z_offset` is that object's own height; walls
+/// leave all three at 0.
 #[derive(Debug, Clone)]
 struct WallSprite {
     width: u16,
@@ -321,6 +323,16 @@ struct WallSprite {
     pixels: Vec<u8>,
     x_offset: i16,
     y_offset: i16,
+    z_offset: i8,
+}
+
+/// An `OJFF` chunk's anchor metadata.
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    bmp_number: u16,
+    x: i16,
+    y: i16,
+    z: i8,
 }
 
 /// Reason a `TILE` chunk couldn't be turned into a 16x16 tile.
@@ -458,10 +470,11 @@ impl RegionMap {
     /// 2,419 BMP). DS2 entity art lives in `OBJEX.GFF` (4,479
     /// OJFF + 3,727 BMP).
     pub fn with_entities_from(&mut self, entities_gff: &Gff) -> Result<()> {
-        self.load_entities(entities_gff, |region, id, bytes, x_offset, y_offset| {
+        self.load_entities(entities_gff, |region, id, bytes, anchor| {
             let mut sprite = decode_sprite(id, bytes, ENTITY_ROWS)?;
-            sprite.x_offset = x_offset;
-            sprite.y_offset = y_offset;
+            sprite.x_offset = anchor.x;
+            sprite.y_offset = anchor.y;
+            sprite.z_offset = anchor.z;
             region.entity_sprites.insert(id, sprite);
             Ok(())
         });
@@ -469,7 +482,7 @@ impl RegionMap {
     }
 
     /// Resolve every `OJFF` id in `ETAB` to its bitmap chunk and hand
-    /// `(id, bitmap bytes, x offset, y offset)` to `store`. Whatever
+    /// `(id, bitmap bytes, anchor)` to `store`. Whatever
     /// does not resolve or decode is recorded, not fatal.
     fn load_entities(
         &mut self,
@@ -478,8 +491,7 @@ impl RegionMap {
             &mut Self,
             i32,
             &[u8],
-            i16,
-            i16,
+            Anchor,
         ) -> std::result::Result<(), TileDecodeFailure>,
     ) {
         if self.entities.is_empty() {
@@ -494,10 +506,11 @@ impl RegionMap {
             };
             let result = match parse_ojff(ojff_bytes) {
                 None => Err(format!("OJFF too short ({} bytes)", ojff_bytes.len())),
-                Some((bmp_number, x_off, y_off)) => {
+                Some(anchor) => {
+                    let bmp_number = anchor.bmp_number;
                     match entities_gff.read(BMP_KIND, bmp_number as i32) {
                         None => Err(format!("BMP id {bmp_number} not in entities GFF")),
-                        Some(bytes) => store(self, ojff_id, bytes, x_off, y_off)
+                        Some(bytes) => store(self, ojff_id, bytes, anchor)
                             .map_err(|f| format!("BMP id {bmp_number}: {}", f.reason)),
                     }
                 }
@@ -536,8 +549,8 @@ impl RegionMap {
     /// [`entity_sprites`]: RegionMap::entity_sprites
     /// [`render_indexed_frame`]: RegionMap::render_indexed_frame
     pub fn with_animated_entities_from(&mut self, entities_gff: &Gff) -> Result<()> {
-        self.load_entities(entities_gff, |region, id, bytes, x_offset, y_offset| {
-            let frames = decode_all_sprite_frames(id, bytes, x_offset, y_offset)?;
+        self.load_entities(entities_gff, |region, id, bytes, anchor| {
+            let frames = decode_all_sprite_frames(id, bytes, anchor)?;
             region.entity_sprite_frames.insert(id, frames);
             Ok(())
         });
@@ -690,25 +703,36 @@ impl RegionMap {
             }
         }
         // 3. Entity sprites (top of stack; ETAB-defined NPCs,
-        // props, trees, etc.). Position per RegionTool.java:264-267:
+        // props, trees, etc.). The game places a loaded region with
+        // the object's own height and switches to the ETAB record's
+        // once it animates (region-formats.md 3):
         //   x = etab.x - ojff.x_offset
-        //   y = etab.y - ojff.y_offset - etab.y_offset
+        //   y = etab.y - ojff.y_offset - (ojff.z or etab.y_offset)
         for ent in &self.entities {
             let id = ent.ojff_id();
+            let mut animated = false;
             let sprite = match animated_frame {
                 Some(f) => self
                     .entity_sprite_frames
                     .get(&id)
                     .filter(|v| !v.is_empty())
-                    .map(|frames| &frames[f % frames.len()])
+                    .map(|frames| {
+                        animated = f > 0 && frames.len() > 1;
+                        &frames[f % frames.len()]
+                    })
                     .or_else(|| self.entity_sprites.get(&id)),
                 None => self.entity_sprites.get(&id),
             };
             let Some(sprite) = sprite else {
                 continue;
             };
+            let z = if animated {
+                ent.y_offset
+            } else {
+                sprite.z_offset
+            };
             let dst_x = ent.x as i32 - sprite.x_offset as i32;
-            let dst_y = ent.y as i32 - sprite.y_offset as i32 - ent.y_offset as i32;
+            let dst_y = ent.y as i32 - sprite.y_offset as i32 - z as i32;
             if ent.mirrored {
                 overlay_sprite_mirrored(&mut out, sprite, dst_x, dst_y);
             } else {
@@ -777,6 +801,20 @@ fn write_indexed_png(path: &Path, pixels: &[u8], palette: &Palette) -> Result<()
     Ok(())
 }
 
+/// The palette DS1 loads for a region: the `PAL ` chunk in
+/// `GPLDATA.GFF` whose id is the region number (DSUN.EXE file
+/// 0x26EDB; docs/reference/dsun-exe-re.md 3.3). `None` when `region` is
+/// not a DS1 region or has no such chunk.
+pub fn ds1_region_palette(region: &Gff, gpldata: &Gff) -> Result<Option<Palette>> {
+    let Some((_, number)) = read_first_with_id(region, RMAP_KIND) else {
+        return Ok(None);
+    };
+    let Some(bytes) = gpldata.read(FourCC(*b"PAL "), number) else {
+        return Ok(None);
+    };
+    Ok(Some(Palette::from_bytes(bytes)?))
+}
+
 /// Try to pull a `PAL ` / `CPAL` palette out of `gff` directly.
 /// Mirrors `image-extract`'s default rule: prefer the lowest-id
 /// `PAL `, then the lowest-id `CPAL`. Returns `None` if neither
@@ -841,6 +879,7 @@ fn decode_sprite(
         pixels: frame.indices,
         x_offset: 0,
         y_offset: 0,
+        z_offset: 0,
     })
 }
 
@@ -853,8 +892,7 @@ fn decode_sprite(
 fn decode_all_sprite_frames(
     wall_id: i32,
     bytes: &[u8],
-    x_offset: i16,
-    y_offset: i16,
+    anchor: Anchor,
 ) -> std::result::Result<Vec<WallSprite>, TileDecodeFailure> {
     let fail = |reason: String| TileDecodeFailure {
         tile_id: wall_id,
@@ -871,8 +909,9 @@ fn decode_all_sprite_frames(
                 width: frame.width,
                 height: frame.height,
                 pixels: frame.indices,
-                x_offset,
-                y_offset,
+                x_offset: anchor.x,
+                y_offset: anchor.y,
+                z_offset: anchor.z,
             }),
             Err(_) => {
                 // Skip the bad frame; the cycle wraps without it.
@@ -914,23 +953,26 @@ fn parse_etab(bytes: &[u8]) -> Vec<EntityRecord> {
     out
 }
 
-/// Parse an `OJFF` chunk's anchor metadata.
-/// Returns `(bmp_number, x_offset, y_offset)` per
-/// `RegionTool.java:319`-`331`:
+/// Parse an `OJFF` chunk's anchor metadata, per
+/// `RegionTool.java:319`-`331`, and the height the game adds
+/// (region-formats.md 3):
 ///
 /// | offset | type | field    |
 /// |--------|------|----------|
 /// | 0x02   | s16  | x_offset |
 /// | 0x04   | s16  | y_offset |
+/// | 0x0A   | s8   | z_offset |
 /// | 0x0C   | u16  | bmp_number |
-fn parse_ojff(bytes: &[u8]) -> Option<(u16, i16, i16)> {
+fn parse_ojff(bytes: &[u8]) -> Option<Anchor> {
     if bytes.len() < 0x0E {
         return None;
     }
-    let x_off = i16::from_le_bytes([bytes[0x02], bytes[0x03]]);
-    let y_off = i16::from_le_bytes([bytes[0x04], bytes[0x05]]);
-    let bmp_number = u16::from_le_bytes([bytes[0x0C], bytes[0x0D]]);
-    Some((bmp_number, x_off, y_off))
+    Some(Anchor {
+        bmp_number: u16::from_le_bytes([bytes[0x0C], bytes[0x0D]]),
+        x: i16::from_le_bytes([bytes[0x02], bytes[0x03]]),
+        y: i16::from_le_bytes([bytes[0x04], bytes[0x05]]),
+        z: bytes[0x0A] as i8,
+    })
 }
 
 /// Composite a sprite onto the rendered buffer at
@@ -1190,7 +1232,8 @@ mod tests {
     #[test]
     fn mirrored_and_animated_entities_composite_in_place() {
         // x=100, y=50, y_offset=3, flags 0x80 (mirrored), OJFF 7, whose
-        // own offsets are (2, 1).
+        // own offsets are (2, 1) and height 5. The height holds until
+        // the entity animates; then the ETAB record's 3 replaces it.
         let mut etab = Vec::new();
         etab.extend_from_slice(&100i16.to_le_bytes());
         etab.extend_from_slice(&50i16.to_le_bytes());
@@ -1210,6 +1253,7 @@ mod tests {
         let mut ojff = vec![0u8; 0x0E];
         ojff[2] = 2; // x offset
         ojff[4] = 1; // y offset
+        ojff[0x0A] = 5; // height
         ojff[0x0C] = 9;
         let gff = region_gff(
             2,
@@ -1218,15 +1262,34 @@ mod tests {
         let mut region = RegionMap::from_gff(&gff, tiny_palette()).unwrap();
         region.tiles.insert(0, solid_tile(9));
         region.with_animated_entities_from(&gff).unwrap();
-        for (index, want) in [[3, 9, 2, 1], [6, 9, 5, 4], [3, 9, 2, 1]]
+        for (index, (want, z)) in [([3, 9, 2, 1], 5), ([6, 9, 5, 4], 3), ([3, 9, 2, 1], 3)]
             .iter()
             .enumerate()
         {
             let image = region.render_indexed_frame(index);
-            let start = (50 - 1 - 3) * REGION_PIXEL_WIDTH + 100 - 2;
+            let start = (50 - 1 - z) * REGION_PIXEL_WIDTH + 100 - 2;
             assert_eq!(image[start..][..4], *want, "frame {index}");
             assert_eq!(image.iter().filter(|&&p| p != 9).count(), 3);
         }
+        // A still render shows the region as loaded.
+        region.with_entities_from(&gff).unwrap();
+        let image = region.render_indexed();
+        let start = (50 - 1 - 5) * REGION_PIXEL_WIDTH + 100 - 2;
+        assert_eq!(image[start..][..4], [3, 9, 2, 1]);
+    }
+
+    #[test]
+    fn ds1_regions_use_the_palette_with_their_number() {
+        let pal = |v: u8| vec![v; image_extract::PALETTE_CHUNK_LEN];
+        let mut b = gff_edit::GffBuilder::new();
+        b.add_chunk(FourCC(*b"PAL "), 2, pal(1));
+        b.add_chunk(FourCC(*b"PAL "), 42, pal(2));
+        let gpldata = Gff::from_bytes(b.build().unwrap()).unwrap();
+        let want = Palette::from_bytes(&pal(2)).unwrap();
+        let got = ds1_region_palette(&region_gff(42, &[]), &gpldata).unwrap();
+        assert_eq!(got.unwrap().colors, want.colors);
+        let none = ds1_region_palette(&region_gff(255, &[]), &gpldata).unwrap();
+        assert!(none.is_none());
     }
 
     #[test]

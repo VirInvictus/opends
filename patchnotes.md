@@ -4,6 +4,21 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## region-render v0.11.0 (2026-12-27): Use each DS1 region's own palette and start positions
+
+- DS1 maps now come out in the game's colours. Each region has its own
+  palette in `GPLDATA.GFF`, under the region's number, and the renderer
+  uses it by default. Before, every map had one reddish palette that
+  belongs to no region. `--palette-preset ds1-rust` gives the old look
+  (#53).
+- Objects stand where the game puts them when a region loads. This moves
+  25 objects in regions 8, 14, 42 and 45; in animated renders those with
+  several frames shift from the second frame on, as in the game (#67).
+- DS2 maps are unchanged.
+- Both rules are read from `DSUN.EXE`. Zenlor and Arkana found the
+  palette rule and Preserver the height rule. We have not compared the
+  renders with the running game; the QA packet has the checks (P1, P2).
+
 ## region-render v0.10.1 (2026-12-27): Outline the entity numbers
 
 - `--annotate` now draws its numbers with the black outline the help

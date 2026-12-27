@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use gff_edit::{FourCC, Gff};
 use image_extract::Palette;
-use region_render::{REGION_PIXEL_HEIGHT, REGION_PIXEL_WIDTH, RegionMap, inline_palette};
+use region_render::{
+    REGION_PIXEL_HEIGHT, REGION_PIXEL_WIDTH, RegionMap, ds1_region_palette, inline_palette,
+};
 
 fn corpus_roots() -> Vec<PathBuf> {
     ["ds1", "ds2"]
@@ -177,4 +179,23 @@ fn every_region_renders_clean() {
     if corpus_roots()[0].is_dir() {
         assert!(total_regions > 0, "no regions rendered from on-disk corpus");
     }
+}
+
+#[test]
+fn every_ds1_region_but_the_last_has_its_own_palette() {
+    let regions = collect_region_gffs(&corpus_roots()[0]);
+    if regions.is_empty() {
+        eprintln!("skipping DS1 palettes: .games/ds1 absent");
+        return;
+    }
+    let gpldata = Gff::open(corpus_roots()[0].join("GPLDATA.GFF")).unwrap();
+    let without: Vec<_> = regions
+        .iter()
+        .filter(|p| {
+            let region = Gff::open(p).unwrap();
+            ds1_region_palette(&region, &gpldata).unwrap().is_none()
+        })
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(without, ["RGNFF.GFF"]);
 }

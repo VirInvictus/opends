@@ -1,6 +1,6 @@
 [package]
 name = "region-render"
-version = "0.10.1"
+version = "0.11.0"
 description = "Render Dark Sun region GFFs (tiles, walls, entities) as palette-indexed PNG, with animated entities and palette."
 readme = "README.md"
 edition.workspace = true

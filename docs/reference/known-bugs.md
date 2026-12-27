@@ -1127,9 +1127,8 @@ entries are counted 0-based.
    this row's earlier 137/44/24 provisional framing (137 nonzero
    ETAB nudges remain true; 32 of the 44 nonzero-nudge statics
    have equal z in both records, and 8 zero-ETAB-z placements
-   with a nonzero object z had been missed). region-render's
-   unconditional nudge diverges from the game for the 20 static
-   placements of the divergence set only.
+   with a nonzero object z had been missed). region-render
+   follows the game's build phase since 0.11.0.
 9. **Region exits** (their item 9): offer accepted. Their count:
    52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
    every one a party teleport with its destination region -- the

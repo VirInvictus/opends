@@ -327,11 +327,12 @@ DS1 and DS2 differ in where the palette ships:
 
 | Game | Inline `PAL ` in `RGN??.GFF`? | Resolution                                |
 |------|-------------------------------|-------------------------------------------|
-| DS1  | No.                           | Use `RESOURCE.GFF:PAL :1000` by default.  |
+| DS1  | No.                           | `GPLDATA.GFF:PAL :<region number>`.       |
 | DS2  | Yes (id `1`).                 | Use the inline chunk.                     |
 
-`RegionTool.java:196`-`198` follows the same rule, with the
-`--pal <path>` CLI flag as an explicit override.
+The DS1 rule is the game's own
+([dsun-exe-re.md §3.3](dsun-exe-re.md)). `RegionTool.java:196`-`198`
+reads an inline chunk and otherwise asks for `--pal <path>`.
 
 ##### `ETAB` (entity placements)
 
@@ -346,8 +347,11 @@ DS1 and DS2 differ in where the palette ships:
 | 5      | u8     | `byte5` (bit 7 = `mirrored`) |
 | 6      | s16    | `ojff_number` (negative-encoded object id, see below) |
 
-Each record places an `OJFF`-defined sprite at `(x, y - yOffset)`
-with optional horizontal mirroring; `region-render` draws the
+Each record places an `OJFF`-defined sprite at `(x, y)`, less the
+object's own offsets and a height, with optional horizontal mirroring.
+The height is the object's own (`OJFF` +0x0A) until it moves or
+animates, and `y_offset` after that
+([region-formats.md §3](region-formats.md)); `region-render` draws the
 entity layer (since v0.5.0) and animates it (since v0.6.0).
 Measured 2026-09-10 on DS1's `RGN1E`/`RGN1F` ETABs:
 `ojff_number` values are negative (range observed -30106..-39),

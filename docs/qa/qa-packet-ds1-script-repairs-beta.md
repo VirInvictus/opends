@@ -145,6 +145,21 @@ Option (turn on with `--enable`):
   once. Without the option it starts after a wait; tell us roughly how
   long, with the walk cursor active.
 
+## Checks of our reading
+
+These need no fix. They test what we read in the program against the
+game. Take a screenshot (Ctrl+F5) at the place and compare it with a
+render of the same region:
+`region-render <install>/RGN2A.GFF -o rgn2a.png`.
+
+- **P1. Region colours**: the arena (region 0x2A), region 2, the Elven
+  Caravan (0x1A) and region 0x1C. Pass: the ground, walls and objects
+  have the same colours as the render (#53).
+- **P2. Object heights**: right after entering the region, without
+  touching anything. Region 14 at tiles 98,18 and 121,24; region 42 at
+  tile 59,18; region 45 at tiles 108,55 and 105,57. Pass: the object
+  stands where the render puts it, not 20 to 64 pixels off (#67).
+
 ## Reporting
 
 Open an issue at
@@ -152,7 +167,7 @@ Open an issue at
 titled `beta QA: <site letter(s)> <pass/fail>` with:
 
 ```
-site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2
+site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2, P1, P2
 result:       pass / fail per site
 game version: GOG 1.10
 fixes enabled: (paste from --status)

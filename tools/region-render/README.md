@@ -42,7 +42,7 @@ from the scripts. PNG output uses the `png` crate.
 # Render a DS2 region (palette comes from the inline `PAL ` chunk):
 region-render .games/ds2/RGN001.GFF -o rgn001.png
 
-# Render a DS1 region (default falls back to RESOURCE.GFF:PAL:1000):
+# Render a DS1 region (palette comes from the sibling GPLDATA.GFF):
 region-render .games/ds1/RGN02.GFF -o rgn02.png
 
 # Pick a different palette explicitly:
@@ -77,14 +77,18 @@ period in frame ticks.
 | 3          | `--palette <gff>:<KIND>:<id>` (explicit GFF chunk)  |
 | 4          | Inline `PAL ` (lowest id) in the region GFF         |
 | 5          | Inline `CPAL` (lowest id) in the region GFF         |
-| 6          | Sibling `RESOURCE.GFF:CPAL:200`, then `PAL :1000`   |
-| 7          | Error with a discoverability hint                   |
+| 6          | DS1: `PAL ` with the region's number in the sibling `GPLDATA.GFF` |
+| 7          | Sibling `RESOURCE.GFF:CPAL:200`, then `PAL :1000`   |
+| 8          | Error with a discoverability hint                   |
 
-DS2 region GFFs ship an inline `PAL ` (typically id `1`), so the
-default just works. DS1 region GFFs ship no inline palette and
-fall through to the `RESOURCE.GFF` lookup (CPAL:200 first, the
-engine-default reading per `docs/reference/dsun-exe-re.md`; `PAL :1000` if
-CPAL:200 is absent).
+DS2 region GFFs ship an inline `PAL ` (typically id `1`). DS1 region
+GFFs ship none: the game loads the `PAL ` chunk of `GPLDATA.GFF` whose
+id is the region number (`docs/reference/dsun-exe-re.md` §3.3), and so
+does this tool since 0.11.0. The rule is read from `DSUN.EXE`, and
+Arkana's DOSBox-X captures match it for regions 2 and 0x2A. We have not
+compared it with the running game ourselves.
+
+For the look of older versions, pass `--palette-preset ds1-rust`.
 
 ## Animated palette: what is game-accurate
 
@@ -105,7 +109,7 @@ GOG 1.10 corpus (53 region GFFs total):
 
 | Game | Regions | Default palette source             | Notes                                            |
 |------|--------:|------------------------------------|--------------------------------------------------|
-| DS1  | 33      | `RESOURCE.GFF:CPAL:200`, else `PAL :1000` | See palette caveat below.                 |
+| DS1  | 33      | `GPLDATA.GFF:PAL :<region>`        | `RGNFF` has none and falls back to `CPAL:200`.   |
 | DS2  | 20      | Inline `PAL ` (id `1`)             | Renders cleanly with recognisable terrain.       |
 
 The corpus smoke test ran `RegionMap::from_gff` + `render_indexed`
@@ -114,24 +118,18 @@ on every region: 0 missing-tile bytes across the full corpus
 18 soft `TILE` decode failures across 18 DS2 regions (sentinel
 `TILE` id `0` of 15 bytes; not referenced by `MAP `, so harmless).
 
-### DS1 palette caveat
+## Where entities stand
 
-DS1 stores only four palettes in `RESOURCE.GFF`: `PAL :1000`,
-`PAL :1001`, `CPAL:200`, `CPAL:300`. None are keyed on region
-number, and the reference Java tool (`dsun_music/region-tool`)
-expects an explicit `--pal` path in practice. The default falls
-back to `RESOURCE.GFF:CPAL:200` (or `PAL :1000` when CPAL:200 is
-absent); the rendered output is structurally correct but the
-"off-camera" tile cells render with the palette's high-index
-colours (visibly pink/magenta on `PAL :1000`). The interior
-playable area of the region renders with plausible terrain
-colours.
+The game places a region's objects with each object's own height (the
+`OJFF` record) and switches to the height in the placement (`ETAB`) once
+an object animates or moves. A still render shows the region as it
+loads. In an animated render, objects with several frames use the
+placement's height from the second frame on.
 
-Curators chasing DS1 region screenshots should try the
-`--palette` overrides above; `CPAL:200` and `CPAL:300` give a
-more uniformly Athasian look at the cost of less colour
-variation. Which palette the engine picks per region is still
-open ([#53](https://github.com/VirInvictus/opends/issues/53)).
+The two heights differ for 25 of DS1's placements, in regions 8, 14, 42
+and 45, and for none of DS2's
+([region formats §3](../../docs/reference/region-formats.md)). This is
+read from the program and not compared with the running game.
 
 ## Library
 

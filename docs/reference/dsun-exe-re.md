@@ -201,37 +201,31 @@ the only call path**. DS1 as shipped never loads a per-region
 consistent with `0x56ad3` / `0x56af0` being the only two sites in
 the binary that push those FOURCCs at all (§3.4).
 
-**What this means for `region-render`:** the current
-`CPAL:200` engine-default fallback is the correct behaviour, not a
-stopgap awaiting a per-region table. There is no per-region
-palette selection to reproduce.
+So no `CPAL` belongs to a region. The region's palette comes from
+somewhere else.
 
-Two honest caveats. This is static analysis: an argument patched
-at runtime, or a dispatch path that does not look like a call,
-would not show up, though nothing seen suggests either. And the
-guard (`[0x117c] == 42`) is not yet identified, so *what* that one
-invocation is for remains open; it is plainly not "load the
-palette for region N".
+**The region number is the palette id.** The map loader at file
+0x26EDB takes the region number, reads the `PAL ` chunk with that id
+(0x26F64..0x26F75, `push 0x204C4150`) and sets all 256 colours
+(0x26F81..0x26F8B, first 0, count 0x100). It then loads the region's
+`RMAP`, and its `GMAP` when asked, with the same number. There is no
+table in between.
+Its two callers both pass the region:
 
-Update 2026-12-19 (mining audit #59, opends #53): the two
-independent upstream reads agree the SEPARATE `PAL ` lookup the
-caveat above does not cover is real and table-free -- the region
-loader fn_31ADB (file 0x26EDB) reads `PAL `/region from
-GPLDATA.GFF (ids 1..45) and writes all 256 DAC entries, with the
-region number itself as the id and no indirection anywhere
-(Zenlor commit fcd457c byte decode; Arkana capture-verified for
-regions 2 and 0x2A). Corrections vs older capture-derived
-mappings: 0x1A -> PAL 26, 0x1C -> PAL 28, 0x2A -> PAL 42;
-regions 2..8 -> PAL 2..8. The dead 46-byte table at file 0x4CA20
-is unreferenced by this loader (note: Zenlor's commit frames it
-as sitting in an "all-zero block" using load-module-relative
-bounds -- at its actual file offset the bytes are not in an
-all-zero stretch; dead-ness rests on the loader not referencing
-it, which the byte-confirmed rule supports). opends #53 keeps
-our own DOSBox runtime verification as the gate before
-region-render grows the tested lookup; provenance caveat: DS1
-GPLDATA has no GMAP/RMAP chunks, and code.bin-offset citations
-from Zenlor's private rebuild are provenance-limited.
+- 0x1D137, on the way from a menu back to the map, pushes the current
+  region `[0x117C]` (0x1D133);
+- 0x62384, in the overlay routine at 0x6233E that opens a region file,
+  pushes its own region argument.
+
+`GPLDATA.GFF` holds `PAL ` 1 to 45, one for each region file except
+`RGNFF`. `region-render` follows this rule since 0.11.0 (#53).
+
+Zenlor (commit fcd457c) and Arkana found the rule first; the reading
+above is ours, made 2026-12-27. Arkana's captures match all 256 colours
+for regions 2 and 0x2A. We have not checked it in a running game
+ourselves. Two older notes are wrong: 0x1A is `PAL ` 26 and 0x1C is
+`PAL ` 28, not 42 and 41, and this loader does not use the 46-byte table
+at 0x4CA20.
 
 ### 3.5 How overlaid code is actually called (the method)
 

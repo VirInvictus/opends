@@ -5,7 +5,7 @@ use clap::Parser;
 use gff_edit::{FourCC, Gff};
 use image_extract::gif::{assemble_gif, remove_stale_frames};
 use image_extract::{PALETTE_CHUNK_LEN, Palette};
-use region_render::{PaletteCycle, RegionMap, inline_palette, overlay};
+use region_render::{PaletteCycle, RegionMap, ds1_region_palette, inline_palette, overlay};
 
 #[derive(Parser)]
 #[command(
@@ -390,15 +390,11 @@ fn main() -> Result<()> {
 /// 1. `--palette-file <raw>` if set.
 /// 2. `--palette <gff>:<kind>:<id>` if set.
 /// 3. Inline `PAL ` / `CPAL` in the region GFF (DS2 case).
-/// 4. Default: `RESOURCE.GFF` in the same directory as the region
-///    GFF. Try `CPAL:200` first (matches what the engine does
-///    per the DSUN.EXE RE in `docs/reference/dsun-exe-re.md`: the engine
-///    loads `CMAT[region_family_id]` with `CPAL[region_family_id]`
-///    as the fallback, and CPAL:200 is the more common of the
-///    two known family ids). If `CPAL:200` is missing, fall back
-///    to `PAL :1000` (the v0.4.x default; renders off-camera
-///    void as pink).
-/// 5. Error with a discoverability hint.
+/// 4. DS1: `PAL ` with the region's number in the sibling
+///    `GPLDATA.GFF`, as the game does (`docs/reference/dsun-exe-re.md` 3.3).
+/// 5. Sibling `RESOURCE.GFF`: `CPAL:200`, then `PAL :1000`. Neither
+///    belongs to a region; for files without a palette of their own.
+/// 6. Error with a discoverability hint.
 fn resolve_palette(
     region_gff: &Gff,
     region_path: &Path,
@@ -463,10 +459,20 @@ fn resolve_palette(
         return Ok(p);
     }
 
-    // 4. Default fallback: sibling RESOURCE.GFF. v0.5.0 prefers
-    //    CPAL:200 (matches the engine's per-region behaviour per
-    //    docs/reference/dsun-exe-re.md) and falls back to PAL :1000 if the
-    //    install doesn't carry CPAL:200.
+    // 4. DS1: the sibling GPLDATA.GFF has one palette per region.
+    let gpldata = region_path.with_file_name("GPLDATA.GFF");
+    if gpldata.is_file() {
+        let scripts = Gff::open(&gpldata)
+            .with_context(|| format!("opening palette source {}", gpldata.display()))?;
+        if let Some(p) = ds1_region_palette(region_gff, &scripts)
+            .with_context(|| format!("reading the region palette in {}", gpldata.display()))?
+        {
+            return Ok(p);
+        }
+    }
+
+    // 5. Last resort: sibling RESOURCE.GFF, CPAL:200 and then PAL :1000.
+    //    Neither belongs to a region.
     let mut sibling = region_path.to_path_buf();
     sibling.set_file_name("RESOURCE.GFF");
     if sibling.is_file() {
@@ -474,8 +480,8 @@ fn resolve_palette(
             .with_context(|| format!("opening fallback palette source {}", sibling.display()))?;
         if let Some(bytes) = resource_gff.read(FourCC(*b"CPAL"), 200) {
             eprintln!(
-                "  palette: fallback to {}:CPAL:200 (engine-default; \
-                 override with --palette-preset ds1-pink for the v0.4.x look)",
+                "  palette: fallback to {}:CPAL:200 (no palette \
+                 for this region in GPLDATA.GFF)",
                 sibling.display()
             );
             return Ok(Palette::from_bytes(bytes)?);
