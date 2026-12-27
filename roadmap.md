@@ -43,7 +43,6 @@ Open work: the backlog below, phases 7 to 10 (they need the game
 running), and the issue queue:
 
 - needs the game running: #18 (the QA that gates 0.2.0 final), #21;
-- ready to do: #69;
 - waits for the DS2 translation data: #54;
 - community threads: #13, #14, #49, #66.
 

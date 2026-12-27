@@ -5,7 +5,8 @@ Reads the canonical installs under .games/ and emits machine-generated
 markdown catalogues (bestiary, item catalogue, spell catalogue, one of
 each per game) with a verification footer. The field layouts are
 docs/reference/object-formats.md; this script is their executable form.
-Corpus-wide invariants (negated-id anchors, name joins, sprite
+For DS1 it also follows the scripts into a graph of which region leads
+to which. Corpus-wide invariants (negated-id anchors, name joins, sprite
 references) are counted into the footer, and a fixed anchor list must
 pass or the run fails loudly (exit 2), so a data or layout regression
 cannot ship as a quietly-wrong catalogue.
@@ -26,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1664,6 +1666,346 @@ def emit_world(out: GameData, lines: list[str]) -> None:
 
 
 # --------------------------------------------------------------------------
+# DS1 world graph: which trigger moves the party to which region
+
+PARTY = 32766  # the "whole party" selector of `gpl tport` (docs/reference/gpl-vm.md)
+MAP_W, MAP_H = 128, 98
+# opcode -> (label, operand index of the handler offset; the file follows it)
+HANDLERS = {
+    27: ("in sight", 0),
+    28: ("out of sight", 0),
+    101: ("attack", 0),
+    102: ("look", 0),
+    104: ("walk", 2),
+    105: ("door", 2),
+    106: ("walk", 4),
+    107: ("door", 4),
+    108: ("pick up", 0),
+    109: ("use", 0),
+    110: ("talk", 0),
+    111: ("no orders", 0),
+    112: ("use with", 2),
+}
+
+
+@dataclass
+class Script:
+    """One GPL or MAS chunk: instructions in order, and by offset."""
+
+    code: dict[int, dict]
+
+    def after_else(self, offset: int) -> int:
+        """A false test lands on the `gpl else`; its body starts behind it."""
+        ins = self.code.get(offset)
+        if ins and ins["opcode"] == 0x3F:
+            return offset + ins["length"]
+        return offset
+
+
+@dataclass(frozen=True)
+class Exit:
+    region: int
+    how: str
+    where: tuple  # operands of the trigger that name its place or object
+    registered: str
+    handler: str
+    dests: tuple[tuple, ...]  # (region, x, y); None where not a fixed number
+
+
+def read_scripts(disasm: Path, gpldata: Path) -> dict[str, Script]:
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = subprocess.run(
+            [str(disasm), str(gpldata), "--all", "--json", "-o", tmp],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise ValueError(f"gpl-disasm: {proc.stderr.strip()[:200]}")
+        return {
+            path.stem: Script(
+                {i["offset"]: i for i in json.loads(path.read_text())["instructions"]}
+            )
+            for path in Path(tmp).glob("*.json")
+        }
+
+
+def literal(param: list[dict]) -> int | None:
+    if len(param) == 1 and param[0]["kind"].startswith("immediate"):
+        return param[0].get("value")
+    return None
+
+
+def variable(param: list[dict]) -> tuple[str, int] | None:
+    if len(param) == 1 and param[0]["kind"] == "variable":
+        return param[0]["var_kind"], param[0]["id"]
+    return None
+
+
+def is_party_move(ins: dict) -> bool:
+    return ins["opcode"] == 0x5E and literal(ins["params"][0]) == PARTY
+
+
+def walk_script(
+    scripts: dict[str, Script], chunk: str, offset: int, tracked: set
+) -> tuple[set, set]:
+    """Follow every path from `chunk`@`offset`, through calls and both
+    sides of each test. Returns the party moves met, as (chunk, offset,
+    (region, x, y)), and the triggers registered on the way. Numbers
+    loaded into the `tracked` variables are carried along each path."""
+    moves: set = set()
+    triggers: set = set()
+    seen = set()
+    todo = [(chunk, offset, (), ())]
+    while todo:
+        state = todo.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        if len(seen) > 1_000_000:
+            raise ValueError(f"{chunk}@0x{offset:04X}: too many paths")
+        name, at, calls, env = state
+        script = scripts.get(name)
+        ins = script.code.get(at) if script else None
+        if ins is None:
+            raise ValueError(f"no instruction at {name}@{at}")
+        op, params, nxt = ins["opcode"], ins["params"], at + ins["length"]
+        if op in (0x15, 0x19):  # local ret, global ret
+            if calls:
+                todo.append((*calls[-1], calls[:-1], env))
+            continue
+        if op == 0x31:  # exit gpl
+            continue
+        if op in (0x13, 0x14):  # local sub, global sub
+            to = (
+                name if op == 0x13 else f"GPL-{literal(params[1])}",
+                literal(params[0]),
+            )
+            if (name, nxt) not in calls:  # else: already inside this call
+                todo.append((*to, (*calls, (name, nxt)), env))
+                continue
+        targets = [nxt]
+        if op in (0x12, 0x3F, 0x64):  # jump, else, wend
+            targets = [literal(params[0])]
+        elif op in (0x3E, 0x63):  # if, while
+            targets.append(script.after_else(literal(params[0])))
+        elif op == 0x27:  # ifcompare
+            targets.append(script.after_else(literal(params[1])))
+        elif op == 0x48:  # menu: title, then text, target, flag per choice
+            targets += [literal(p) for p in params[2::3]]
+        elif op == 0x16 and variable(params[1]) in tracked:
+            known = dict(env)
+            known[variable(params[1])] = literal(params[0])
+            env = tuple(sorted(known.items()))
+        elif is_party_move(ins):
+            known = dict(env)
+            dest = (
+                literal(p) if variable(p) is None else known.get(variable(p))
+                for p in params[1:4]
+            )
+            moves.add((name, at, tuple(dest)))
+        elif op in HANDLERS:
+            triggers.add((name, at))
+        todo += [(name, t, calls, env) for t in targets if t is not None]
+    return moves, triggers
+
+
+def world_graph(scripts: dict[str, Script]) -> tuple[list[Exit], int, int]:
+    """Every way out of each region: start at its MAS script and follow
+    each trigger it registers, and each one those handlers register.
+    Also returns how many party moves exist and how many were reached."""
+    party = {
+        (name, ins["offset"]): ins
+        for name, script in scripts.items()
+        for ins in script.code.values()
+        if is_party_move(ins)
+    }
+    tracked = {variable(p) for i in party.values() for p in i["params"][1:4]} - {None}
+    walked: dict[tuple, tuple[set, set]] = {}
+    exits = []
+    reached = set()
+    for region in sorted(int(n[4:]) for n in scripts if n.startswith("MAS-")):
+        todo = [("on entry", (), f"MAS-{region}@0x0000", f"MAS-{region}", 0)]
+        done = set()
+        while todo:
+            entry = todo.pop()
+            if entry in done:
+                continue
+            done.add(entry)
+            how, where, registered, chunk, offset = entry
+            if (chunk, offset) not in walked:
+                walked[chunk, offset] = walk_script(scripts, chunk, offset, tracked)
+            moves, triggers = walked[chunk, offset]
+            reached |= {m[:2] for m in moves}
+            dests = {m[2] for m in moves}
+            if any(d[0] != region for d in dests):
+                handler = f"{chunk}@0x{offset:04X}"
+                order = tuple(sorted(dests, key=lambda d: [v or 0 for v in d]))
+                exits.append(Exit(region, how, where, registered, handler, order))
+            for name, at in triggers:
+                ins = scripts[name].code[at]
+                label, slot = HANDLERS[ins["opcode"]]
+                values = [literal(p) for p in ins["params"]]
+                start, file = values[slot], values[slot + 1]
+                if not file or start is None:
+                    continue  # file 0 clears the trigger
+                place = tuple(values[:slot]) if slot else tuple(values[2:3])
+                todo.append((label, place, f"{name}@0x{at:04X}", f"GPL-{file}", start))
+    exits.sort(key=lambda e: (e.region, e.how != "walk", e.registered, e.handler))
+    return exits, len(party), len(reached)
+
+
+def exit_side(box: tuple) -> str:
+    """The map edge a walk trigger lies nearest to."""
+    x, y, w, h = (*box, 1, 1)[:4]
+    gaps = {"W": x, "N": y, "E": MAP_W - x - w, "S": MAP_H - y - h}
+    return min(gaps, key=lambda side: gaps[side])
+
+
+def emit_world_graph(
+    out: GameData, exits: list[Exit], found: int, reached: int, lines: list[str]
+) -> None:
+    walks = [e for e in exits if e.how == "walk"]
+    others = [e for e in exits if e.how != "walk"]
+    lines.append("# World graph: Dark Sun: Shattered Lands")
+    lines.append("")
+    lines.append(
+        "<!-- machine-generated by tools/gff-edit/scripts/"
+        "extract-catalogue.py; do not edit -->"
+    )
+    lines.append("")
+    lines += [
+        "Which region leads to which, and what the player does to get there.",
+        "It is read from the scripts: from each region's `MAS` chunk we follow",
+        "every trigger it registers, every call and both sides of every test, and",
+        "note each `gpl tport` that moves the whole party (first operand 32766).",
+        "",
+        "- A way out can depend on the story. The graph says that a script can take",
+        "  it, not when.",
+        "- **Not checked in the running game.**",
+        "- Boxes are `x,y wxh` in tiles; destinations are `region:x,y`. The side is",
+        "  the map edge the box lies nearest to.",
+        "- Region 99 stands for `MAS 99`, the script that runs in every region.",
+        "",
+    ]
+
+    def name(oid: int | None) -> str:
+        if oid is None:
+            return "(set by the script)"
+        known = next((c.name for c in out.creatures if c.obj_id == -oid), "")
+        known = known or out.item_names.get(-oid, "")
+        return f"{oid} {known}".rstrip()
+
+    def tiles(e: Exit) -> str:
+        return "; ".join(
+            f"{r}:{x},{y}"
+            if None not in (r, x, y)
+            else f"{r or '?'}:(set by the script)"
+            for r, x, y in e.dests
+        )
+
+    links: dict[tuple[int, int], set[str]] = {}
+    for e in exits:
+        for region, _, _ in e.dests:
+            if region not in (None, e.region):
+                how = f"walk {exit_side(e.where)}" if e.how == "walk" else e.how
+                links.setdefault((e.region, region), set()).add(how)
+    lines += ["## Connections", ""]
+    lines += ["| From | To | How | Way back |", "|---:|---:|---|---|"]
+    for (a, b), hows in sorted(links.items()):
+        back = "yes" if (b, a) in links else "no"
+        lines.append(f"| {a} | {b} | {', '.join(sorted(hows))} | {back} |")
+    lines += ["", "## Walking out", ""]
+    lines += [
+        "| Region | Box | Side | Registered at | Handler | Leads to |",
+        "|---:|---|---|---|---|---|",
+    ]
+    for e in walks:
+        x, y, w, h = (*e.where, 1, 1)[:4]
+        lines.append(
+            f"| {e.region} | {x},{y} {w}x{h} | {exit_side(e.where)} "
+            f"| {e.registered} | {e.handler} | {tiles(e)} |"
+        )
+    lines += ["", "## Other ways out", ""]
+    lines += [
+        "| Region | How | Object | Registered at | Handler | Leads to |",
+        "|---:|---|---|---|---|---|",
+    ]
+    for e in others:
+        what = ", ".join(name(v) for v in e.where)
+        lines.append(
+            f"| {e.region} | {e.how} | {what} | {e.registered} "
+            f"| {e.handler} | {tiles(e)} |"
+        )
+    lines.append("")
+    # The walk count is Preserver Engine's two tables, 52 + 38 rows.
+    n = len({(e.region, e.registered) for e in walks})
+    out.checks.append(
+        ("party moves reached", found == reached == 140, f"{reached}/{found}")
+    )
+    out.checks.append(("walking exits", n == 90, f"{n}/90"))
+
+
+def graph_failures() -> list[tuple[str, bool, str]]:
+    """A made-up region script: a walk exit whose handler branches, calls a
+    routine that takes the destination from variables, and arms a second
+    trigger."""
+
+    def num(v: int) -> list[dict]:
+        return [{"kind": "immediate14", "value": v}]
+
+    def var(i: int) -> list[dict]:
+        return [{"kind": "variable", "var_kind": "lnum", "id": i}]
+
+    def script(*rows: tuple) -> Script:
+        return Script(
+            {
+                at: {"offset": at, "length": 1, "opcode": op, "params": list(params)}
+                for at, (op, *params) in enumerate(rows)
+            }
+        )
+
+    scripts = {
+        "MAS-2": script(
+            (0x6A, num(1), num(90), num(1), num(3), num(0), num(80), num(0)), (0x31,)
+        ),
+        "GPL-80": script(
+            (0x3E, num(4)),
+            (0x16, num(7), var(0)),
+            (0x13, num(8)),
+            (0x3F, num(6)),
+            (0x3F, num(6)),
+            (0x6D, num(11), num(80), num(-5)),
+            (0x31,),
+            (0x31,),
+            (0x5E, num(PARTY), var(0), num(3), num(4), num(0)),
+            (0x5E, num(PARTY), num(2), num(9), num(9), num(0)),
+            (0x15,),
+            (0x5E, num(PARTY), num(6), num(1), var(1), num(0)),
+            (0x31,),
+        ),
+    }
+    exits, found, reached = world_graph(scripts)
+    want = [
+        Exit(
+            2,
+            "walk",
+            (1, 90, 1, 3),
+            "MAS-2@0x0000",
+            "GPL-80@0x0000",
+            ((2, 9, 9), (7, 3, 4)),
+        ),
+        Exit(2, "use", (-5,), "GPL-80@0x0005", "GPL-80@0x000B", ((6, 1, None),)),
+    ]
+    sides = [
+        exit_side(b) for b in ((1, 90, 1, 3), (46, 1, 6, 1), (126, 80), (9, 95, 9, 1))
+    ]
+    return [
+        ("world graph", exits == want and found == reached == 3, f"{exits}"),
+        ("exit sides", sides == ["W", "N", "E", "S"], f"{sides}"),
+    ]
+
+
+# --------------------------------------------------------------------------
 # Selftest (synthetic fixtures; live anchors run inside the extractors)
 
 
@@ -1704,7 +2046,7 @@ def gff_failures() -> list[str]:
 
 
 def selftest() -> int:
-    failures = gff_failures()
+    failures = gff_failures() + graph_failures()
 
     combat = bytearray(58)
     struct.pack_into("<h", combat, 0, 50)
@@ -1868,6 +2210,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     games: list[GameData] = []
+    games_checked: list[GameData] = []
     docs: dict[str, list[str]] = {}
     disasm = locate_gpl_disasm(args.gpl_disasm)
     for game, extractor in (("ds1", extract_ds1), ("ds2", extract_ds2)):
@@ -1892,6 +2235,21 @@ def main(argv: list[str] | None = None) -> int:
             emitter(g, lines)
             add_footer(lines, g)
             docs[f"{kind}-ds{game[-1]}.md"] = lines
+        if game == "ds1" and disasm is not None:
+            graph = GameData(
+                "ds1", creatures=g.creatures, items=g.items, item_names=g.item_names
+            )
+            try:
+                scripts = read_scripts(disasm, args.games / "ds1" / "GPLDATA.GFF")
+                found = world_graph(scripts)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            lines = []
+            emit_world_graph(graph, *found, lines)
+            add_footer(lines, graph)
+            docs["world-graph-ds1.md"] = lines
+            games_checked.append(graph)
 
     if len(games) == 2:
         try:
@@ -1912,7 +2270,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out / name}")
 
     failed = False
-    for g in games:
+    for g in games + games_checked:
         for label, ok, detail in g.checks:
             print(f"{'ok' if ok else 'FAIL'}  {g.game} anchor {label}: {detail}")
             failed = failed or not ok

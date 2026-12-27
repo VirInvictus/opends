@@ -166,6 +166,7 @@ a data regression. Hand edits die on the next regeneration.
 | [`container-contents-ds1.md`](catalogues/container-contents-ds1.md) / [`container-contents-ds2.md`](catalogues/container-contents-ds2.md) | Every chest/container's contents, per game. |
 | [`weapon-transfer.md`](catalogues/weapon-transfer.md) | Every weapon a DS1 party can bring into DS2, with both records side by side. |
 | [`world-dump-ds1.md`](catalogues/world-dump-ds1.md) / [`world-dump-ds2.md`](catalogues/world-dump-ds2.md) | Every region's placements, grids, and triggers, per game. |
+| [`world-graph-ds1.md`](catalogues/world-graph-ds1.md) | Which DS1 region leads to which, by which trigger, and where the party arrives. |
 
 ## reports/: dated campaign dig records
 

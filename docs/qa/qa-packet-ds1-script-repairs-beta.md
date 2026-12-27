@@ -159,6 +159,11 @@ render of the same region:
   touching anything. Region 14 at tiles 98,18 and 121,24; region 42 at
   tile 59,18; region 45 at tiles 108,55 and 105,57. Pass: the object
   stands where the render puts it, not 20 to 64 pixels off (#67).
+- **P3. Region exits**: walk out of a region and note where you arrive.
+  Region 2 at its west edge (row 90 to 92) should lead to region 4 at
+  tile 122,96; region 45 at tile 120,80 to region 8 at 33,29; region 30 at
+  its south edge (column 61 to 63) to region 31 at 25,8. The full list is
+  the [world graph](../catalogues/world-graph-ds1.md) (#69).
 
 ## Reporting
 
@@ -167,7 +172,7 @@ Open an issue at
 titled `beta QA: <site letter(s)> <pass/fail>` with:
 
 ```
-site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2, P1, P2
+site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2, P1, P2, P3
 result:       pass / fail per site
 game version: GOG 1.10
 fixes enabled: (paste from --status)

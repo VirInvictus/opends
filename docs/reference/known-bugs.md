@@ -1306,7 +1306,7 @@ entries are counted 0-based.
     play -- our #18 runtime QA exercises every exit handler in
     normal play and can watch both.
 
-### 3.11. Preserver's slips table: rows re-read by us (2026-12-26, issue #111)
+### 3.11. Preserver's slips table: rows re-read by us (2026-12-26 and 12-27, issue #111)
 
 Preserver Engine's table lists 299 slips in DSUN.EXE. The
 [review](../reports/preserver-tables-2026-12-26.md) has the counts and
@@ -1341,6 +1341,30 @@ method. These rows we read ourselves; none was tried in play:
 5. **The disk check asks the wrong DOS function.** `0x35C6B` calls 0x1C
    (drive data), not 0x36 (free space), so the second word it returns
    is not the count of free clusters.
+6. **The 201st trigger is lost, or takes another one's place.** The pool
+   holds 200 triggers. When none is free, `0xCFFF` returns -1 and
+   `0xCFAB` leaves the list as it was, without telling its caller. The
+   four routines that add a trigger (`0xCC71`, `0xCD25`, `0xCDD5`,
+   `0xCEC0`) then write over the trigger at that place in the list, or,
+   at the end of the list, write nothing. We do not know whether a
+   region of the shipped game gets that far.
+7. **A script's search over the party can miss the item in the hand.**
+   `0x1F785` moves on to the next member that is there, and looks at the
+   hand only if the search began behind the fourth place (`cmp si,4`).
+   When the fourth place is empty it ends without the hand.
+8. **Changing an object can lose it.** `0x80E4C` removes the old object
+   (`0x80EE1`) before it asks for the new one. If none is free, the old
+   one is gone and the script keeps its old handle.
+9. **Fights can leave the music quieter.** `combat_step` (`0x57167`)
+   raises the volume by 15 when a fight starts (`0x571C0`) and lowers it
+   by 15 afterwards (`0x572A7`). The volume routine (`0x3B11A`) cuts at
+   100, or at 90 for one driver setting (Preserver names the MT-32), and
+   stores what is left. So a volume above 85, or above 75 there, comes
+   back lower: 95 becomes 100, then 85.
+10. **A per cent sign typed into a text field is read as a format.**
+    `0x318ED` hands the typed text to the formatted print at `0x344C4`
+    as the format itself (`0x31AEC`), with no values behind it. The
+    print treats every `%` as the start of a code (`0x345A4`).
 
 ## 4. SSI patch lineage
 

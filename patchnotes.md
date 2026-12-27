@@ -4,6 +4,22 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Documentation (2026-12-27): Map which DS1 region leads to which
+
+- New [world graph](docs/catalogues/world-graph-ds1.md) for DS1: every way
+  the party can leave a region, by which trigger, and where it arrives. It
+  covers all 140 party moves in the scripts and matches the 90 exits in
+  Preserver Engine's tables (#69). `extract-catalogue.py` writes it.
+- Five more original-game faults re-read from the bytes, in
+  [known bugs 3.11](docs/reference/known-bugs.md): lost triggers, the item
+  in the hand, vanishing objects, music volume after fights, and `%` in
+  text fields (#111).
+- Preserver Engine's tables are now public under CC0. The
+  [review](docs/reports/preserver-tables-2026-12-26.md) covers the new
+  routine table.
+- None of this was checked in the running game. The QA packet has a check
+  for the exits (P3).
+
 ## region-render v0.11.0 (2026-12-27): Use each DS1 region's own palette and start positions
 
 - DS1 maps now come out in the game's colours. Each region has its own

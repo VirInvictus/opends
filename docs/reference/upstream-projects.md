@@ -412,7 +412,7 @@ records the earlier prototype and its licensing status at that date.
 | **FearLess Cheat Engine tables**| Memory editing tables for DS1 and DS2                   |
 | **DREAD +10 Trainer**           | Classic DOS-era trainer                                 |
 | **TarrasqueOfTyR/dark-sun-online-port** | HLE Windows/SDL2 port of the DSO Crimson Sands v2.8 client (2026-11-15, v0.6.4 same day; hooks on clib/Win16/DOS/VGA boundaries; experimental offline single-player). NO source published (binaries + a restrictive license prohibiting port decompilation): facts-only citation, nothing portable. https://github.com/TarrasqueOfTyR/dark-sun-online-port |
-| **Preserver Engine**            | Community DS1 research without a public repo (verified 2026-12-19); publishes through issues: the SAVE chunk map + clock guard + shop arithmetic credited in save-inspect 0.9.9 and object-formats 4.1, and the SCMD 0x20 sprite-swap reading on yuan-ti issue #164 (unresolved against Zenlor's sound-slot reading). Watch: added as a collaborator on BOTH daaki85 repos 2026-12-18, so first code may land upstream |
+| **Preserver Engine**            | Community DS1 research. Tables read from the bytes of `DSUN.EXE` (slips, limits, region exits, routines) are public at https://github.com/preserverengine/preserver-facts under CC0 since 2026-12-27; [our review](../reports/preserver-tables-2026-12-26.md). Earlier findings came through issues: the SAVE chunk map + clock guard + shop arithmetic credited in save-inspect 0.9.9 and object-formats 4.1, and the SCMD 0x20 sprite-swap reading on yuan-ti issue #164 (unresolved against Zenlor's sound-slot reading). Watch: added as a collaborator on BOTH daaki85 repos 2026-12-18, so first code may land upstream |
 
 URLs:
 
