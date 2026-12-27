@@ -467,6 +467,32 @@ docs' address conventions need on the record:
   The conversion for Calvin's segments: file = para x 16 +
   0x5400; Obsidian's overlay segments calibrate by content.
 
+## 14. DS1's fixed limits
+
+These sizes are written into `DSUN.EXE` as plain numbers. Raising one
+means changing every place that uses it.
+
+| Limit | Size | Places |
+|---|---:|---:|
+| Things on the map (handles) | 320 | 56 |
+| Map | 128 by 98 tiles | 55 |
+| Creatures and party members on the map | 48 | 32 |
+| Creature records | 42 | 13 |
+| Objects of a region | 1,250 | 9 |
+| Handles for lists | 200 | 9 |
+| Pictures in use | 300 | 6 |
+| Effects, areas | 192, 84 | 5 |
+| Character sheets | 17 | 4 |
+| Timed events | 100 and 50 | 4 |
+| Script store | 10,000 bytes | 3 |
+| Triggers | 200 | 2 |
+
+What happens to the 201st trigger is in
+[known bugs §3.11](known-bugs.md). The places, with offset and bytes, are
+Preserver Engine's
+[limits table](https://github.com/preserverengine/preserver-facts); all
+223 rows match our file.
+
 ## See also
 
 - [`file-formats.md`](file-formats.md) §3: save-file layout

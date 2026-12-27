@@ -14,6 +14,8 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
   [known bugs 3.11](docs/reference/known-bugs.md): lost triggers, the item
   in the hand, vanishing objects, music volume after fights, and `%` in
   text fields (#111).
+- DS1's fixed limits are in
+  [engine quirks 14](docs/reference/engine-quirks.md) (#111).
 - Preserver Engine's tables are now public under CC0. The
   [review](docs/reports/preserver-tables-2026-12-26.md) covers the new
   routine table.
