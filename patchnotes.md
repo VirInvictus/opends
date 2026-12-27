@@ -29,8 +29,10 @@ is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 - All 223 fixed limits Preserver listed match `DSUN.EXE`; the
   [review](docs/reports/preserver-tables-2026-12-26.md) sums them up.
 - Five of their 299 slips are now in known-bugs §3.11, re-read by us.
-  One explains a step that never runs: used psionic powers were meant to
-  refresh as time passes (#111).
+  One is a once-a-minute step that never runs. It would take the
+  "kept up" mark off followers' psionic powers, so it should not be fixed
+  as a refresh, as this entry first suggested (#111, corrected by
+  Preserver on #66).
 
 ## Reference corrections (2026-12-26): Weapon transfer, idle scripts and text formatting
 

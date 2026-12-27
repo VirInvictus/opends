@@ -1313,19 +1313,32 @@ Preserver Engine's table lists 299 slips in DSUN.EXE. The
 [review](../reports/preserver-tables-2026-12-26.md) has the counts and
 method. These rows we read ourselves; none was tried in play:
 
-1. **Used psionic powers are not refreshed by the clock.** The mover
-   loop (`0x206BD`) has a once-a-minute step that clears bit 2 of each
-   party member's power bytes (`0x221EE`). It subtracts the clock from
-   the last time instead of the other way round (`0x206FE`..`0x20712`),
-   so it runs only after the clock has gone back by more than 60.
+1. **The clock never drops the followers' kept-up psionic powers.** Bit
+   0x02 of a power byte marks a power being kept up: `0x5CB30` sets it
+   when the power begins (`0x5CC6B`), and `0x76BE4` clears it when the
+   effect is removed (`0x76C40`). The mover loop (`0x206BD`) has a
+   once-a-minute step that clears it (`0x221EE`) for every party member
+   but the leader (`0x20AE5`), and only for powers whose cost byte (+2 of
+   the 8-byte row) is above 0. It subtracts the clock from the last time
+   instead of the other way round (`0x206FE`..`0x20712`), so it runs only
+   after the clock has gone back by more than 60. **Do not fix this as a
+   refresh:** turned round, it would take the mark off followers' powers
+   that are still running. The five kept-up powers that `0x7EDFA` draws a
+   picture for (0x18, 0x1B, 0x1C, 0x1E, 0x21) have cost byte 0, so the
+   step skips them either way. *Corrected 2026-12-26 after Preserver's
+   follow-up on #66; we first read the bit as "used".*
 2. **A called creature always joins the party's side.** `0x7B227`
    writes allegiance 1 for it (`0x7B3AF`) whoever called it.
 3. **A cancelled question still picks a value.** In `0x86B3F` the answer
    is compared with 1, 2 and 3 (`0x86BC3`..`0x86BD0`); anything else
    falls through to `0x86BDA` and takes the first of four values.
-   Preserver reports the answer is 0 when the player closes it.
+   The dialog (`0x54F21`) returns 0 for its close button (`0x55327`),
+   and for Esc while that button is on (`0x552E0`..`0x552EE`), as it is
+   here.
 4. **Stepping the alignment down skips the ninth.** `0x649D4` wraps
-   above 9 to 1, but below 1 to 8.
+   above 9 to 1, but below 1 to 8. The class table (`0x3E552`) allows no
+   class the ninth, so this only shows with Ctrl held, which turns the
+   class check off (`0x64A02`..`0x64A0A`).
 5. **The disk check asks the wrong DOS function.** `0x35C6B` calls 0x1C
    (drive data), not 0x36 (free space), so the second word it returns
    is not the count of free clusters.
