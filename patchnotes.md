@@ -4,6 +4,12 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## atlas v0.1.3 (2026-12-27): Show DS1 maps in their own colours
+
+- DS1 region maps now use each region's own palette, as `region-render`
+  0.11.0 does by default. Before, `atlas` forced one pinkish palette for
+  every region (#53).
+
 ## Documentation (2026-12-27): Map which DS1 region leads to which
 
 - New [world graph](docs/catalogues/world-graph-ds1.md) for DS1: every way

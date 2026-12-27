@@ -17,7 +17,7 @@ implementation-language split.
 
 | Tool | Lang | Version | Purpose |
 |---|---|---|---|
-| [`atlas`](atlas/) | Python | 0.1.2 | **Static-HTML site generator.** Drives image-extract / region-render / dialog-extract against every detected game install and produces a browsable offline `file://` directory: sprite gallery, inline region maps, dialog browser. |
+| [`atlas`](atlas/) | Python | 0.1.3 | **Static-HTML site generator.** Drives image-extract / region-render / dialog-extract against every detected game install and produces a browsable offline `file://` directory: sprite gallery, inline region maps, dialog browser. |
 | [`opends`](opends/) | Rust | 0.2.0 | **Umbrella CLI.** "I have this file, what is it?" Auto-dispatches by file magic to the right tool; `opends tools` prints the version table; thin shells over extract / render / find. |
 | [`verify-install`](verify-install/) | Python | 0.4.1 | Checks an install against the canonical pristine-hash manifest. Repairs from the GOG installer (`--repair`, `--dry-run`), rolls repairs back (`--rollback`), and answers in one line with `--summary`. |
 | [`gff-edit`](gff-edit/) | Rust | 0.7.0 | Pure-Rust GFF read/write (library `gff_edit` + CLI `gff-cat`): dump, extract, replace, text codec, JSON, catalogue, and the `gff-cat what` per-chunk describer. The foundation everything else builds on. |

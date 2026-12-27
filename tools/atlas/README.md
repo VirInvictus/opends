@@ -28,8 +28,8 @@ xdg-open /tmp/opends-atlas/index.html
 or a single game install. Each detected game gets its own
 section.
 
-`build` has no other options. It renders DS1 regions with
-`region-render --palette-preset ds1-pink` and reads dialog with
+`build` has no other options. It renders regions with
+`region-render`'s own choice of palette and reads dialog with
 `dialog-extract --text-source`; run those tools yourself for other
 settings.
 
