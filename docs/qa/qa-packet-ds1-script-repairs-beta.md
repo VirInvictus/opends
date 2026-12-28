@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.7)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.8)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,9 +27,11 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.7)
-   (the zip is the release; beta.7 carries every beta fix so far.
-   Do not test tracking on beta.4 or older: its bytes were wrong),
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.8)
+   (the zip is the release; beta.8 carries every remaining beta fix
+   -- beta.3's Trustee fix and beta.4's slave-follow fix were
+   withdrawn there, see checks O-R/O-F. Do not test tracking on
+   beta.4 or older: its bytes were wrong),
    unzip it, and apply with the default set (001 + 002, enabled,
    previously shipped):
 
@@ -122,17 +124,27 @@ Not in this beta: the re-ask half of the Mindhome bug.
   three greetings, the half-giant answer, and Dinos's warning all
   use the replacement lines (fixes/009-legcrusher-gone.md lists
   each); before he is dead, the shipped lines play unchanged.
-- **R. Trustee rounds (fix.ds1.trustee-rounds, beta.3)**: knock on
-  the pen door and pick the fight path, then watch the Trustee
-  work and talk to him afterwards. Pass: he keeps moving between
-  his corners and his dialog is not stuck on "I'd love to talk
-  more, but I have to get back to work"; he still opens for a
-  bribe.
+- **O-R. Trustee rounds (observation, no fix; corrected
+  2026-12-28)**: knock on the pen door and pick the fight path,
+  then watch the Trustee work and talk to him afterwards. This
+  used to be the beta.3 fix check; the fix is withdrawn (beta.8)
+  because the stall is disproven: GPL 8's rounds switch has an
+  `orelse` default at 0x1020 that covers states 1, 5 and negatives
+  with corner (111, 87), so the negative state self-heals
+  (fixes/010-trustee-rounds.md). Expect, with no fix present: he
+  keeps moving between his corners and his dialog is not stuck on
+  "I'd love to talk more, but I have to get back to work"; he
+  still opens for a bribe. A stall here would refute the
+  correction; report it either way.
 
-- **F. Battlefield slave (fix.ds1.slave-follow, beta.4)**: free
-  the battlefield slave, leave region 9, and return. Pass: he
-  resumes following the party after the return (unpatched: he
-  stays where he was).
+- **O-F. Battlefield slave (observation, no fix; corrected
+  2026-12-28)**: free the battlefield slave, leave region 9, and
+  return. This used to be the beta.4 fix check; the fix is
+  withdrawn (beta.8) because its carrier block (MAS 9 @0x9e) is
+  unreachable dead code (fixes/011-slave-follow.md). Record what
+  the slave does after the return, with no fix present: resumes
+  following, or stays put. Either answer settles whether the
+  open row's symptom exists at all.
 - **A2. Alhena (fix.ds1.alhena-campfire, beta.4)**: reach the
   endgame with the caravan raided earlier in the run, win the
   final battle, then arrive at the campfire. Pass: Alhena spawns

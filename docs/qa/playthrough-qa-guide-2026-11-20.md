@@ -38,15 +38,19 @@ darksun ds2      # Wake of the Ravager, straight in
 - DS2's 40 CD tracks load from GOG's OGGs automatically (verified in the
   launch log); DS1 music rides the primary conf.
 
-**The enabled-fix inventory (the regression-vs-untested reference).**
+**The enabled-fix inventory (the regression-vs-untested reference;
+corrected 2026-12-28: beta.8 withdrew `fix.ds1.trustee-rounds` and
+`fix.ds1.slave-follow` -- the Trustee stall is disproven and the
+slave fix's carrier block is dead code, see the QA packet's O-R and
+O-F).**
 The DS1 install carries 13 journal entries, in manifest order
 (beta.4; `fix.ds1.noop` was scaffolding and is gone from beta.6, so
-a refreshed install carries 12):
+a refreshed install carries 12; beta.8 withdrew two, so a refresh on
+beta.8 or newer carries 10):
 `fix.ds1.noop`, `fix.ds1.deadtriggers`, `fix.ds1.script-repairs`,
 `fix.ds1.halfling-race`, `fix.ds1.tracking`, `fix.ds1.grate-hack`,
 `fix.ds1.serf-follow`, `fix.ds1.messenger-trigger`,
 `fix.ds1.mindhome-award`, `fix.ds1.legcrusher-gone`,
-`fix.ds1.trustee-rounds`, `fix.ds1.slave-follow`,
 `fix.ds1.alhena-campfire`. DS2 carries exactly `fix.ds2.deadtriggers`.
 Cross-check before playing:
 
@@ -378,14 +382,17 @@ loot run (metal armor is the prize) and carries two QA sites:
 > shipped lines play unchanged. The invented dialog is the designed
 > behavior (2026-11-13 decision), not corruption.
 
-> ## 🔊 QA CHECKPOINT R: Trustee rounds (fix.ds1.trustee-rounds; GPL 137 @0x1740 -> GPL 8)
+> ## 🔊 QA CHECKPOINT R: Trustee rounds (observation; no fix since beta.8)
 > **Save:** `QA-R-pre` · knock on the pen door and pick the fight path,
 > watch the Trustee work, then talk to him.
 > **Pass:** he keeps moving between his corners and his dialog is not
 > stuck on "I'd love to talk more, but I have to get back to work"; he
-> still opens for a bribe. Unpatched: the unguarded -= 2 on GNUM[20]
-> drives the rounds state negative and he stalls at tile (0,0) on a
-> fresh load.
+> still opens for a bribe. Corrected 2026-12-28: the old beta.3 fix is
+> withdrawn because the stall is disproven (GPL 8's rounds switch has
+> an `orelse` default at 0x1020 covering states 1/5/negatives with
+> corner (111,87)). This run now verifies that live, unpatched: a real
+> stall here would refute the correction, so record what you see
+> either way.
 
 ### Phase 4: Dagolar (walkthrough ch 11)
 
@@ -481,13 +488,17 @@ The messenger fight: kill him first (he summons a Blue Slaad next
 round); his body holds the **Fire Shield scroll (1402)** and Pehtucl's
 note (1,000 XP each for reading it once).
 
-> ## 🔊 QA CHECKPOINT F: Battlefield slave (fix.ds1.slave-follow)
+> ## 🔊 QA CHECKPOINT F: Battlefield slave (observation; no fix since beta.8)
 > **Save:** `QA-F-pre` · Hototo mistakes the party for Dagger (do not
 > correct him; a female leader poses as the deputy); take custody of
 > the slave, let Hototo walk off (killing the gang freezes the slave:
 > let him leave), fight Dagger's gang, free Nirveli (3,000 XP each).
 > Then leave region 9 entirely and come back.
-> **Pass:** after the return he resumes following the party.
+> **Pass:** record what he does, unpatched -- resumes following, or
+> stays where he was. Corrected 2026-12-28: the old beta.4 fix is
+> withdrawn because its carrier block (MAS 9 @0x9e) is unreachable
+> dead code; whether the symptom itself exists is exactly what this
+> observation settles. Either answer closes the open row.
 
 Elven Slavers Redux (Metiklt): clifftop slavers are reachable only by
 summons/missiles/Hold Person (walkthrough). Sell components to Notaku

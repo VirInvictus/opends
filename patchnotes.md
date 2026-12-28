@@ -4,6 +4,37 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.8 (2026-12-28): Withdraw two beta fixes
+
+Arkana Mechanika cross-checked the reported script bugs against the
+original scripts (email 2026-12-27); both findings re-verified here
+against the canonical GOG 1.10 chunks, and both land on shipped beta
+fixes. Nothing regresses for players: both fixes were disabled by
+default pending the runtime QA gate (issue #18).
+
+- Withdrawn `fix.ds1.trustee-rounds` (beta.3). The permanent stall it
+  repaired cannot happen: GPL 8's rounds switch spans 0xeca-0x102d
+  and ends in `gpl orelse 0x102d`, the switch default, which sets
+  corner (111, 87) for every unmatched state, including the negatives
+  GPL 137's knock-fight path produces. That corner is state 6's own
+  valid post, so the state self-heals and the busy flag lifts. Our
+  2026-11-17 trace had stopped reading at case 7 and missed the
+  default. The unguarded subtract still exists but is harmless.
+- Withdrawn `fix.ds1.slave-follow` (beta.4). Its carrier block (MAS 9
+  @0x9e-0xbe) is unreachable: the script clears GF[5] at 0x5e on
+  every region load and tests it for 1 at 0x95 with no writer in
+  between, so the gate never opens. This answers the open question
+  the fix doc recorded. The follow-re-issue row itself stays open:
+  whether the slave actually stops following is now a runtime
+  observation (the engine may re-issue follows on its own).
+- Both fix files remain in `fixes/` as corrected trace records; the
+  manifest drops both entries, so eight disabled fixes remain.
+- QA packet checks R and F became observation checks O-R and O-F (no
+  fix required; the spring run settles both); the playthrough QA
+  guide's fix list and checkpoints were corrected to match;
+  known-bugs 3.6 row 8 now records the disproof with the cross-check
+  credited.
+
 ## atlas v0.1.3 (2026-12-27): Show DS1 maps in their own colours
 
 - DS1 region maps now use each region's own palette, as `region-render`

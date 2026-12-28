@@ -542,20 +542,24 @@ below are yuan-ti's `engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
    of that bug (the GPL-204 router at 0xb2/0xd2 never consulting
    GF695) is still unimplemented by either project.
 8. **The Trustee in the slave pens can stop for good**
-   (VERIFIED + AUTHORED 2026-11-17 as `fix.ds1.trustee-rounds`,
-   disabled pending runtime QA, issue #23): the trace confirms the
-   relayed mechanism -- GPL 137's knock-fight path (@0x1740)
-   subtracts 2 from the rounds state `GNUM[20]` unguarded, driving
-   it negative from states 0 or 1; a negative state matches no
-   corner arm in GPL 8's rounds switch, so on a fresh load (locals
-   zeroed) the Trustee walks toward tile (0,0), never arrives,
-   never advances, and the busy flag (cleared only by GPL 8's
-   state-0 arm @0xedc) never lifts. The fix guards the writer:
-   below 2, the knock clamps the state to 0. Trace record:
+   (DISPROVEN 2026-12-28; the beta.3 repair `fix.ds1.trustee-rounds`
+   was withdrawn in beta.8): the 2026-11-17 trace confirmed the
+   relayed mechanism and authored the guard, but missed the end of
+   GPL 8's rounds switch. The switch spans 0xeca-0x102d and ends in
+   `gpl orelse 0x102d` -- the switch default -- which sets the
+   corner to (111, 87) for every unmatched state, including states
+   1, 5 and the negatives GPL 137's knock-fight path (@0x1740,
+   unguarded `-= 2` on `GNUM[20]`) produces. (111, 87) is state 6's
+   own valid post corner, so the Trustee walks there, arrives, and
+   the walk loop's advance logic walks the state back into range;
+   state 0 clears the busy flag and the dialog un-sticks. The
+   unguarded subtract exists but is a harmless transient. Cross-
+   check credited to Arkana Mechanika (email 2026-12-27),
+   re-verified against the canonical chunk by us; corrected trace:
    [`../../ds1-patch/fixes/010-trustee-rounds.md`](../../ds1-patch/fixes/010-trustee-rounds.md).
    Relayed from the Obsidian Edition's findings via yuan-ti (see
    [../reports/community-crossread-2026-11-13.md](../reports/community-crossread-2026-11-13.md)
-   §1).
+   §1); the runtime observation check stays in the QA packet (O-R).
 
 
 ### 3.7. Engine-side rows verified from the Obsidian relay (2026-11-17)
@@ -1002,8 +1006,9 @@ the effects-click ends-a-spell row is already ours (3.7(5)).
 **Also**: the 300-slot graphics-vanish row (2.2) gains its
 mechanism from Arkana row 19 above (upgrades the census note);
 Hit-spell charge spending (2.3) gains its root (above); OE's
-Trustee framing (pause corners) sits beside our confirmed
-knopath trace in 3.6(8) -- fixes differ, both recorded; OE adds
+Trustee framing (pause corners) and our withdrawn knopath trace
+meet in 3.6(8), disproven together 2026-12-28 (the switch default
+covers the negative states); OE adds
 two Trustee-adjacent defects we lack (the key-pick "There it
 is!" loop; save-while-walking frozen on load); the Semyon loop
 mechanics extend 3.2(3); the fire-elemental resistance row

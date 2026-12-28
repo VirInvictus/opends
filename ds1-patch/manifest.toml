@@ -94,23 +94,16 @@ id = "fix.ds1.legcrusher-gone"
 path = "fixes/009-legcrusher-gone.py"
 enabled = false
 
-# ---- 0.2.0-beta.3: the Trustee rounds guard -------------------------
-# issue #23: the relayed stall verified by our own trace; the knock
-# path's unguarded -= 2 is the invalid-state producer. Disabled
-# pending runtime QA (#18), like every beta fix.
-[[fixes]]
-id = "fix.ds1.trustee-rounds"
-path = "fixes/010-trustee-rounds.py"
-enabled = false
-
-# ---- 0.2.0-beta.4: the re-opened triage rows ------------------------
-# Our own sweep-triage candidates (docs/reports/ds1-sweep-triage-2026-10-07.md
-# rows 1b and 2), authored via the movable pipeline now that the detour
-# applier exists. Disabled pending runtime QA (#18).
-[[fixes]]
-id = "fix.ds1.slave-follow"
-path = "fixes/011-slave-follow.py"
-enabled = false
+# ---- 0.2.0-beta.8: two withdrawals ----------------------------------
+# fix.ds1.trustee-rounds (beta.3) and fix.ds1.slave-follow (beta.4)
+# are withdrawn, both after Arkana Mechanika's 2026-12-27 script
+# cross-check, re-verified by us against the canonical chunks:
+# trustee-rounds repaired a stall the original cannot hit (GPL 8's
+# rounds switch carries an `orelse` default at 0x1020 that covers
+# states 1, 5 and negatives with corner (111,87)); slave-follow's
+# carrier block (MAS 9 @0x9e) is unreachable (GF[5] is cleared at
+# 0x5e, tested at 0x95, no writer between). Corrected traces:
+# fixes/010-trustee-rounds.md, fixes/011-slave-follow.md.
 
 [[fixes]]
 id = "fix.ds1.alhena-campfire"

@@ -30,9 +30,16 @@ verified from the Obsidian relay); beta.4 added two own-authored
 detour fixes (`fix.ds1.slave-follow`, `fix.ds1.alhena-campfire`);
 beta.5 corrected the bytes of `fix.ds1.tracking`; beta.6 hardened the applier (recovery, upgrades,
 lowercase installs), added `--enable`, `--disable` and `--dry-run`,
-and stopped touching `DSUN.EXE`. The current release, beta.7, turns
+and stopped touching `DSUN.EXE`. Beta.7 turns
 the final-battle edit into its own option, `fix.ds1.stage-gate`, off
-by default. Ten more fixes ship disabled pending the runtime QA run. See [`../roadmap.md`](../roadmap.md) and `fixes/`
+by default. Beta.8 withdraws two beta fixes after Arkana Mechanika's
+2026-12-27 script cross-check (re-verified by us): `fix.ds1.trustee-rounds`
+repaired a stall the original cannot hit (GPL 8's rounds switch ends
+in an `orelse` default covering states 1/5/negatives with corner
+(111,87)), and `fix.ds1.slave-follow` appended to a MAS 9 block that
+is unreachable dead code. Eight more fixes ship disabled pending the
+runtime QA run; the withdrawn fixes' files stay in `fixes/` as
+corrected trace records. See [`../roadmap.md`](../roadmap.md) and `fixes/`
 for per-fix writeups.
 
 ## Layout

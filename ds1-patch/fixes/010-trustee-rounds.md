@@ -1,88 +1,62 @@
-# fix.ds1.trustee-rounds
+# fix.ds1.trustee-rounds -- WITHDRAWN (0.2.0-beta.8)
 
-The Trustee in the slave pens can stop for good: his dialog sticks
-at "I'd love to talk more, but I have to get back to work" and the
-gate never gets opened.
+The Trustee-stall repair shipped in beta.3 and is withdrawn in
+beta.8: the permanent stall it repaired cannot happen in the
+original scripts. This file stays as the corrected trace record.
 
-## Symptom (relayed, then verified)
+## What we believed (2026-11-17, issue #23)
 
-Relayed from the [Obsidian Edition](https://github.com/daaki85/darksun-obsidian-edition)'s findings via yuan-ti
-(known-bugs.md 3.6 row 8): the Trustee's two scripted pauses take
-their corner from numbers other pen scripts change, so he can set
-off for a spot that does not exist and stay busy for good. This
-trace is our own verification of that claim; it confirms the
-mechanism and locates the invalid-state producer.
+Relayed from the [Obsidian Edition](https://github.com/daaki85/darksun-obsidian-edition)'s
+findings via yuan-ti (known-bugs.md 3.6 row 8), then confirmed by
+our own trace: the Trustee's rounds state counter `GNUM[20]` is
+driven negative by GPL 137's knock-fight path (@0x1740, an
+unguarded `word minus equal GNUM[20], 2`), a negative state matches
+no corner arm in GPL 8's rounds switch, and on a fresh load the
+uninitialized corner pair (0, 0) sends him to a tile he can never
+reach, so the +-1 arrival check never succeeds, the state never
+advances, the busy flag `GF[51]` (cleared only by GPL 8's state-0
+arm @0xedc) never lifts, and his dialog sticks at "I'd love to talk
+more, but I have to get back to work". The beta.3 fix guarded the
+writer: below 2, the knock clamps the state to 0.
 
-## The trace
+## The correction (2026-12-28)
 
-The Trustee is object -89. His work rounds live in GPL 8 (the
-gate-opening scene's script) as a state machine over the global
-counter `GNUM[20]`:
+Arkana Mechanika cross-checked the reported script bugs against the
+original scripts (email 2026-12-27) and read the switch differently:
+the corner picker ends in a default case at 0x1020 that sets the
+corner to (111, 87), so states 1, 5 and the negative ones all get a
+real corner instead of the stale (0, 0) pair. Re-verified here
+against the canonical GOG 1.10 chunk; the correction holds.
 
-- A corner-picking switch (GPL 8 @0xebc-0xf3a) maps the state to an
-  (x, y) pair in the locals `LNUM[2]`/`LNUM[3]`:
-  state 0 -> (111, 42) and clears the busy flag `GF[51]` (@0xedc,
-  the only writer of 0 anywhere), 2 -> (91, 87), 3 -> (91, 42),
-  4 -> (91, 87), 6 -> (111, 87), 7 -> `wait NAME(-89)` + arms the
-  gate sight trigger (@0xf22 is the first scripted pause), 8 -> the
-  gate-open scene. **States 1 and 5 have no arm**: they reuse the
-  stale corner, which is benign because the previous corner was
-  valid.
-- A walk loop (@0x102e-0x10be): if the Trustee is not within +-1 of
-  the corner (`getxy` vs the pair), `goxy LNUM[2], LNUM[3],
-  NAME(-89)` (@0x1074) and leave; on arrival, advance the state
-  with SSI's own clamps (`> 5 -> 0` on one path, `< 2 -> 5` on the
-  other).
+Our 2026-11-17 trace stopped reading at 0xf3a (case 7's arm) and
+never walked the rest of the construct. The switch actually spans
+0xeca-0x102d: `compare GNUM[20]`, the seven `ifcompare` arms (states
+0, 2, 3, 4, 6, 7, 8), and then `gpl orelse 0x102d` at 0x1020 -- the
+switch default. Case 8's arm (the gate-open scene) falls through
+into the orelse, which is why it was easy to miss. `orelse`
+semantics: if a previous arm matched, jump to the operand (here the
+`cmpend` at 0x102d); if nothing matched, fall through into the
+following block, which sets `LNUM[2] = 111`, `LNUM[3] = 87`. The
+semantics are confirmed empirically: 49 orelse sites across 34 DS1
+chunks, every operand landing exactly on the following block's
+`cmpend`, all in authored-dialog default positions (a plain jump
+would dead-code dozens of designer lines), plus the engine's own
+`DecodeOrelse` symbol in the DSO research table.
 
-The external writers are exactly the "other pen scripts":
+So from a negative state the Trustee walks to (111, 87) -- state 6's
+own valid post corner -- arrives, and the walk loop's advance logic
+walks the state back into range: the `GF[52] == 0` path increments
+and clamps `> 5` to 0; the other path sends `< 2` to 5 and otherwise
+increments. Within a round or two the state reaches 0 again, the
+state-0 arm clears `GF[51]`, and the busy line lifts. The knock
+path's unguarded subtract is real and still drives the state
+negative, but the excursion is a harmless transient that self-heals;
+there is no permanent stall to repair.
 
-- GPL 147 @0x0005 (the bribe path GPL 8 calls at @0x89) sets the
-  state to 8: handled, the scene plays.
-- GPL 137 @0x1520 (the main door path) resets it to 0: fine.
-- **GPL 137 @0x1740 (the knock-fight path) runs
-  `word minus equal GNUM[20], 2` with no guard.** From state 0 or 1
-  the state goes negative (-2 / -1).
+## Disposition
 
-A negative state matches no corner arm. On a fresh load the locals
-are zero, so the corner pair is (0, 0): `goxy 0, 0` sends the
-Trustee toward a tile outside the pens' walkable space, the +-1
-arrival check can never succeed, the state never advances, the
-state-0 arm never runs again, and `GF[51]` (cleared only there)
-never lifts. GPL 146 (@0xe9) keeps answering with the busy line,
-and the second pause -- GPL 137 @0x12ad's `wait NAME(-89)` -- sits
-on the same stuck object. The relayed claim is real; the one
-correction is that the "spot that does not exist" is the
-uninitialized (0, 0) corner, not a stored one.
-
-## Fix
-
-Guard the writer. GPL 137 @0x1740's bare subtract becomes:
-
-```
-gpl load accum          GNUM[20] < 2i8
-gpl if                  else_start
-gpl load variable       0i8, GNUM[20]
-else_start:
-gpl else                block_end
-gpl word minus equal    GNUM[20], 2i8
-block_end:
-gpl endif
-```
-
-Below 2 the knock clamps the state to 0, the same reset vocabulary
-GPL 137's own door path uses at @0x1520; at 2 or more the shipped
-subtract is byte-identical. One detour repair, chunk-relative; the
-detour body was assembled by gpl-asm and the patched GPL 137
-disassembles aligned and reassembles byte-identically.
-
-An alternative shape (clamping negatives at GPL 8's switch head)
-was considered and declined: it patches the symptom surface and
-touches the engine-authored state machine, while the writer guard
-fixes the only invalid-value producer at its source.
-
-## Status
-
-DISABLED by default, per the beta QA gate (#18). QA check: knock on
-the pen door and pick the fight; then watch the Trustee -- he
-should keep working his rounds and open for a bribe afterwards,
-with his dialog not stuck on the busy line.
+Fix withdrawn from the manifest in 0.2.0-beta.8 (module deleted,
+this record kept). QA packet check R became an observation check:
+the spring runtime pass (#18) can confirm the recovery live -- the
+Trustee should keep working his rounds with no patch present. A
+stall there would refute this correction; report it.
