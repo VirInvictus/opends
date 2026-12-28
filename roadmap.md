@@ -28,9 +28,10 @@ independent of whether later phases happen.
 ## Where we are (snapshot 2026-12-26)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
-The patch program is live: darkfix-ds1 0.2.0-beta.7 carries ten
+The patch program is live: darkfix-ds1 0.2.0-beta.8 carries eight
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
-candidates) gated by
+candidates; beta.8 withdrew two disproofs, trustee-rounds and
+slave-follow) gated by
 runtime QA (#18); darkfix-ds2 0.2.0 carries the dead-trigger
 round. The community lane is fully adopted (yuan-ti catalog
 complete; DarkSunTools Apache-2.0 with three ports shipped:
