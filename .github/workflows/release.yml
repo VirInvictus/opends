@@ -4,10 +4,14 @@
 # manual dispatch with a tag input (for attaching to a release that
 # already exists); it is not part of the push/PR CI path in ci.yml.
 #
-# Known GitHub quirk (observed 2026-09-15): pushing several tags in
-# ONE `git push` (7 at once) triggered no tag runs at all. Push
-# darkfix tags individually, or re-run via workflow_dispatch with
-# the tag input (that path is proven).
+# Known GitHub quirk (observed 2026-09-15 and again 2026-12-28): tag
+# pushes can silently drop the trigger event, so no tag run starts at
+# all. This is NOT limited to batching several tags in one `git push`
+# (the 2026-09-15 case was 7 at once; on 2026-12-28 a SINGLE-tag push
+# of darkfix-ds1-v0.2.0-beta.8 was dropped too). After every tag
+# push, check `gh run list --workflow release.yml` and, when no run
+# appears within a couple of minutes, mint one via workflow_dispatch
+# with the tag input (that path is proven).
 name: release zip
 
 on:
