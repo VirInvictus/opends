@@ -7,9 +7,11 @@ a READ or a WRITE:
 
 - `gpl load variable <src>, <dst>`: the destination (last parameter)
   is a WRITE; variable uses inside the source expression are READs.
+- `gpl string copy <dst>, <src>`: the first parameter is a WRITE, the
+  source is a READ.
 - compound-assign mnemonics (`* inc`, `* dec`, `*times equal`,
-  `*plus equal`, ...) read their target to compute and write it back:
-  counted as both.
+  `*plus equal`, ...) read their target (the first parameter) and
+  write it back: counted as both. The other parameter is a READ.
 - every other occurrence (expressions, conditions, ret_val contexts)
   is a READ.
 
@@ -69,28 +71,19 @@ def classify_instruction(instruction: dict[str, Any]) -> tuple[list, list]:
     """Return (reads, writes) variable dicts for one instruction."""
     mnemonic = instruction.get("mnemonic", "")
     params = instruction.get("params", [])
-    reads: list[dict[str, Any]] = []
     writes: list[dict[str, Any]] = []
 
-    first: list = []
+    groups: list[list[dict[str, Any]]] = []
     for group in params:
-        collect_vars(group, first)
+        groups.append([])
+        collect_vars(group, groups[-1])
 
-    if mnemonic == "gpl load variable":
-        # params[-1] is the destination: WRITE. Every other use is a READ.
-        dest: list = []
-        for group in params[-1:]:
-            collect_vars(group, dest)
-        writes.extend(dest)
-        dest_ids = {id(v) for v in dest}
-        reads.extend(v for v in first if id(v) not in dest_ids)
-        return reads, writes
-
-    if any(token in mnemonic for token in COMPOUND_TOKENS) and first:
-        # compound-assign: every referenced variable is read and written
-        return list(first), list(first)
-
-    return first, []
+    compound = any(token in mnemonic for token in COMPOUND_TOKENS)
+    if mnemonic == "gpl load variable" and groups:
+        writes = groups.pop()
+    elif groups and (compound or mnemonic == "gpl string copy"):
+        writes = groups[0] if compound else groups.pop(0)
+    return [var for group in groups for var in group], writes
 
 
 def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
@@ -126,7 +119,8 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
                 if kind in SWEEP_KINDS:
                     e = entry(kind, ident)
                     e["reads"] += 1
-                    e["read_by"].append(chunk)
+                    if chunk not in e["read_by"]:
+                        e["read_by"].append(chunk)
             for var in writes:
                 kind, ident = var.get("var_kind"), var.get("id")
                 if kind in SWEEP_KINDS:
@@ -218,6 +212,30 @@ def selftest() -> int:
         "compound assign counts as read+write",
     )
 
+    # ... but only the first operand is written
+    reads, writes = classify_instruction(
+        {
+            "mnemonic": "gpl word plus equal",
+            "params": [[var("gnum", 1)], [var("gnum", 2)]],
+        }
+    )
+    check(
+        [v["id"] for v in reads] == [1, 2] and [v["id"] for v in writes] == [1],
+        "compound assign only reads its source",
+    )
+
+    # string copy: destination first
+    reads, writes = classify_instruction(
+        {
+            "mnemonic": "gpl string copy",
+            "params": [[var("gstring", 3)], [var("gstring", 4)]],
+        }
+    )
+    check(
+        [v["id"] for v in reads] == [4] and [v["id"] for v in writes] == [3],
+        "string copy writes the first and reads the second",
+    )
+
     # plain expression: read only
     reads, writes = classify_instruction(
         {
@@ -252,6 +270,7 @@ def selftest() -> int:
                             "params": [[imm(1)], [var("gflag", 700, ext=True)]],
                         },
                         {"mnemonic": "gpl load accum", "params": [[var("gflag", 701)]]},
+                        {"mnemonic": "gpl load accum", "params": [[var("gflag", 701)]]},
                         {
                             "mnemonic": "gpl load variable",
                             "params": [[imm(2)], [var("gnum", 8)]],
@@ -266,6 +285,8 @@ def selftest() -> int:
         deads = {(e["kind"], e["id"]) for e in report["dead"]}
         check(("gflag", 700) in dangles, "written-never-read lands in dangling")
         check(("gflag", 701) in deads, "read-never-written lands in dead")
+        readers = [e["read_by"] for e in report["dead"]]
+        check(readers == [["GPL-1"]], "a chunk that reads twice is listed once")
         check(
             ("gnum", 8) not in dangles and ("gnum", 8) not in deads,
             "read+written is live",

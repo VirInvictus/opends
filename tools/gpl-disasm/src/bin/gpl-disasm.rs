@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use gff_edit::{FourCC, Gff};
+use gff_edit::{FourCC, Gff, install_pipe_exit_hook};
 use gpl_disasm::{
     ChunkSummary, DisasmResult, OPCODES, Symbols, build_global_cfg, disassemble, render_text,
     write_dot, write_global_cfg_dot,
@@ -370,20 +370,4 @@ fn load_symbols(explicit: Option<&std::path::Path>, no_syms: bool) -> Result<Opt
         return Ok(None);
     }
     Symbols::discover(explicit).context("loading symbols")
-}
-
-fn install_pipe_exit_hook() {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let message = info
-            .payload()
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| info.payload().downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        if message.contains("Broken pipe") {
-            std::process::exit(0);
-        }
-        prev(info);
-    }));
 }

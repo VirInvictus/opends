@@ -8,6 +8,15 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// "Hello" as the original engine reads kind-2 strings, and a Russian
+/// word as Dark Sun Recompiled and as the STORM TEAM translation do
+/// (opends #54). The engine reads 299 bytes of each.
+const KIND2: [&[u8]; 3] = [
+    &[0x12, 0x19, 0x1B, 0x1B, 0x1B],
+    &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2, 0x03],
+    &[0xE3, 0x38, 0x2A, 0xA8, 0x69, 0xB8, 0xC0],
+];
+
 /// `gpl print string TEXT, 7`: the string is not the last operand.
 fn print(text: &str) -> Vec<u8> {
     let mut chunk = vec![0x4F, 0x92, 0x05];
@@ -117,6 +126,29 @@ fn an_edit_through_a_symlink_keeps_the_link_and_the_mode() {
     );
     let mode = d.path("in.gff").metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn text_after_a_kind2_string_can_be_edited() {
+    let d = Dir::new("kind2");
+    for start in KIND2 {
+        let mut kind2 = vec![0x4F, 0x92, 0x02];
+        kind2.extend(start);
+        kind2.resize(3 + 299, 0x67);
+        kind2.extend([0x00, 0x07]);
+        let with = |text| {
+            let mut b = GffBuilder::new();
+            let chunk = [kind2.clone(), print(text)].concat();
+            b.add_chunk(FourCC(*b"GPL "), 5, chunk);
+            b.build().unwrap()
+        };
+        std::fs::write(d.path("in.gff"), with("World")).unwrap();
+        let edit = ["edit", "in.gff", "--id", "5", "--text", "Howdy", "--index"];
+        let refused = d.fails(&[&edit[..], &["0"]].concat());
+        assert!(refused.contains("not editable"), "{refused}");
+        d.ok(&[&edit[..], &["1"]].concat());
+        assert_eq!(std::fs::read(d.path("in.gff")).unwrap(), with("Howdy"));
+    }
 }
 
 #[test]

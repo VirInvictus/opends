@@ -81,7 +81,7 @@ pub enum EncodeError {
     )]
     TerminatorInString { offset: usize },
     #[error(
-        "uncompressed (0x02) string at offset {offset}: the original engine's kind-2 reader cannot terminate (its helper shifts instead of rotating, so no byte decodes to the 0x03 terminator; gpl-vm.md, opends #59), so any payload this encoder emitted would read as garbage under the game. Support for a Recompiled-dialect encoder is the open #54 decision; refuse for now"
+        "uncompressed (0x02) string at offset {offset}: the original engine's kind-2 reader cannot terminate (its helper shifts instead of rotating, so no byte decodes to the 0x03 terminator; gpl-vm.md, opends #59), so any payload this encoder emitted would read as garbage under the game. The dialects of Dark Sun Recompiled and the STORM TEAM translation are not supported (opends #54)"
     )]
     UncompressedUnsupported { offset: usize },
     #[error(
@@ -537,8 +537,8 @@ fn encode_string_payload(
             // encoder could emit would decode back as the intended
             // text under the game. The old rotate encoding here was
             // wrong on the same count as gpl-disasm's decoder (fixed
-            // in gpl-disasm 0.10.0). Whether to ship a
-            // Recompiled-dialect encoder is the open #54 decision.
+            // in gpl-disasm 0.10.0). No other dialect is supported
+            // (opends #54).
             let _ = value;
             return Err(EncodeError::UncompressedUnsupported { offset });
         }

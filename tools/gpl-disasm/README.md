@@ -135,8 +135,14 @@ MAS; `--id` labels output). Built for darkfix repair verification
 -- pipe a repair's emitted chunk bytes straight in and read the
 listing or `--json` (opends #61). The kind-2 (uncompressed) string
 decode also changed in v0.10.0: the engine's kind-2 reader shifts
-instead of rotating and cannot terminate, so decode mirrors that
-and runs soft-fail to the cap (gpl-vm.md has the full story).
+instead of rotating and cannot terminate, so the engine always reads
+299 bytes, and so does this tool (since v0.12.0; before, up to 1024).
+Two later projects give kind 2 another meaning: Dark Sun Recompiled
+(plain 8-bit text that ends with 0x03) and the STORM TEAM Russian
+translation (rotated CP866). Neither is supported: their texts come out
+as the garbage the original game would show, and the instructions after
+them are read from where the original engine goes on (opends #54;
+gpl-vm.md has the full story).
 
 ## Build
 

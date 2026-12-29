@@ -403,7 +403,7 @@ def _format_param(param: list[dict]) -> str:
             out.append(str(tok["value"]))
         elif kind == "immediate_byte":
             out.append(f"{tok['value']}i8")
-        elif kind == "immediate_bignum":
+        elif kind == "immediate_big_num":
             out.append(f"{tok['value']}i32")
         elif kind == "immediate_name":
             out.append(f"NAME({tok['value']})")
@@ -488,7 +488,7 @@ def _literal_target(param: list[dict]) -> int | None:
     if len(param) != 1:
         return None
     tok = param[0]
-    if tok.get("kind") in ("immediate14", "immediate_byte", "immediate_bignum"):
+    if tok.get("kind") in ("immediate14", "immediate_byte", "immediate_big_num"):
         return int(tok["value"])
     return None
 
@@ -605,7 +605,6 @@ def _walk_tree(
                     speaker_state,
                     lstr_state,
                     chunks_by_kind_id,
-                    chunk_kind,
                     chunk_id,
                     cross_chunk_visited,
                     depth,
@@ -795,7 +794,6 @@ def _expand_cross_chunk_call(
     speaker_state: dict[str, str | None],
     lstr_state: dict[int, dict],
     chunks_by_kind_id: dict[tuple[str, int], dict],
-    caller_kind: str | None,
     caller_id: int | None,
     cross_chunk_visited: set[tuple[str, int]] | None,
     depth: int,
@@ -825,12 +823,9 @@ def _expand_cross_chunk_call(
     target_file_id = ref.get("file_id")
     if target_offset is None or target_file_id is None:
         return None
-    # The `file_id` in `gpl global sub` is the resource id of the
-    # target chunk; the kind matches the caller's (GPL/MAS both
-    # use the same call space).
-    target_kind = caller_kind
-    if target_kind is None:
-        return None
+    # `gpl global sub` always enters a GPL chunk, also from a MAS one
+    # (docs/reference/gpl-vm.md section 1).
+    target_kind = "GPL "
     target_key = (target_kind, target_file_id)
     if cross_chunk_visited is not None and target_key in cross_chunk_visited:
         return {
@@ -1155,10 +1150,8 @@ def build_reachable_callers(
             target_id = call.get("target_file_id")
             if target_id is None:
                 continue
-            # gpl-disasm doesn't tag the target's kind; gpl global
-            # sub crosses chunks of the same kind (GPL -> GPL, MAS
-            # -> MAS) per the engine's chunk-resolver semantics.
-            callees.add((kind, int(target_id)))
+            # Always a GPL chunk, whatever the caller is.
+            callees.add(("GPL ", int(target_id)))
         forward[node] = callees
 
     # Build reverse map by inverting edges.
@@ -1570,8 +1563,8 @@ def render_html(summary: dict[str, Any], speakers: dict[int, dict[str, Any]]) ->
 
 
 def _fixture_disasm() -> dict[str, dict]:
-    """Two GPL chunks and one MAS chunk in gpl-disasm's JSON shape.
-    GPL 2 sets LSTR[3] and calls GPL 1, which prints it."""
+    """Two GPL chunks and two MAS chunks in gpl-disasm's JSON shape.
+    GPL 2 and MAS 2 set LSTR[3] and call GPL 1, which prints it."""
 
     def text(value: str) -> list[dict]:
         return [{"kind": "immediate_string", "sub_type": "compressed", "value": value}]
@@ -1605,6 +1598,7 @@ def _fixture_disasm() -> dict[str, dict]:
             },
         }
 
+    kind2 = [{"kind": "immediate_string", "sub_type": "uncompressed", "value": "Hdl"}]
     return {
         "GPL-1": chunk(
             [
@@ -1620,7 +1614,7 @@ def _fixture_disasm() -> dict[str, dict]:
             [
                 block(0, 50, "Conditional", 50, 60),
                 block(50, 60, "Fallthrough", 60),
-                block(60, 61, "Return"),
+                block(60, 61, "ExitScript"),
             ],
         ),
         "GPL-2": chunk(
@@ -1629,7 +1623,17 @@ def _fixture_disasm() -> dict[str, dict]:
                 op(10, 0x14, num(0), num(1)),
                 op(20, 0x31),
             ],
-            [block(0, 21, "Return")],
+            [block(0, 21, "ExitScript")],
+            calls=[1],
+        ),
+        "MAS-2": chunk(
+            [
+                op(0, 0x0A, var("lstring", 3), text("From the master")),
+                op(10, 0x14, num(0), num(1)),
+                op(20, 0x4F, num(0), kind2),
+                op(400, 0x31),
+            ],
+            [block(0, 401, "ExitScript")],
             calls=[1],
         ),
         "MAS-1": chunk(
@@ -1677,6 +1681,11 @@ def selftest() -> int:
         target, on_path = root / "target", root / "bin"
         os.environ["PATH"] = str(on_path)
         try:
+            big = [{"kind": "immediate_big_num", "value": 42}]
+            check(
+                (_format_param(big), _literal_target(big)), ("42i32", 42), "big number"
+            )
+
             # Lookup order: explicit path, newer workspace build, $PATH.
             check(locate_binary("tool", None), None, "nothing installed")
             script(on_path / "tool", "", 1)
@@ -1721,7 +1730,7 @@ def selftest() -> int:
             check(code, 0, f"JSON run ({err.strip()})")
             report = json.loads(out)
             chunks = {c["chunk"]: c for c in report["chunks"]}
-            check(sorted(chunks), ["GPL-1", "GPL-2", "MAS-1"], "chunks")
+            check(sorted(chunks), ["GPL-1", "GPL-2", "MAS-1", "MAS-2"], "chunks")
             values = [s["value"] for s in chunks["GPL-1"]["strings"]]
             want = ['<Hail> & "well met"', "Stored line", "Stored line"]
             want += ["Shared\ntext", None, "Only if true"]
@@ -1732,7 +1741,8 @@ def selftest() -> int:
             unresolved = chunks["GPL-1"]["strings"][4]
             writers = unresolved["possible_writers"]
             got = [(w["chunk"], w["distance"], w["value"]) for w in writers]
-            check(got, [("GPL-2", 1, "From the caller")], "possible writers")
+            want = [("GPL-2", 1, "From the caller"), ("MAS-2", 1, "From the master")]
+            check(got, want, "possible writers")
 
             tree = chunks["GPL-1"]["dialog_tree"][0]["tree"]
             check([n["offset"] for n in tree], [0, 60], "tree blocks")
@@ -1743,6 +1753,14 @@ def selftest() -> int:
             check(call["target_chunk"], "GPL-1", "call into another chunk")
             lines = call["subtree"][0]["lines"]
             check(lines[4]["value"], "From the caller", "string set by the caller")
+            block = chunks["MAS-2"]["dialog_tree"][0]["tree"][0]
+            call = block["children"][0]
+            check(call["target_chunk"], "GPL-1", "call from a master script")
+            check(call.get("unresolved"), None, "resolved master script call")
+            lines = call["subtree"][0]["lines"]
+            check(lines[4]["value"], "From the master", "string set by the master")
+            # A kind-2 string is shown as the original engine reads it.
+            check(block["lines"][-1]["sub_type"], "uncompressed", "kind-2 string")
 
             code, out, _ = run("text.gff", "--grep", "^Magnolia$")
             got = [c["chunk"] for c in json.loads(out)["chunks"]]

@@ -169,7 +169,8 @@ per-chunk locals overlays and the DSO importer (v0.5.0+), and
 `render_text` round-tripping (v0.4.6+). v0.10.0 (2026-12-19)
 corrects the kind-2 (uncompressed) string decode to the engine's
 actual shift semantics -- the pre-0.10.0 rotate/0xC0 reading was
-wrong (gpl-vm.md 0x2C row has the full story) -- and adds
+wrong (gpl-vm.md 0x2C row has the full story; v0.12.0 also stops at
+the engine's 299 characters) -- and adds
 `--raw-chunk`, which disassembles a bare GPL/MAS payload from a
 file or stdin for darkfix repair verification (opends #61).
 `tools/gpl-disasm/README.md` is the tool's own reference.

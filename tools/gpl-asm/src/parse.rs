@@ -744,7 +744,7 @@ fn preprocess_recursive(
         let stripped = substituted.trim();
         let is_instruction = !stripped.is_empty()
             && !stripped.starts_with(';')
-            && !stripped.ends_with(':')
+            && label_declaration(stripped).is_none()
             && leading_offset(stripped).is_some();
         if is_instruction && let Some(bytes) = pending_tail.take() {
             // Keyed by line in the expanded text, which is what the
@@ -837,13 +837,13 @@ fn parse_with(
         if line.is_empty() {
             continue;
         }
-        if line.starts_with(';') {
+        if line.trim_start().starts_with(';') {
             // Standalone comment / footer line; not attached to
             // an instruction (we strip per-instruction trailers
             // separately).
             continue;
         }
-        if line.ends_with(':') {
+        if label_declaration(line).is_some() {
             // Label declaration line; collected by the pre-scan,
             // no semantic effect on the instruction stream.
             continue;
@@ -869,9 +869,18 @@ fn parse_with(
     })
 }
 
-/// Pre-scan pass: find every line ending in `:` whose head is a
-/// valid identifier, and record its byte offset. v0.4.0 accepts
-/// arbitrary user-chosen labels in addition to the
+/// The name a label line declares: `name:` or `name (note):`. Any
+/// other line that ends in a colon, such as an instruction with a
+/// `; TODO:` comment, is not a label.
+fn label_declaration(line: &str) -> Option<&str> {
+    let head = line.trim().strip_suffix(':')?;
+    let (name, note) = head.split_once(' ').unwrap_or((head, "()"));
+    let is_note = note.starts_with('(') && note.ends_with(')');
+    (is_note && is_valid_label_ident(name)).then_some(name)
+}
+
+/// Pre-scan pass: find every label line and record its byte
+/// offset. v0.4.0 accepts arbitrary user-chosen labels in addition to the
 /// `label_0xNNNN` / `entry_0xNNNN[ (function_name)]:` shapes
 /// `gpl-disasm` emits.
 ///
@@ -894,12 +903,7 @@ fn collect_labels_with_base(input: &str, base: usize) -> HashMap<String, usize> 
     for raw_line in input.lines() {
         let line = raw_line.trim();
 
-        if let Some(stripped) = line.strip_suffix(':') {
-            // Bare name: take everything up to the first space.
-            let bare = stripped.split_once(' ').map(|(l, _)| l).unwrap_or(stripped);
-            if !is_valid_label_ident(bare) {
-                continue;
-            }
+        if let Some(bare) = label_declaration(line) {
             if bare.starts_with("label_0x") || bare.starts_with("entry_0x") {
                 // Self-encoding offset; trust the hex.
                 let hex_len = bare.len() - "label_0x".len();
@@ -1119,7 +1123,17 @@ fn parse_params(
 ) -> Result<Vec<Vec<Expression>>> {
     split_top_level_commas(s)
         .into_iter()
-        .map(|part| parse_param_tokens(part.trim(), line_no, labels))
+        .map(|part| {
+            let tokens = parse_param_tokens(part.trim(), line_no, labels)?;
+            if tokens.is_empty() {
+                return Err(ParseError::BadExpression {
+                    line: line_no,
+                    position: s.to_string(),
+                    detail: "a param is empty".to_string(),
+                });
+            }
+            Ok(tokens)
+        })
         .collect()
 }
 
@@ -1552,12 +1566,7 @@ fn parse_retval_inner(
     let inner_params = if params_str.is_empty() {
         vec![]
     } else {
-        let parts = split_top_level_commas(params_str);
-        let mut out = Vec::with_capacity(parts.len());
-        for p in parts {
-            out.push(parse_param_tokens(p.trim(), line_no, labels)?);
-        }
-        out
+        parse_params(params_str, line_no, labels)?
     };
     check_param_count(inner_opcode, inner_params.len(), line_no)?;
     Ok((
@@ -1997,6 +2006,36 @@ mod tests {
     fn a_search_tail_with_nothing_after_it_is_an_error() {
         let err = parse("0000  67  gpl endif\n%search-tail 01\n").unwrap_err();
         assert!(matches!(err, ParseError::DanglingSearchTail { line: 2 }));
+    }
+
+    #[test]
+    fn a_comment_ending_in_a_colon_is_not_a_label() {
+        let src = "  ; indented:\n0000  67  gpl endif  ; TODO:\na001  67  gpl endif  ; TODO:\n";
+        let got = parse(src).unwrap();
+        let offsets: Vec<_> = got.instructions.iter().map(|i| i.offset).collect();
+        assert_eq!(offsets, [0, 0xA001]);
+        // The tail goes to the instruction right after it.
+        let src = format!("%search-tail 01\n{SEARCH}  ; TODO:\n{SEARCH}\n");
+        let got = parse(&src).unwrap();
+        assert_eq!(got.instructions[0].raw_tail, Some(vec![1]));
+        assert_eq!(got.instructions[1].raw_tail, None);
+        // Not a label and not an instruction.
+        assert!(parse("two words:\n").is_err());
+        assert!(parse("entry_0x0000 (a name):\n0000  67  gpl endif\n").is_ok());
+    }
+
+    #[test]
+    fn an_empty_param_is_an_error() {
+        for line in [
+            "0000  12  gpl jump                ,",
+            "0000  4f  gpl print string        , 0",
+            "0000  4f  gpl print string        0, , 0",
+            "0000  4f  gpl print string        0, RETVAL(gpl rand ,)",
+        ] {
+            let err = parse(line).unwrap_err();
+            assert!(err.to_string().contains("a param is empty"), "{err}");
+            assert!(format_with_caret(&err, line).contains('^'));
+        }
     }
 
     #[test]

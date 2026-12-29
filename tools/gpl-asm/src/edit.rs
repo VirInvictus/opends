@@ -21,7 +21,7 @@
 
 use crate::{EncodeError, encode_instruction};
 use gpl_disasm::{
-    DisasmResult, Expression, Instruction, MAX_KNOWN_OPCODE, OPCODES, PARAM_COUNTS, ParamSpec,
+    DisasmResult, Expression, Instruction, MAX_KNOWN_OPCODE, PARAM_COUNTS, ParamSpec,
     branch_target_slot, literal_target, opcode_name,
 };
 use std::borrow::Cow;
@@ -367,16 +367,6 @@ pub fn can_edit_opcode(opcode: u8) -> bool {
         return false;
     }
     !matches!(PARAM_COUNTS[opcode as usize], ParamSpec::Custom)
-}
-
-/// Convenience pretty-print of an opcode's mnemonic, used in
-/// downstream error messages.
-pub fn opcode_label(opcode: u8) -> &'static str {
-    if (opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-        OPCODES[opcode as usize]
-    } else {
-        "?"
-    }
 }
 
 #[cfg(test)]

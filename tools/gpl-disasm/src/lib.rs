@@ -106,6 +106,10 @@ pub const STRING_COMPRESSED: u8 = 0x05;
 /// (the old "rotate" terminator) decodes to 0x00 like any other
 /// byte.
 pub const STRING_UNCOMPRESSED_TERMINATOR: u8 = 0x03;
+/// Where the engine stops reading an uncompressed string: `cmp si,
+/// 0x12b` in the loop at file offset 0xC50B (DS1) and 0xEC04 (DS2),
+/// which reads one byte per character.
+pub const UNCOMPRESSED_STRING_LEN: usize = 299;
 /// Terminator byte inside a 7-bit packed string stream.
 pub const STRING_TERMINATOR: u8 = 0x03;
 
@@ -1110,15 +1114,16 @@ pub fn write_global_cfg_dot(gcfg: &GlobalCfg, out: &mut impl Write) -> io::Resul
     writeln!(
         out,
         "  label=\"global callgraph for {} ({} chunks, {} cross-chunk calls)\";",
-        gcfg.source,
+        gcfg.source.replace('\\', "\\\\").replace('"', "\\\""),
         gcfg.nodes.len(),
         gcfg.edges.len()
     )?;
+    // The ids are quoted because a chunk id can be negative.
     for n in &gcfg.nodes {
         let kind_trim = n.kind.trim_end();
         writeln!(
             out,
-            "  c_{}_{} [label=\"{}-{}\\n{} entries, {} blocks\\nin:{} out:{}\"];",
+            "  \"c_{}_{}\" [label=\"{}-{}\\n{} entries, {} blocks\\nin:{} out:{}\"];",
             kind_trim,
             n.chunk_id,
             kind_trim,
@@ -1142,7 +1147,7 @@ pub fn write_global_cfg_dot(gcfg: &GlobalCfg, out: &mut impl Write) -> io::Resul
         // is always `c_GPL_<id>`.
         writeln!(
             out,
-            "  c_{}_{} -> c_GPL_{}{};",
+            "  \"c_{}_{}\" -> \"c_GPL_{}\"{};",
             from_trim, e.from_chunk, e.to_chunk, attrs
         )?;
     }
@@ -1684,13 +1689,8 @@ impl Symbols {
             let Some(code) = instr
                 .params
                 .first()
-                .and_then(|p| p.first())
-                .and_then(|e| match e {
-                    Expression::Immediate14 { value } => Some(*value),
-                    Expression::ImmediateByte { value } => Some(*value as u16),
-                    Expression::ImmediateBigNum { value } => u16::try_from(*value).ok(),
-                    _ => None,
-                })
+                .and_then(|p| literal_target(p))
+                .and_then(|v| u16::try_from(v).ok())
             else {
                 continue;
             };
@@ -2198,7 +2198,9 @@ fn decode_compressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
 /// the earlier rotate reading -- ours and DarkSunTools' codec
 /// comment -- was wrong). Dark Sun Recompiled NOPs the `shl dl,2`
 /// to redefine the kind as plain 8-bit text with a real 0x03
-/// terminator; that dialect is a separate decision (opends #54).
+/// terminator, and the 1990s Russian translation patches the reader
+/// to rotate. Both read as garbage here, as they would in the
+/// original game (opends #54).
 /// Decode mirrors the engine: shift each stored byte, test the
 /// decoded value, run to the cap or the chunk end, and fail soft
 /// (the unreachable terminator means a payload always exhausts the
@@ -2216,7 +2218,7 @@ fn decode_uncompressed(bytes: &[u8], cursor: usize) -> Option<(String, usize)> {
             return Some((string_from_lossy(&chars), i - cursor));
         }
         chars.push(decoded);
-        if chars.len() >= MAX_PACKED_STRING_LEN {
+        if chars.len() >= UNCOMPRESSED_STRING_LEN {
             // The engine's compare loop tops out here and uses what
             // it decoded (terminator unreachable); return the
             // 299-char string instead of failing soft.
@@ -2582,8 +2584,12 @@ enum BranchClass {
     /// as a cross-chunk call only.
     GlobalSub,
     /// `gpl local ret` / `gpl global ret` / `gpl exit gpl` /
-    /// `gpl zero` — block terminates with no successors.
+    /// `gpl local ret` (0x15), `gpl global ret` (0x19): back to the
+    /// caller, no successors.
     Return,
+    /// `gpl zero` (0x00), `gpl exit gpl` (0x31): the whole script
+    /// ends, no successors.
+    Exit,
     /// Single-param conditional (`if`, `while`). Param[0] is the
     /// not-taken target; falls through on the taken path.
     Conditional1,
@@ -2600,7 +2606,7 @@ enum BranchClass {
 
 fn classify_branch(opcode: u8) -> BranchClass {
     match opcode {
-        0x00 | 0x31 => BranchClass::Return, // gpl zero (EXIT_GPL), gpl exit gpl
+        0x00 | 0x31 => BranchClass::Exit,
         0x12 => BranchClass::Jump,
         0x13 => BranchClass::LocalSub,
         0x14 => BranchClass::GlobalSub,
@@ -2749,13 +2755,23 @@ pub fn build_cfg(instructions: &[Instruction], chunk_len: usize) -> (Cfg, Vec<Cr
                 leaders.insert(next_offset);
             }
             BranchClass::LocalSub => {
-                if let Some(v) = instr.params.first().and_then(|p| literal_target(p))
-                    && v >= 0
-                    && (v as usize) <= chunk_len
-                {
-                    let t = redirect_past_else(v as usize, instructions, &offset_to_idx);
+                let target = instr.params.first().and_then(|p| literal_target(p));
+                let entry = target
+                    .and_then(|v| usize::try_from(v).ok())
+                    .map(|v| redirect_past_else(v, instructions, &offset_to_idx))
+                    .filter(|t| offset_to_idx.contains_key(t));
+                if let Some(t) = entry {
                     leaders.insert(t);
                     entry_points.insert(t);
+                } else {
+                    unresolved.push(UnresolvedEdge {
+                        from_offset: instr.offset,
+                        reason: Cow::Borrowed(if target.is_some() {
+                            "target is not an instruction"
+                        } else {
+                            "non-literal target"
+                        }),
+                    });
                 }
             }
             BranchClass::GlobalSub => {
@@ -2775,7 +2791,7 @@ pub fn build_cfg(instructions: &[Instruction], chunk_len: usize) -> (Cfg, Vec<Cr
                     target_file_id: file_id,
                 });
             }
-            BranchClass::Return => {
+            BranchClass::Return | BranchClass::Exit => {
                 leaders.insert(next_offset);
             }
         }
@@ -2887,6 +2903,7 @@ fn successors_for(
             }],
         ),
         BranchClass::Return => (TerminatorKind::Return, vec![]),
+        BranchClass::Exit => (TerminatorKind::ExitScript, vec![]),
         BranchClass::Jump => {
             let target = last
                 .params
@@ -3203,29 +3220,42 @@ fn escape_text(s: &str) -> String {
 
 impl fmt::Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let m = self.mnemonic.as_deref().unwrap_or("db");
-        write!(f, "{:04x}  {:02x}  {:<22}", self.offset, self.opcode, m)?;
-        if self.mnemonic.is_none() {
-            write!(f, "  ; ??")?;
-        }
-        for (i, param) in self.params.iter().enumerate() {
-            write!(f, "{}", if i == 0 { "  " } else { ", " })?;
-            write_param_tokens(f, param)?;
-        }
-        if self.best_effort {
-            write!(f, "  ; best-effort")?;
-        }
-        if let Some(ref tail) = self.raw_tail {
-            write!(f, "  ; raw_tail=")?;
-            for b in tail {
-                write!(f, "{:02x}", b)?;
-            }
-        }
-        if let Some(ref s) = self.string_run {
-            write!(f, "  ; \"{}\"", escape_text(s))?;
-        }
-        Ok(())
+        write_instruction(f, self, None)
     }
+}
+
+/// One listing line. `label` is `(param index, label name)` for a
+/// branch whose target is shown by name.
+fn write_instruction(
+    out: &mut impl fmt::Write,
+    instr: &Instruction,
+    label: Option<(usize, &str)>,
+) -> fmt::Result {
+    let m = instr.mnemonic.as_deref().unwrap_or("db");
+    write!(out, "{:04x}  {:02x}  {:<22}", instr.offset, instr.opcode, m)?;
+    if instr.mnemonic.is_none() {
+        write!(out, "  ; ??")?;
+    }
+    for (i, param) in instr.params.iter().enumerate() {
+        write!(out, "{}", if i == 0 { "  " } else { ", " })?;
+        match label {
+            Some((slot, name)) if slot == i => write!(out, "{name}")?,
+            _ => write_param_tokens(out, param)?,
+        }
+    }
+    if instr.best_effort {
+        write!(out, "  ; best-effort")?;
+    }
+    if let Some(ref tail) = instr.raw_tail {
+        write!(out, "  ; raw_tail=")?;
+        for b in tail {
+            write!(out, "{b:02x}")?;
+        }
+    }
+    if let Some(ref s) = instr.string_run {
+        write!(out, "  ; \"{}\"", escape_text(s))?;
+    }
+    Ok(())
 }
 
 // ---------- Text rendering ----------
@@ -3280,71 +3310,18 @@ pub fn render_text(result: &DisasmResult, labels_on: bool) -> String {
 /// Append one instruction's rendered text. With `labels` set, a
 /// branch param whose target is a known label leader is rendered
 /// as the label name (with the function-name decoration
-/// stripped). Otherwise defers to [`Instruction`]'s `Display`.
+/// stripped).
 fn render_instruction_into(
     out: &mut String,
     instr: &Instruction,
     labels: Option<&BTreeMap<usize, String>>,
 ) {
-    if let Some(map) = labels
-        && let Some((target_param_idx, target_offset)) = branch_target_param(instr)
-        && let Some(label) = map.get(&target_offset)
-    {
-        let label_param = label.split_once(" (").map(|(l, _)| l).unwrap_or(label);
-        let m = instr.mnemonic.as_deref().unwrap_or("db");
-        out.push_str(&format!(
-            "{:04x}  {:02x}  {:<22}",
-            instr.offset, instr.opcode, m
-        ));
-        for (i, param) in instr.params.iter().enumerate() {
-            out.push_str(if i == 0 { "  " } else { ", " });
-            if i == target_param_idx {
-                out.push_str(label_param);
-            } else {
-                let mut buf = String::new();
-                let _ = format_param_into(&mut buf, param);
-                out.push_str(&buf);
-            }
-        }
-        if instr.best_effort {
-            out.push_str("  ; best-effort");
-        }
-        if let Some(ref tail) = instr.raw_tail {
-            out.push_str("  ; raw_tail=");
-            for b in tail {
-                out.push_str(&format!("{:02x}", b));
-            }
-        }
-        if let Some(ref s) = instr.string_run {
-            out.push_str("  ; \"");
-            out.push_str(&escape_text(s));
-            out.push('"');
-        }
-        return;
-    }
-    // No-label / non-branch path: use Display directly.
-    out.push_str(&format!("{}", instr));
-}
-
-/// Like [`write_param_tokens`] but writes into a `String`.
-fn format_param_into(out: &mut String, tokens: &[Expression]) -> fmt::Result {
-    use std::fmt::Write;
-    let mut prev_was_value = false;
-    for tok in tokens {
-        let is_open = matches!(tok, Expression::OpenParen);
-        let is_close = matches!(tok, Expression::CloseParen);
-        let is_op = matches!(tok, Expression::BinaryOp { .. });
-        if prev_was_value && !is_close && !is_op {
-            out.push(' ');
-        }
-        if is_op {
-            write!(out, " {tok} ")?;
-        } else {
-            write!(out, "{tok}")?;
-        }
-        prev_was_value = !is_open && !is_op;
-    }
-    Ok(())
+    let label = labels.and_then(|map| {
+        let (slot, target) = branch_target_param(instr)?;
+        let label = map.get(&target)?;
+        Some((slot, label.split_once(" (").map_or(&label[..], |(l, _)| l)))
+    });
+    let _ = write_instruction(out, instr, label);
 }
 
 /// Which param of a same-chunk branch opcode holds the target
@@ -3366,7 +3343,7 @@ fn branch_target_param(instr: &Instruction) -> Option<(usize, usize)> {
     Some((slot, literal_offset(instr.params.get(slot)?)?))
 }
 
-fn write_param_tokens(f: &mut fmt::Formatter<'_>, tokens: &[Expression]) -> fmt::Result {
+fn write_param_tokens(f: &mut impl fmt::Write, tokens: &[Expression]) -> fmt::Result {
     let mut prev_was_value = false;
     for tok in tokens {
         let is_open = matches!(tok, Expression::OpenParen);
@@ -3461,11 +3438,11 @@ mod tests {
             .find(|&op| matches!(param_spec(op), ParamSpec::Log))
             .unwrap();
         let mut chunk = vec![log, STRING_UNCOMPRESSED];
-        chunk.extend([0x11; MAX_PACKED_STRING_LEN]);
+        chunk.extend([0x11; UNCOMPRESSED_STRING_LEN]);
         chunk.push(0x67);
         let (spans, warning) = parse_string_operand_spans(&chunk);
         assert_eq!(warning, None);
-        assert_eq!((spans[0].1, spans[0].2), (2, MAX_PACKED_STRING_LEN));
+        assert_eq!((spans[0].1, spans[0].2), (2, UNCOMPRESSED_STRING_LEN));
     }
 
     #[test]
@@ -3494,6 +3471,72 @@ mod tests {
             assert_eq!(decode_compressed(cut, 0), None);
             assert_eq!(darksun_tools_codec::decode(cut, 0), None);
         }
+    }
+
+    #[test]
+    fn a_request_is_named_only_by_a_literal_code() {
+        let syms = Symbols {
+            requests: BTreeMap::from([5, 0xFFFF].map(|code| {
+                let name = format!("REQUEST_{code}");
+                (code, RequestSymbol { name, doc: None })
+            })),
+            ..Default::default()
+        };
+        let name = |code: &[u8]| {
+            let mut result = disassemble(&[&[0x22], code, &[0; 6]].concat());
+            assert!(result.aligned);
+            syms.apply(&mut result);
+            result.instructions[0].request_name.clone()
+        };
+        assert_eq!(name(&[0x00, 0x05]).as_deref(), Some("REQUEST_5"));
+        // 5 + GBYTE[0], and the byte -1.
+        assert_eq!(name(&[0x00, 0x05, 0xD1, 0x88, 0x00]), None);
+        assert_eq!(name(&[GPL_IMMED_BYTE | 0x80, 0xFF]), None);
+    }
+
+    #[test]
+    fn a_local_sub_enters_only_at_an_instruction() {
+        // The chunk end, the middle of the call, past the end.
+        for target in [3, 1, 9] {
+            let cfg = disassemble(&[0x13, 0x00, target]).cfg.unwrap();
+            assert_eq!(cfg.entry_points, [0], "{target}");
+            assert_eq!(cfg.unresolved.len(), 1, "{target}");
+        }
+        let cfg = disassemble(&[0x13, 0x00, 0x03, 0x67]).cfg.unwrap();
+        assert_eq!(cfg.entry_points, [0, 3]);
+        assert!(cfg.unresolved.is_empty());
+    }
+
+    #[test]
+    fn a_script_exit_is_not_a_return() {
+        for (opcode, want) in [
+            (0x00, TerminatorKind::ExitScript),
+            (0x31, TerminatorKind::ExitScript),
+            (0x15, TerminatorKind::Return),
+            (0x19, TerminatorKind::Return),
+        ] {
+            let cfg = disassemble(&[opcode, 0x67]).cfg.unwrap();
+            assert_eq!(cfg.blocks[0].terminator, want, "{opcode:#x}");
+            assert!(cfg.blocks[0].successors.is_empty());
+        }
+    }
+
+    #[test]
+    fn global_dot_quotes_ids_and_the_file_name() {
+        let result = disassemble(&[0x14, 0x00, 0x00, 0x00, 0x07]);
+        let chunk = ChunkSummary {
+            kind: "GPL ".to_string(),
+            chunk_id: -1,
+            cfg: result.cfg.as_ref().unwrap(),
+            cross_chunk_calls: &result.cross_chunk_calls,
+        };
+        let graph = build_global_cfg("a \"b\" \\c.gff", &[chunk], None);
+        let mut dot = Vec::new();
+        write_global_cfg_dot(&graph, &mut dot).unwrap();
+        let dot = String::from_utf8(dot).unwrap();
+        assert!(dot.contains(r#"for a \"b\" \\c.gff ("#), "{dot}");
+        assert!(dot.contains(r#""c_GPL_-1" [label="GPL--1\n"#), "{dot}");
+        assert!(dot.contains(r#""c_GPL_-1" -> "c_GPL_7";"#), "{dot}");
     }
 
     #[test]
@@ -3816,15 +3859,15 @@ mod tests {
         let stored = vec![STRING_UNCOMPRESSED, 0x12, 0x14];
         assert!(read_text(&stored, 0).is_none(), "chunk end fails soft");
         let mut long = stored.clone();
-        long.extend(std::iter::repeat_n(0x12, MAX_PACKED_STRING_LEN));
+        long.extend(std::iter::repeat_n(0x12, UNCOMPRESSED_STRING_LEN));
         let (sub, s, consumed) = read_text(&long, 0).unwrap();
         assert_eq!(sub, StringSubType::Uncompressed);
-        assert_eq!(s.len(), MAX_PACKED_STRING_LEN);
+        assert_eq!(s.len(), UNCOMPRESSED_STRING_LEN);
         assert!(
             s.starts_with("HP"),
             "first two decoded chars lead the string"
         );
-        assert_eq!(consumed, 1 + MAX_PACKED_STRING_LEN);
+        assert_eq!(consumed, 1 + UNCOMPRESSED_STRING_LEN);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Dialogs and text: machinery, corpus, and the conversion shape
 
 The conversational layer (wave 4 of the mining campaign,
-2026-09-16). The working tool is `tools/dialog-extract` 0.7.2;
+2026-09-16). The working tool is `tools/dialog-extract` 0.7.3;
 this document records what it produces, the full-corpus census,
 and what a Godot dialog system takes from it.
 

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use clap::Parser;
+use clap::{CommandFactory, Parser, error::ErrorKind};
+use gff_edit::write_atomic;
 use gpl_asm::{encode, format_with_caret, parse_with_root, validate};
 use gpl_disasm::{DisasmResult, Symbols, build_cfg, disassemble};
 use serde::Deserialize;
@@ -214,7 +215,10 @@ fn resolve_at(
              is loaded for name resolution; pass --syms <dir>)"
         ));
     };
-    Ok(base_offset + delta as usize)
+    usize::try_from(delta)
+        .ok()
+        .and_then(|delta| base_offset.checked_add(delta))
+        .ok_or_else(|| anyhow!("{ctx}: {base:?} + {delta:#x} is out of range"))
 }
 
 fn parse_hex_bytes(s: &str, ctx: &str) -> Result<Vec<u8>> {
@@ -312,7 +316,8 @@ fn cmd_patch(
                 if at_offset < 0 {
                     return Err(anyhow!("{label}: at_offset must be >= 0, got {at_offset}"));
                 }
-                at_offset as usize
+                usize::try_from(at_offset)
+                    .with_context(|| format!("{label}: at_offset {at_offset:#x} is out of range"))?
             }
             (None, Some(expr)) => {
                 let (base, delta) =
@@ -323,7 +328,7 @@ fn cmd_patch(
                 resolve_at(&label, &base, delta, labels, symbols.as_ref())?
             }
         };
-        if offset + old_bytes.len() > chunk.len() {
+        if offset > chunk.len() || old_bytes.len() > chunk.len() - offset {
             return Err(anyhow!(
                 "{label}: edit at offset 0x{offset:x} length {} extends past chunk end ({})",
                 old_bytes.len(),
@@ -355,18 +360,13 @@ fn cmd_patch(
             .map(|b| format!("{b:02x}"))
             .collect::<Vec<_>>()
             .join(" ");
-        if dry_run {
-            eprintln!(
-                "would apply {label} at 0x{offset:x}: {} bytes -> {new_hex}  ({reason})",
-                old_bytes.len()
-            );
-        } else {
-            chunk[offset..offset + old_bytes.len()].copy_from_slice(&new_bytes);
-            eprintln!(
-                "applied {label} at 0x{offset:x}: {} bytes -> {new_hex}  ({reason})",
-                old_bytes.len()
-            );
-        }
+        // Also in a dry run: a later edit may look at these bytes.
+        chunk[offset..offset + old_bytes.len()].copy_from_slice(&new_bytes);
+        eprintln!(
+            "{} {label} at 0x{offset:x}: {} bytes -> {new_hex}  ({reason})",
+            if dry_run { "would apply" } else { "applied" },
+            old_bytes.len()
+        );
         applied += 1;
     }
 
@@ -379,7 +379,7 @@ fn cmd_patch(
     // (matches the `save-edit` pattern; backups are the user's
     // responsibility for now).
     let out = output.unwrap_or(chunk_path);
-    std::fs::write(out, &chunk).with_context(|| format!("writing {}", out.display()))?;
+    write_atomic(out, &chunk).with_context(|| format!("writing {}", out.display()))?;
     eprintln!("wrote {} bytes to {}", chunk.len(), out.display());
     Ok(())
 }
@@ -449,6 +449,14 @@ fn report_validation(disasm: &DisasmResult, label: &str) -> Result<()> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Not `requires`: clap ignores that next to an option --patch
+    // conflicts with, such as --all-from.
+    if cli.dry_run && cli.patch.is_none() {
+        let message = "--dry-run needs --patch <PATCH>";
+        Cli::command()
+            .error(ErrorKind::MissingRequiredArgument, message)
+            .exit();
+    }
 
     if let Some(patch_path) = cli.patch.as_ref() {
         let chunk_path = cli
@@ -496,8 +504,6 @@ fn main() -> Result<()> {
             .as_ref()
             .ok_or_else(|| anyhow!("--all-from requires -o <dir>"))?
             .clone();
-        std::fs::create_dir_all(&out_dir)
-            .with_context(|| format!("creating {}", out_dir.display()))?;
         let mut encoded_count = 0usize;
         let mut skipped_count = 0usize;
         let mut entries: Vec<PathBuf> = std::fs::read_dir(&src_dir)
@@ -512,7 +518,27 @@ fn main() -> Result<()> {
             })
             .collect();
         entries.sort();
+        // Two listings such as x.asm and x.json would share x.bin.
+        let mut inputs: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
         for path in entries {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| anyhow!("bad stem on {}", path.display()))?;
+            let out_path = out_dir.join(format!("{stem}.bin"));
+            if let Some(first) = inputs.get(&out_path) {
+                return Err(anyhow!(
+                    "{} and {} would both be written to {}; nothing was written",
+                    first.display(),
+                    path.display(),
+                    out_path.display()
+                ));
+            }
+            inputs.insert(out_path, path);
+        }
+        std::fs::create_dir_all(&out_dir)
+            .with_context(|| format!("creating {}", out_dir.display()))?;
+        for (out_path, path) in inputs {
             let mode = detect_mode(&cli, &path);
             let result = match load_disasm_result(&path, &mode) {
                 Ok(r) => r,
@@ -522,11 +548,6 @@ fn main() -> Result<()> {
                     continue;
                 }
             };
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| anyhow!("bad stem on {}", path.display()))?;
-            let out_path = out_dir.join(format!("{stem}.bin"));
             if !cli.no_validate
                 && let Err(e) = report_validation(&result, &path.display().to_string())
             {
@@ -536,7 +557,7 @@ fn main() -> Result<()> {
             }
             match encode(&result) {
                 Ok(bytes) => {
-                    std::fs::write(&out_path, bytes)
+                    write_atomic(&out_path, &bytes)
                         .with_context(|| format!("writing {}", out_path.display()))?;
                     encoded_count += 1;
                 }
@@ -574,7 +595,7 @@ fn main() -> Result<()> {
                 .context("writing bytecode to stdout")?;
         }
         Some(p) => {
-            std::fs::write(p, &bytes).with_context(|| format!("writing {}", p.display()))?;
+            write_atomic(p, &bytes).with_context(|| format!("writing {}", p.display()))?;
         }
         None => {
             use std::io::Write;

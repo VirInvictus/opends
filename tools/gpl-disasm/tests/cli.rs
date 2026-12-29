@@ -1,4 +1,5 @@
-//! Request names reach the CLI's JSON in every mode (#79).
+//! Request names reach the CLI's JSON in every mode (#79), and kind-2
+//! strings take the bytes the engine takes (#54).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,6 +8,15 @@ use gff_edit::{FourCC, GffBuilder};
 
 /// `gpl request 2, 1, 1, 1` in the shape the opcode table expects.
 const CHUNK: [u8; 9] = [0x22, 0, 2, 0, 1, 0, 1, 0, 1];
+
+/// "Hello" as the original engine reads kind-2 strings, and a Russian
+/// word as Dark Sun Recompiled and as the STORM TEAM translation do
+/// (opends #54). The engine reads 299 bytes of each.
+const KIND2: [&[u8]; 3] = [
+    &[0x12, 0x19, 0x1B, 0x1B, 0x1B],
+    &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2, 0x03],
+    &[0xE3, 0x38, 0x2A, 0xA8, 0x69, 0xB8, 0xC0],
+];
 
 fn run(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_gpl-disasm"))
@@ -71,4 +81,27 @@ fn request_names_are_applied_in_every_mode() {
 
     let plain = run(&["--raw-chunk", text(&raw), "--no-syms", "--json"]);
     assert_eq!(request_name(&plain), None);
+}
+
+#[test]
+fn a_kind2_string_ends_where_the_engine_stops() {
+    let dir = scratch("kind2");
+    let raw = dir.join("chunk.bin");
+    for start in KIND2 {
+        // `gpl print string 0, KIND2`, then `gpl exit gpl`.
+        let mut chunk = vec![0x4F, 0x00, 0x00, 0x92, 0x02];
+        chunk.extend(start);
+        chunk.resize(5 + 299, 0x67);
+        chunk.push(0x31);
+        std::fs::write(&raw, &chunk).unwrap();
+        let json = run(&["--raw-chunk", text(&raw), "--json"]);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["aligned"], true);
+        assert_eq!(v["instructions"].as_array().unwrap().len(), 2);
+        assert_eq!(v["instructions"][1]["offset"], 5 + 299);
+        let string = &v["instructions"][0]["params"][1][0];
+        assert_eq!(string["sub_type"], "uncompressed");
+        let hello = string["value"].as_str().unwrap().starts_with("Hdlll");
+        assert_eq!(hello, start == KIND2[0]);
+    }
 }

@@ -51,7 +51,9 @@ gpl-asm --patch fix.patch chunk.bin --dry-run    # validate without writing
 
 `--dry-run` validates every edit in the patch script (fingerprint
 check, address resolution) and prints `dry-run: N edit(s) would
-apply cleanly` without writing any output.
+apply cleanly` without writing any output. Each edit is checked
+against the result of the ones before it, as in a real run. The option
+needs `--patch`.
 
 Every chunk is checked before it is encoded (branch targets, 14-bit
 immediates, return-value nesting), and an error stops the run before
@@ -85,6 +87,11 @@ gpl-asm chunk.json -o chunk.bin
 gpl-disasm GPLDATA.GFF --all -o disasm/ --json
 gpl-asm --all-from disasm/ -o asm/
 ```
+
+`--all-from` names each output after its listing, so `x.asm` and
+`x.json` in one folder are refused before anything is written.
+Output files are written to a temporary file first and then renamed, so
+a failed write leaves the old file whole.
 
 ## Library
 

@@ -4,6 +4,57 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## dialog-extract v0.7.3 (2026-12-29): Follow calls from master scripts
+
+- A `gpl global sub` in a `MAS` script enters a `GPL` script. Such calls
+  were looked up among the `MAS` scripts, so the called dialog and the
+  caller's local strings were missing (#136).
+- Large numbers (`42i32`) are shown in conditions, not as
+  `<immediate_big_num?>` (#136).
+- With gpl-disasm 0.12.0, a tree block that ends the script has the
+  terminator `ExitScript`, not `Return`.
+
+## gpl-asm v0.11.0 (2026-12-29): Refuse bad listings and keep files intact
+
+- An instruction whose comment ends in a colon, such as `; TODO:`, was
+  taken for a label and left out. Only `name:` and `name (note):` are
+  labels now; any other line that ends in a colon is an error (#133).
+- An empty parameter, as in `gpl jump ,`, is an error. It used to give a
+  cut-off instruction (#133).
+- Output goes to a temporary file that is then renamed, so a failed write
+  leaves the old file whole. This matters most for `--patch`, which
+  writes over its input (#133).
+- A `--patch` address far outside the chunk gives an error message, not a
+  crash (#133).
+- `--dry-run` checks each edit against the result of the ones before it,
+  as the real run does. Without `--patch` it is now an error; it used to
+  be ignored and the output was written (#122).
+- `--all-from` refuses two listings for the same output, such as `x.asm`
+  and `x.json`, before it writes anything. One of them used to be lost
+  (#121).
+- Library: remove the unused `edit::opcode_label` (#157).
+
+## gpl-disasm v0.12.0 (2026-12-29): Correct request names, entry points and script exits
+
+- `gpl exit gpl` and `gpl zero` end a block with `ExitScript` in the JSON
+  and `exit` in the DOT graph. They were given as `Return`, which now
+  means a return to the caller only (#143).
+- A request gets a name only if its code is a plain number. `5 +
+  GBYTE[0]` was named after request 5 (#143).
+- The target of a `gpl local sub` that is not an instruction is listed
+  under `unresolved`, not as an entry point (#143).
+- `--global-cfg` writes a valid DOT file for negative chunk numbers and
+  for file names with quotes (#143).
+- An uncompressed (kind 2) string ends after 299 characters, where the
+  engine stops; the tool read up to 1024. No shipped script has one. The
+  two later dialects of this form, from Dark Sun Recompiled and the STORM
+  TEAM translation, are now described but not supported (#54).
+- `global-state-sweep.py` counts `gpl string copy` as a write, counts
+  only the first operand of `+=` and the like as written, and lists each
+  reader once (#147).
+- The two copies of the listing formatter are one (#156). The text
+  listings of both games are unchanged.
+
 ## gpl-text v0.3.0 (2026-12-29): Allow shorter strings on request
 
 - `edit` and `import` have a new `--allow-shorter` option. The bytes a
