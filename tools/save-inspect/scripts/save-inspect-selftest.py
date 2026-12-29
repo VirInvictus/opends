@@ -163,6 +163,44 @@ def check_corrupt_inputs(root):
         raise AssertionError(f"accepted a damaged GFF of {len(bad)} bytes")
 
 
+def check_short_and_unknown_chunks(root):
+    """Short CHARs refuse, long unknown chunks survive an edit (#141)."""
+    path = root / "short.gff"
+    path.write_bytes(save_inspect.write_gff(HEADER, [("CHAR", 1, b"abc")]))
+    before = path.read_bytes()
+    rc, text = quiet(
+        save_inspect.main, ["edit-pc", str(path), "--pc", "0", "--hp", "10"]
+    )
+    assert rc == 2 and "CHAR 1" in text and "sub-block" in text, text
+    assert path.read_bytes() == before
+    rc, text = quiet(save_inspect.main, ["find-empty-slots", str(path)])
+    assert rc == 1 and "no quantity-0 slots" in text, text
+
+    long = bytes(i % 251 for i in range(200))
+    chunks = [("GMAP", 1, long), ("PSIN", 1, long), ("PSST", 1, long)]
+    path.write_bytes(save_inspect.write_gff(HEADER, chunks))
+    rc, text = quiet(save_inspect.main, ["roundtrip", str(path)])
+    assert rc == 0, text
+    decoded = [
+        save_inspect.decode_chunk(c) for c in save_inspect.parse_gff(path)["chunks"]
+    ]
+    encode = save_inspect.encode_chunk
+    assert [encode(c) for c in decoded] == [long] * 3
+    gmap, psin, psst = decoded
+    assert gmap["raw_hex"].endswith("(72 more bytes)"), "the preview stays short"
+    gmap["raw_hex"] = "0102"
+    assert encode(gmap) == b"\1\2", "an edited preview is not ignored"
+    for chunk, key in ((psin, "types"), (psst, "psionics")):
+        for value in (256, -1):
+            chunk[key][3] = value
+            try:
+                encode(chunk)
+            except save_inspect.EncodeError as e:
+                assert f"{key}[3]" in str(e), e
+            else:
+                raise AssertionError(f"{key} accepted {value}")
+
+
 def check_dry_run_parity(root):
     """A dry run refuses whatever the real run would (#93)."""
 
@@ -299,6 +337,15 @@ def check_party_edit(root):
         assert rc != 0, text
         assert (darkrun.read_bytes(), save01.read_bytes()) == before
 
+    files = sorted(root.iterdir())
+    link = root / "link.sav"
+    link.symlink_to(darkrun)
+    for same in (darkrun, link):
+        rc, text = run("--save01", str(same), "edit", "0", "--hp", "5")
+        assert rc != 0 and "same file" in text, text
+    link.unlink()
+    assert sorted(root.iterdir()) == files, "a refused edit left a backup"
+
     refuses("--str", "999")
     refuses("--hp", "40000")
     write(save01, 8, name=b"Other")
@@ -324,6 +371,7 @@ def main():
         check_parse_count(save, dump, out, original, summary)
         check_game_specific_save_annotations(save, out)
         check_corrupt_inputs(root)
+        check_short_and_unknown_chunks(root)
         check_dry_run_parity(root)
         check_atomic_write(root)
         check_multi_record_clusters()

@@ -840,6 +840,7 @@ over.mkdir(parents=True, exist_ok=True)
 save = over / "DARKRUN.GFF"
 save.write_bytes((save.read_bytes() if save.exists() else b"world") + b"!")
 shutil.copy(bug / "GPLDATA.GFF", over / "GPLDATA.GFF")
+sys.exit(int(os.environ.get("FAKE_REPRO_RC", 0)))
 """,
 }
 
@@ -973,6 +974,11 @@ def selftest() -> int:
             check(staged["GPL /1"], "0a", "chunk staged for the run")
             check(gff.read_bytes(), before, "source GFF unchanged")
             check((game / "DARKRUN.GFF").read_bytes(), b"world", "factory DARKRUN.GFF")
+
+            os.environ["FAKE_REPRO_RC"] = "2"
+            code, out, _ = run("run", work, "--session", "s")
+            rc = json.loads(out.split("DARKRUN.GFF diff:\n", 1)[1])["repro_rc"]
+            check((code, rc), (EXIT_FAIL, 2), "a failed repro run is reported")
 
             check(run()[0], EXIT_HARNESS_ERROR, "no command")
         finally:

@@ -27,7 +27,9 @@ Format reference: docs/reference/dsun-exe-re.md 1 and 3.5; docs/reference/binary
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -173,7 +175,9 @@ def resolve_at(
                 f"{row['segment']}, which this binary does not have"
             )
         seg = segs[0]
-        if not seg["empty"] and row["offset"] + add > seg["size"]:
+        if seg["empty"]:
+            raise PatchError(f"at {at!r}: segment {row['segment']} is an empty slot")
+        if row["offset"] + add > seg["size"]:
             raise PatchError(
                 f"at {at!r}: {name} + 0x{add:x} is past the end of segment "
                 f"{row['segment']} (size 0x{seg['size']:x})"
@@ -571,6 +575,52 @@ def selftest() -> int:
             f"fixture: resident symbol + N should resolve to 0x34: {sym2['errors']}",
         )
 
+        # A catalogue row in an empty slot (#131).
+        slot = {"index": 7, "empty": True, "size": 0, "file_start": 0x310}
+        gap = {**report, "segments": [*report["segments"], slot]}
+        row = {"name": "gone", "segment": 7, "offset": 0x10}
+        try:
+            resolve_at("gone", gap, {"gone": [row]})
+        except PatchError as e:
+            check("empty slot" in str(e), f"empty slot message: {e}")
+        else:
+            check(False, "fixture: a symbol in an empty slot must be refused")
+
+        # The command line: --json is only JSON, and one mode at a time.
+        exe, out = dirp / "CLI.EXE", dirp / "CLI-OUT.EXE"
+        exe.write_bytes(data)
+        script = _write_script(
+            dirp / "cli.toml",
+            '[[edit]]\nat = "ovr:0+0x40"\nbytes_old = "90"\nbytes_new = "c3"\n',
+        )
+
+        def cli(*argv: object) -> tuple[int, str, str]:
+            text, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(text), contextlib.redirect_stderr(err):
+                try:
+                    rc = main([str(exe), *map(str, argv)])
+                except SystemExit as e:
+                    rc = int(e.code or 0)
+            return rc, text.getvalue(), err.getvalue()
+
+        for flags in (("--dry-run",), ("-o", out)):
+            rc, text, err = cli("--patch", script, *flags, "--json")
+            check(
+                rc == 0 and json.loads(text)["ok"] and "edit(s)" in err,
+                f"CLI: --patch {flags[0]} --json: {rc} {text!r}",
+            )
+        check(out.is_file() and out.read_bytes() != data, "CLI: -o is written")
+        rc, text, _ = cli("--patch", script, "-o", exe, "--json")
+        check(
+            rc == 2 and not text and exe.read_bytes() == data,
+            f"CLI: -o on the input must be refused first: {rc} {text!r}",
+        )
+        rc, _, err = cli("--patch", script, "--verify", script, "-o", out)
+        check(
+            rc == 2 and "not allowed with" in err,
+            f"CLI: --patch with --verify must be refused: {rc} {err!r}",
+        )
+
         # The refusals: padding, straddle, FBOV header, drift, length change,
         # missing fingerprint, overlap, wrong install.
         pad = run('[[edit]]\nat = "ovr:0+0x100"\nbytes_old = "00"\nbytes_new = "90"\n')
@@ -735,13 +785,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     ap.add_argument("exe", type=Path, nargs="?", help="path to the target DSUN.EXE")
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
         "--patch",
         metavar="SCRIPT",
         type=Path,
         help="apply a patch script (writes -o; never modifies the input)",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--verify",
         metavar="SCRIPT",
         type=Path,
@@ -757,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         help="symbol catalogue for name addressing (default: "
         "tools/ovr-map/syms/<game>.toml when the script declares game =)",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--asm",
         metavar="INSN",
         help="assemble INSN in 16-bit mode via nasm and print hex bytes",
@@ -766,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
         "-o", "--output", metavar="FILE", type=Path, help="output path for --patch"
     )
     ap.add_argument("--json", action="store_true", help="emit the report as JSON")
-    ap.add_argument(
+    mode.add_argument(
         "--selftest",
         action="store_true",
         help="round-trip proof and refusal checks (synthetic fixture + real "
@@ -795,6 +846,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.patch is not None and args.output is None and not args.dry_run:
         ap.error("--patch needs -o OUTPUT (the tool never modifies its input)")
+    if (
+        args.patch is not None
+        and not args.dry_run
+        and args.output.exists()
+        and args.output.samefile(args.exe)
+    ):
+        print(
+            "exe-patch: refusing to overwrite the input; choose another -o",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         data = args.exe.read_bytes()
@@ -851,22 +913,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.verify is not None:
         return 0
+    text_out = sys.stderr if args.json else sys.stdout
     if args.dry_run:
-        print(f"dry-run: {len(validated['edits'])} edit(s) would apply cleanly")
+        print(
+            f"dry-run: {len(validated['edits'])} edit(s) would apply cleanly",
+            file=text_out,
+        )
         return 0
 
-    assert args.output is not None
-    if args.output.resolve() == args.exe.resolve():
-        print(
-            "exe-patch: refusing to overwrite the input; choose another -o",
-            file=sys.stderr,
-        )
-        return 2
     patched = apply_edits(data, validated)
     args.output.write_bytes(patched)
     print(
         f"applied {len(validated['edits'])} edit(s) to {args.output} "
-        f"({len(patched)} bytes, length unchanged)"
+        f"({len(patched)} bytes, length unchanged)",
+        file=text_out,
     )
     return 0
 

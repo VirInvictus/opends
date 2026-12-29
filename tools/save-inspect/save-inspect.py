@@ -891,6 +891,23 @@ def hex_preview(payload: bytes, limit: int = 64) -> str:
     return out
 
 
+def add_hex(out: dict[str, Any], key: str, payload: bytes, limit: int) -> None:
+    """Show `payload` as out[key]; if that cuts it short, add the whole
+    of it as out["_full_<key>"] so that an encode loses nothing."""
+    out[key] = hex_preview(payload, limit)
+    if len(payload) > limit:
+        out[f"_full_{key}"] = payload.hex()
+
+
+def _pack_shown_hex(chunk: dict[str, Any], key: str, limit: int, ctx: str) -> bytes:
+    """Reverse add_hex. An edited preview counts, not the full copy."""
+    if f"_full_{key}" in chunk:
+        full = _pack_hex(chunk[f"_full_{key}"], None, f"{ctx}/_full_{key}")
+        if chunk.get(key) in (None, hex_preview(full, limit)):
+            return full
+    return _pack_hex(chunk[key], None, f"{ctx}/{key}")
+
+
 def decode_text(payload: bytes) -> str:
     """Decode a TEXT/STXT chunk's plain bytes, CRLF normalised to LF."""
     return payload.decode("latin-1", errors="replace").replace("\r\n", "\n")
@@ -1398,22 +1415,20 @@ def encode_chunk(chunk: dict[str, Any]) -> bytes:
                 raise EncodeError(f"{ctx}/types: expected 7 entries")
             out = bytearray()
             for i, v in enumerate(chunk["types"]):
-                out.append(int(v) & 0xFF)
+                out += _pack_u8(int(v), f"{ctx}/types[{i}]")
             if "trailing_hex" in chunk:
-                out.extend(
-                    _pack_hex(chunk["trailing_hex"], None, f"{ctx}/trailing_hex")
-                )
+                out += _pack_shown_hex(chunk, "trailing_hex", 64, ctx)
             return bytes(out)
         return _pack_hex(chunk.get("raw_hex", ""), None, f"{ctx}/raw_hex")
     if kind == "PSST":
         if "psionics" in chunk:
             if len(chunk["psionics"]) != 34:
                 raise EncodeError(f"{ctx}/psionics: expected 34 entries")
-            out = bytearray(int(v) & 0xFF for v in chunk["psionics"])
+            out = bytearray()
+            for i, v in enumerate(chunk["psionics"]):
+                out += _pack_u8(int(v), f"{ctx}/psionics[{i}]")
             if "trailing_hex" in chunk:
-                out.extend(
-                    _pack_hex(chunk["trailing_hex"], None, f"{ctx}/trailing_hex")
-                )
+                out += _pack_shown_hex(chunk, "trailing_hex", 64, ctx)
             return bytes(out)
         return _pack_hex(chunk.get("raw_hex", ""), None, f"{ctx}/raw_hex")
     if kind == "TEXT":
@@ -1457,7 +1472,7 @@ def encode_chunk(chunk: dict[str, Any]) -> bytes:
         return _pack_hex(chunk["_raw_bytes_hex"], None, f"{ctx}/_raw_bytes_hex")
     if "raw_hex" not in chunk:
         raise EncodeError(f"{ctx}: no raw_hex; cannot encode unknown kind")
-    return _pack_hex(chunk["raw_hex"], None, f"{ctx}/raw_hex")
+    return _pack_shown_hex(chunk, "raw_hex", 128, ctx)
 
 
 def write_gff(
@@ -1586,7 +1601,7 @@ def decode_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
         if len(payload) >= 7:
             base["types"] = list(payload[:7])
             if len(payload) > 7:
-                base["trailing_hex"] = hex_preview(payload[7:])
+                add_hex(base, "trailing_hex", payload[7:], 64)
         else:
             base["truncated"] = True
             base["raw_hex"] = hex_preview(payload)
@@ -1597,7 +1612,7 @@ def decode_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
         if len(payload) >= 34:
             base["psionics"] = list(payload[:34])
             if len(payload) > 34:
-                base["trailing_hex"] = hex_preview(payload[34:])
+                add_hex(base, "trailing_hex", payload[34:], 64)
         else:
             base["truncated"] = True
             base["raw_hex"] = hex_preview(payload)
@@ -1629,7 +1644,7 @@ def decode_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
         base.update(decode_etme(payload))
     else:
         # Unknown chunk type: bytes only.
-        base["raw_hex"] = hex_preview(payload, limit=128)
+        add_hex(base, "raw_hex", payload, 128)
 
     return base
 
@@ -2100,6 +2115,12 @@ def _enumerate_pcs(summary: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _pc_name(pc: dict[str, Any]) -> str:
+    """A CHAR record's name, or "?" (a short record has no sub-blocks)."""
+    blocks = pc.get("body", {}).get("sub_blocks") or [{}]
+    return (blocks[0].get("decoded", {}).get("name") or "?").strip()
+
+
 def _pc_overview(pc: dict[str, Any]) -> dict[str, Any]:
     """Pull the high-leverage fields from a CHAR record's
     structured sub-blocks. Defensive: returns Nones for fields the
@@ -2489,13 +2510,7 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
         )
         return 2
     pc = pcs[args.pc]
-    name = (
-        pc.get("body", {})
-        .get("sub_blocks", [{}])[0]
-        .get("decoded", {})
-        .get("name", "?")
-        or "?"
-    ).strip()
+    name = _pc_name(pc)
     try:
         log = _apply_pc_edits(pc, edits)
     except EncodeError as e:
@@ -2967,13 +2982,7 @@ def cmd_find_empty_slots(args: argparse.Namespace) -> int:
     pcs = _enumerate_pcs(summary)
     empties: list[dict[str, Any]] = []
     for pc in pcs:
-        name = (
-            pc.get("body", {})
-            .get("sub_blocks", [{}])[0]
-            .get("decoded", {})
-            .get("name", "?")
-            or "?"
-        ).strip()
+        name = _pc_name(pc)
         blocks = pc.get("body", {}).get("sub_blocks", [])
         items = [b for b in blocks if b.get("role") == "item"]
         for slot_idx, b in enumerate(items):

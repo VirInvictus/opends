@@ -18,7 +18,9 @@ python3 repro.py ds1-smoke --play           # play it yourself, no time limit
 
 `--play` starts the game with the fixture's mounts, sound setup and
 DOSBox config, skips the pass/fail check, and ends when you quit the
-game. The install is still never written.
+game. The install is still never written. The exit code is 0 after a
+normal quit and 2 if DOSBox ended with an error; the session and its
+`dosbox.log` are kept either way.
 
 Saves are kept between runs in a session. `--session <name>` picks one
 (the default is the fixture id), `--list-sessions` shows them, and
@@ -166,7 +168,7 @@ inverse and for NO VERDICT DELTA (both runs same verdict; check
 `darkrun_differs` and the sentinel lists before concluding the
 bug did not fire); `2` for harness errors. The DOSBox-free
 parts (staging, report shape, delta semantics) have a
-`--selftest`.
+`--selftest`, which also does whole runs with a stand-in for DOSBox.
 
 ---
 

@@ -30,7 +30,9 @@ python3 verify-install.py --game ds2 --path /some/install
 python3 verify-install.py --game ds1 --show-extras --show-skipped
 
 # Emit the report as JSON on stdout (CI checks, repro harness,
-# downstream tooling). Lists are sorted for stable diffs.
+# downstream tooling). Lists are sorted for stable diffs. With
+# --repair or --rollback it describes the install afterwards, and
+# the progress messages go to stderr.
 python3 verify-install.py --game ds1 --json
 ```
 
@@ -51,8 +53,10 @@ python3 verify-install.py --game ds1 \
 ```
 
 Repair shells to `innoextract -e -d <tmp> <installer>` to stage
-the canonical bytes in a temp dir, then copies each requested
-file into place over a same-path backup. Requires `innoextract`
+the canonical bytes in a temp dir, checks each requested file
+against the manifest, backs up yours and puts the new one in its
+place. A file that the installer has in another build is named and
+left alone. Requires `innoextract`
 on `PATH` (Fedora: `dnf install innoextract`).
 
 A repair never overwrites an existing pre-repair backup: if
@@ -61,11 +65,15 @@ repair), the run refuses with an error instead of destroying the
 only copy of the original bytes. `--rollback` first, or move the
 backup aside deliberately.
 
+Files and folders that were missing are noted in
+`__verify-install-backup/.created-by-repair.json`, so that a rollback
+can remove them.
+
 After a live repair the install is verified again, and the exit
 code reports that second result.
 
-`--selftest` runs the refusal, exit-code and filename-case checks
-on synthetic files, without touching an install.
+`--selftest` checks repair, rollback, JSON output, exit codes, paths and
+filename case on synthetic files, without touching an install.
 
 ### Rollback (undo a repair)
 
@@ -76,10 +84,13 @@ python3 verify-install.py --game ds1 --rollback
 ```
 
 `--rollback` is the inverse of `--repair`: it restores the
-pre-repair copies from `<install>/__verify-install-backup/` and
-deletes the backup dir once every file is restored. It exits 0 when
-the restore succeeds, even though the restored bytes are the ones
-the repair replaced. It cannot be combined with `--repair`.
+pre-repair copies from `<install>/__verify-install-backup/`, removes
+the files and folders that the repair added, and then deletes the
+backup dir. An added file that has changed since is kept and named, and
+the exit code is 1. If a file cannot be written, the backups stay and
+the rollback can be run again. It exits 0 when the restore succeeds,
+even though the restored bytes are the ones the repair replaced. It
+cannot be combined with `--repair`.
 
 ### Summary (one-line status)
 
@@ -115,8 +126,8 @@ client state, DOSBox tuning).
 | Code | Meaning                                                  |
 |------|----------------------------------------------------------|
 | 0    | Install matches the manifest (after `--repair`, if given), or `--rollback` succeeded. |
-| 1    | Mismatched or missing files remain, including after `--repair --dry-run`. |
-| 2    | Configuration error (manifest not found, path bad, two files differing only by case). |
+| 1    | Mismatched or missing files remain, including after `--repair --dry-run`; or a repair or rollback did not finish, or kept a changed file. |
+| 2    | Configuration error (manifest not found, path bad, two files differing only by case, a manifest path that leads out of the install), or a backup is in the way. |
 
 Filenames match in any case, so `gpldata.gff` satisfies a
 `GPLDATA.GFF` entry and is repaired in place under its own name.

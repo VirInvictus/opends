@@ -240,6 +240,11 @@ def edit(args: argparse.Namespace) -> int:
         )
         return 2
 
+    if args.darkrun.samefile(args.save01):
+        raise SystemExit(
+            f"--darkrun and --save01 are the same file ({args.save01});"
+            " give both files of the save. Nothing written."
+        )
     pc = find_pc(find_party_records(args.darkrun), args.pc)
     # Each file is patched at the offsets its own TOC gives: the two
     # drift apart as soon as the engine writes one without the other.

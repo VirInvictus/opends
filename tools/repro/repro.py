@@ -319,8 +319,8 @@ class KeystrokeScheduler(threading.Thread):
     """
 
     KEY_ALIASES = {
-        "return": "29:1 29:0",  # KEY_ENTER press + release
-        "enter": "29:1 29:0",
+        "return": "28:1 28:0",  # KEY_ENTER press + release
+        "enter": "28:1 28:0",
         "space": "57:1 57:0",
         "esc": "1:1 1:0",
         "escape": "1:1 1:0",
@@ -356,17 +356,12 @@ class KeystrokeScheduler(threading.Thread):
                 if send.startswith("type:"):
                     self._fire(["type", "--", send[len("type:") :]])
                 else:
-                    key = send.strip().lower()
-                    if key in self.KEY_ALIASES:
-                        # ydotool's `key` subcommand wants `code:state`
-                        # pairs; pass them as a single shell arg.
-                        self._fire(["key"] + self.KEY_ALIASES[key].split())
-                    else:
-                        # Caller passed a raw `code:state` string;
-                        # forward verbatim. Lets power users send
-                        # arbitrary scancodes without us mapping
-                        # every KEY_* name.
-                        self._fire(["key", send])
+                    # Anything but an alias is raw `code:state` pairs,
+                    # so power users can send any scancode without us
+                    # mapping every KEY_* name. ydotool wants each pair
+                    # as an argument of its own.
+                    pairs = self.KEY_ALIASES.get(send.strip().lower(), send)
+                    self._fire(["key", *pairs.split()])
             except Exception as e:
                 self.log_lines.append(f"ydotool error at +{at:.2f}s for {send!r}: {e}")
 
@@ -510,17 +505,25 @@ def run_dosbox(
     start = time.monotonic()
     with log_path.open("wb") as log_file:
         proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT)
-        # Give DOSBox a moment to create its window before either
-        # ffmpeg grabs the screen or ydotool fires keystrokes.
-        time.sleep(1.0)
+        send_keys = ydotool_bin is not None and bool(keystrokes)
+        record = ffmpeg_bin is not None and video_path is not None
+        if send_keys or record:
+            # Give DOSBox a moment to create its window before either
+            # ffmpeg grabs the screen or ydotool fires keystrokes.
+            try:
+                proc.wait(timeout=1.0)
+                send_keys = record = False
+                automation_lines.append("DOSBox closed before automation started")
+            except subprocess.TimeoutExpired:
+                pass
         stop_event = threading.Event()
         scheduler: KeystrokeScheduler | None = None
-        if ydotool_bin and keystrokes:
+        if send_keys:
             scheduler = KeystrokeScheduler(
                 ydotool_bin, keystrokes, start, stop_event, automation_lines
             )
             scheduler.start()
-        if ffmpeg_bin and video_path is not None:
+        if record:
             recorder = VideoRecorder(ffmpeg_bin, video_path, automation_lines)
             recorder.start()
 
@@ -816,6 +819,13 @@ def run_diff(
             file=sys.stderr,
         )
         return EXIT_HARNESS_ERROR
+    if not any(p.is_file() for p in patch_source.rglob("*")):
+        print(
+            f"harness error: {patch_source} stages no files "
+            f"(it must contain at least one file to copy)",
+            file=sys.stderr,
+        )
+        return EXIT_HARNESS_ERROR
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     parent = state_root() / f"diff-{fixture.id}-{stamp}"
@@ -839,13 +849,6 @@ def run_diff(
         staged_patch: list[str] = []
         if label == "patched":
             staged_patch = stage_patch_dir(patch_source, overlay_dir)
-            if not staged_patch:
-                print(
-                    f"harness error: {patch_source} stages no files "
-                    f"(it must contain at least one file to copy)",
-                    file=sys.stderr,
-                )
-                return EXIT_HARNESS_ERROR
 
         cmdline = build_cmdline(fixture, config_path, game_dir, scratch_dir)
         video_path = scratch_dir / "repro.mp4" if ffmpeg_bin is not None else None
@@ -942,10 +945,88 @@ def _selftest_mounts(check) -> None:
     check(refused(fixture.validate), "a fixture id with a path must refuse")
 
 
+def _selftest_runs(check) -> None:
+    """Whole runs with stand-ins for dosbox, ydotool and ffmpeg."""
+
+    def script(path: Path, body: str) -> None:
+        path.write_text(f"#!{sys.executable}\nimport sys, time\n{body}\n")
+        path.chmod(0o755)
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bin_dir, state, empty = root / "bin", root / "state", root / "empty"
+        for folder in (bin_dir, state, empty, root / "games" / "ds1"):
+            folder.mkdir(parents=True)
+        env = {"PATH": str(bin_dir), "XDG_STATE_HOME": str(state)}
+        smoke = ("ds1-smoke", "--games-dir", str(root / "games"))
+
+        def run(*argv: str) -> tuple[int, str]:
+            res = subprocess.run(
+                [sys.executable, str(REPRO_DIR / "repro.py"), *smoke, *argv],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode, res.stdout + res.stderr
+
+        rc, text = run("--diff", str(empty))
+        check(
+            rc == EXIT_HARNESS_ERROR and "not on PATH" in text,
+            f"--diff without dosbox must be a harness error: {rc} {text}",
+        )
+        script(bin_dir / "dosbox", "print('started'); sys.exit(0)")
+        rc, text = run("--diff", str(empty))
+        check(
+            rc == EXIT_HARNESS_ERROR and "stages no files" in text,
+            f"--diff with an empty folder must be a harness error: {rc} {text}",
+        )
+        check(not any(state.iterdir()), "a refused --diff must leave nothing behind")
+
+        for dosbox_rc, want in ((0, EXIT_PASS), (42, EXIT_HARNESS_ERROR)):
+            script(bin_dir / "dosbox", f"print('started'); sys.exit({dosbox_rc})")
+            rc, text = run("--play", "--session", f"s{dosbox_rc}")
+            log = state / "opends-repro" / f"play-ds1-s{dosbox_rc}" / "dosbox.log"
+            check(
+                rc == want and f"(rc={dosbox_rc})" in text,
+                f"--play with dosbox rc {dosbox_rc}: {rc} {text}",
+            )
+            check(
+                log.is_file() and "started" in log.read_text(),
+                f"--play must keep the session and log after rc {dosbox_rc}",
+            )
+
+        log = root / "dosbox.log"
+        rc, elapsed, timed_out = run_dosbox([str(bin_dir / "dosbox")], 30, log)
+        check(
+            rc == 42 and elapsed < 1.0 and not timed_out,
+            f"an instant exit must not count as a second of play: {elapsed:.2f}s",
+        )
+        keys = root / "keys"
+        script(bin_dir / "dosbox", "time.sleep(1.5)")
+        script(
+            bin_dir / "ydotool", f"open({str(keys)!r}, 'a').write(repr(sys.argv[1:]))"
+        )
+        schedule = [
+            {"at_seconds": 0, "send": "Return"},
+            {"at_seconds": 0, "send": "16:1 16:0"},
+            {"at_seconds": 0, "send": "type:a b"},
+        ]
+        old = os.environ["PATH"]
+        os.environ["PATH"] = str(bin_dir)
+        try:
+            run_dosbox([str(bin_dir / "dosbox")], 30, log, keystrokes=schedule)
+        finally:
+            os.environ["PATH"] = old
+        want = "['key', '28:1', '28:0']['key', '16:1', '16:0']['type', '--', 'a b']"
+        got = keys.read_text() if keys.exists() else ""
+        check(got == want, f"ydotool arguments: {got}")
+
+
 def selftest() -> int:
     """The DOSBox-free parts: patch staging over an overlay, the delta
     report shape, and fixture loading. The DOSBox-dependent paths are
-    exercised by running a real fixture (`repro.py ds1-smoke`), not here.
+    exercised by running a real fixture (`repro.py ds1-smoke`); here
+    stand-in programs take DOSBox's place.
     """
     failures: list[str] = []
 
@@ -1001,6 +1082,7 @@ def selftest() -> int:
         )
 
     _selftest_mounts(check)
+    _selftest_runs(check)
 
     smoke = REPRO_DIR / "bugs" / "ds1-smoke"
     if smoke.is_dir():
@@ -1166,12 +1248,6 @@ def _main(argv: list[str] | None = None) -> int:
         )
         return EXIT_HARNESS_ERROR
 
-    if args.diff is not False:
-        # nargs="?" with no value after --diff gives None: fall back
-        # to the fixture's own patched/ subdirectory.
-        patch_source = Path(args.diff) if args.diff else fixture.bug_dir / "patched"
-        return run_diff(fixture, config_path, game_dir, patch_source)
-
     if not shutil.which("dosbox"):
         print(
             "harness error: `dosbox` not on PATH. On Fedora the "
@@ -1179,6 +1255,12 @@ def _main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_HARNESS_ERROR
+
+    if args.diff is not False:
+        # nargs="?" with no value after --diff gives None: fall back
+        # to the fixture's own patched/ subdirectory.
+        patch_source = Path(args.diff) if args.diff else fixture.bug_dir / "patched"
+        return run_diff(fixture, config_path, game_dir, patch_source)
 
     if args.reset_session is not None:
         # --reset-session needs the target_game (resolved from
@@ -1262,6 +1344,13 @@ def _main(argv: list[str] | None = None) -> int:
                     f"--session {session_name}` resumes this state. "
                     f"`repro.py --list-sessions` lists all sessions."
                 )
+            if exit_code != 0:
+                print(
+                    f"harness error: DOSBox ended with an error (rc={exit_code});"
+                    f" see {dosbox_log}",
+                    file=sys.stderr,
+                )
+                return EXIT_HARNESS_ERROR
             return EXIT_PASS
         print(f"running {fixture.id}...")
         exit_code, elapsed, timed_out = run_dosbox(

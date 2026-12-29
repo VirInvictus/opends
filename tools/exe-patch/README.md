@@ -62,6 +62,7 @@ python3 exe-patch.py .games/ds1/DSUN.EXE --patch fix.toml -o DSUN-fixed.exe
 python3 exe-patch.py .games/ds1/DSUN.EXE --patch fix.toml --dry-run
 
 # Machine-readable report:
+# (with --patch, the closing line goes to stderr)
 python3 exe-patch.py .games/ds1/DSUN.EXE --verify fix.toml --json
 
 # Author replacement bytes (16-bit x86 via nasm):

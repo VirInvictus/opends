@@ -474,7 +474,16 @@ def extract_file(
     want_payload: bool,
 ) -> dict:
     data = path.read_bytes()
-    by_kind = parse_gff(data)
+    try:
+        by_kind = parse_gff(data)
+    except GffError as exc:
+        return {
+            "file": str(path),
+            "size": len(data),
+            "kinds_present": {},
+            "chunks": [],
+            "errors": [str(exc)],
+        }
     stem = dir_name
     file_dir = out_dir / stem
     file_dir.mkdir(parents=True, exist_ok=True)
@@ -517,7 +526,7 @@ def extract_file(
                                 written.append(wav_path.name)
                             entry["wav"] = written
                     else:
-                        entry["error"] = "no audio blocks decoded"
+                        raise VocError("no audio blocks decoded")
                 else:
                     entry.update(magic_sniff(payload))
                     if want_payload:
@@ -720,6 +729,7 @@ def selftest() -> int:
     assert part3["_data"] == b"\x01\x02\x03\x04"
 
     _selftest_malformed_voc(voc_block)
+    _selftest_cli(gff)
 
     names = output_dir_names(
         [Path(p) for p in ("/a/ds1/RES.GFF", "/b/ds1/RES.GFF", "/a/ds2/res.gff")]
@@ -730,6 +740,35 @@ def selftest() -> int:
 
     print(f"audio-extract {VERSION} selftest ok")
     return 0
+
+
+def _selftest_cli(good: bytes) -> None:
+    """Bad files are reported, and --json is only JSON (#138)."""
+    import contextlib
+    import io
+    import tempfile
+
+    body = struct.pack("<H4sIiII", 1, b"BVOC", 1, 1, 28, 1)
+    toc = struct.pack("<II", 8, 8 + len(body)) + body + struct.pack("<H", 0)
+    head = b"GFFI" + struct.pack("<6I", 0x30000, 28, 29, len(toc), 0, 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        names = ("text.gff", "cut.gff", "empty.gff", "good.gff")
+        files = [Path(tmp) / name for name in names]
+        contents = (b"NOT_A_GFF_FILE", good[:40], head + b"\0" + toc, good)
+        for path, data in zip(files, contents, strict=True):
+            path.write_bytes(data)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main([*map(str, files), "--out", str(Path(tmp) / "o"), "--json"])
+        inventory = json.loads(out.getvalue())
+        saved = json.loads((Path(tmp) / "o" / "audio-inventory.json").read_text())
+    assert rc == 1 and inventory == saved
+    errors = [f["errors"] for f in inventory["files"]]
+    assert "no GFFI magic" in errors[0][0] and "TOC" in errors[1][0], errors
+    assert errors[2] == ["BVOC-1: no audio blocks decoded"], errors
+    assert inventory["files"][2]["chunks"][0]["error"] == "no audio blocks decoded"
+    assert "BVOC-7.wav" in str(inventory["files"][3]), "the good file is extracted"
+    assert all(str(path) in err.getvalue() for path in files[:3])
 
 
 def _selftest_malformed_voc(voc_block) -> None:
@@ -855,7 +894,9 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated kinds to extract (default: all audio kinds)",
     )
     ap.add_argument(
-        "--json", action="store_true", help="print the inventory JSON to stdout too"
+        "--json",
+        action="store_true",
+        help="print the inventory JSON to stdout, and the summary to stderr",
     )
     ap.add_argument(
         "--no-wav", action="store_true", help="skip WAV writing (inventory only)"
@@ -898,6 +939,7 @@ def main(argv: list[str] | None = None) -> int:
     # RESFLOP.GFF); disambiguate output dirs so nothing overwrites.
     reports = []
     had_errors = False
+    text_out = sys.stderr if args.json else sys.stdout
     for f, dir_name in zip(args.files, output_dir_names(args.files), strict=True):
         report = extract_file(
             f,
@@ -908,14 +950,15 @@ def main(argv: list[str] | None = None) -> int:
             want_payload=not args.no_payloads,
         )
         reports.append(report)
-        print(summarize(report))
-        if report["errors"]:
+        print(summarize(report), file=text_out)
+        for error in report["errors"]:
+            print(f"error: {f}: {error}", file=sys.stderr)
             had_errors = True
 
     inventory = {"tool": "audio-extract", "version": VERSION, "files": reports}
     inv_path = args.out / "audio-inventory.json"
     inv_path.write_text(json.dumps(inventory, indent=2) + "\n")
-    print(f"\ninventory: {inv_path}")
+    print(f"\ninventory: {inv_path}", file=text_out)
     if args.json:
         print(json.dumps(inventory, indent=2))
     return 1 if had_errors else 0

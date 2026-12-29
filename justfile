@@ -17,6 +17,8 @@ python:
     python3 -m compileall -q tools ds1-patch ds2-patch
     diff -r --exclude=__pycache__ ds1-patch/scripts ds2-patch/scripts
     python3 tools/ovr-map/ovr-map.py --selftest
+    python3 tools/ovr-map/scripts/propose-exe-symbols.py --selftest
+    python3 tools/ovr-map/scripts/xref-string.py --selftest
     python3 tools/exe-patch/exe-patch.py --selftest
     python3 tools/repro/repro.py --selftest
     python3 tools/atlas/atlas.py --selftest
@@ -29,6 +31,7 @@ python:
     python3 tools/gpl-disasm/scripts/dead-trigger-sweep.py --selftest
     python3 tools/verify-install/verify-install.py --selftest
     python3 tools/audio-extract/audio-extract.py --selftest
+    python3 tools/audio-extract/scripts/audio-cue-sweep.py --selftest
     python3 tools/xmi2mid/xmi2mid.py --selftest
     python3 tools/save-inspect/scripts/save-inspect-selftest.py
     python3 tools/dialog-extract/dialog-extract.py --selftest

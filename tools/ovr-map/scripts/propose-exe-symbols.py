@@ -54,6 +54,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -126,7 +127,7 @@ def resident_census(
 ) -> dict[str, dict[int, int]]:
     """Count far-call targets of every live overlay segment.
 
-    Returns {"resident": {file_offset: count}, "overlay_target": count,
+    Returns {"resident": {file_offset: count}, "overlay_target_count": count,
     "segment_values": {seg: count}, "loose_sites": count}. A decoded
     `call seg:off` resolves to the file offset `header_size + seg*16 + off`
     (the same arithmetic as ovr-map's relocation parser and resident
@@ -164,17 +165,16 @@ def resident_census(
             if call_seg * 16 + header < image_end:
                 loose_sites += 1
                 seg_values[call_seg] += 1
+            if any(
+                not other["empty"] and other["file_start"] <= target < other["file_end"]
+                for other in report["segments"]
+            ):
+                overlay_target += 1  # past the resident image
             if not (header <= target < image_end):
                 continue
             resident[target] += 1
             if target in stub_offsets:
                 stub_hits[target] += 1
-            for other in report["segments"]:
-                if not other["empty"] and (
-                    other["file_start"] <= target < other["file_end"]
-                ):
-                    overlay_target += 1
-                    break
     return {
         "resident": dict(resident),
         "overlay_target_count": overlay_target,
@@ -239,6 +239,7 @@ def render_census(
                 "prologue_confirmed": confirmed,
                 "distinct_segment_values": len(census["segment_values"]),
                 "sites_loose": census["loose_sites"],
+                "sites_in_overlay_area": census["overlay_target_count"],
                 "targets": [
                     {
                         "file_offset": f"0x{off:x}",
@@ -290,6 +291,17 @@ def render_census(
     return "\n".join(lines)
 
 
+def toml_text(text: str, multiline: bool = False) -> str:
+    """Escape text for a TOML basic string, or a multi-line one."""
+    text = text.replace("\\", "\\\\")
+    text = text.replace('"""', '""\\"') if multiline else text.replace('"', '\\"')
+    plain = "\t\n" if multiline else "\t"
+    return "".join(
+        c if c in plain or (c >= " " and c != "\x7f") else f"\\u{ord(c):04X}"
+        for c in text
+    )
+
+
 def render_anchors(path: Path, named: dict[tuple, str]) -> str:
     """Render curated [[anchor]] rows into syms-catalogue TOML proposals."""
     with path.open("rb") as fh:
@@ -322,16 +334,20 @@ def render_anchors(path: Path, named: dict[tuple, str]) -> str:
             continue
         kept += 1
         out.append("[[function]]")
-        out.append(f'name = "{name}"')
-        out.append(f'segment = "{seg}"' if isinstance(seg, str) else f"segment = {seg}")
+        out.append(f'name = "{toml_text(name)}"')
+        out.append(
+            f'segment = "{toml_text(seg)}"'
+            if isinstance(seg, str)
+            else f"segment = {seg}"
+        )
         out.append(f"offset = 0x{off:x}")
         out.append(f'confidence = "{conf}"')
-        out.append(f'evidence = "{evidence}"')
+        out.append(f'evidence = "{toml_text(evidence)}"')
         if row.get("dso_source"):
-            out.append(f'dso_source = "DSO::{row["dso_source"]}"')
+            out.append(f'dso_source = "DSO::{toml_text(row["dso_source"])}"')
         if row.get("notes"):
             out.append('notes = """')
-            out.append(row["notes"])
+            out.append(toml_text(row["notes"], multiline=True))
             out.append('"""')
         out.append("")
     out.insert(
@@ -351,6 +367,53 @@ def default_symbols_path() -> Path:
     return Path(".dso-online/tools/symbols.txt")
 
 
+def selftest() -> int:
+    """The census and the renderer on synthetic input, without ndisasm."""
+    from unittest.mock import patch
+
+    report = {
+        "mz": {"header_size": 0x40, "image_end": 0xE0},
+        "segments": [
+            {"index": 0, "empty": False, "file_start": 0xF0, "file_end": 0x100},
+            {"index": 1, "empty": True, "file_start": 0x100, "file_end": 0x100},
+        ],
+    }
+    calls = (0x80, 0x80, 0x60, 0xF8, 0x200)  # file offsets
+    listing = "\n".join(
+        f"{i:08X}  9A{at - 0x40:04X}0000  call word 0x0:word 0x{at - 0x40:x}"
+        for i, at in enumerate(calls)
+    )
+    with patch.dict(globals(), disasm_segment=lambda *_: listing):
+        census = resident_census(b"", report, {0x60})
+    assert census["resident"] == {0x80: 2, 0x60: 1}, census
+    assert census["stub_hits"] == {0x60: 1}, census
+    assert census["overlay_target_count"] == 1, census
+    shown = json.loads(render_census(census, {}, bytes(0x200), 0x40, 9, True))
+    assert shown["sites_exact"] == 3 and shown["sites_in_overlay_area"] == 1
+
+    row = {
+        "name": 'Say"Hi"',
+        "evidence": 'pushes "C:\\DSUN\\x"\x01',
+        "dso_source": "a\\b",
+        "notes": 'one """quoted"""\nC:\\new',
+    }
+    rows = [{**row, "segment": 3, "offset": 16}, {**row, "segment": 4, "offset": 1}]
+    text = "\n".join(
+        "[[anchor]]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in r.items())
+        for r in rows
+    )
+    with tempfile.TemporaryDirectory(prefix="propose-selftest-") as tmp:
+        path = Path(tmp) / "anchors.toml"
+        path.write_text(text)
+        (got,) = tomllib.loads(render_anchors(path, {(4, 1): "known"}))["function"]
+    assert got["offset"] == 16 and got["segment"] == 3
+    assert got["dso_source"] == "DSO::" + row["dso_source"]
+    assert got["notes"] == row["notes"] + "\n"
+    assert all(got[key] == row[key] for key in ("name", "evidence")), got
+    print("propose-exe-symbols selftest ok")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -367,10 +430,15 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument(
         "--anchors", metavar="FILE", type=Path, help="render curated anchors TOML"
     )
+    mode.add_argument(
+        "--selftest", action="store_true", help="synthetic checks, no game files"
+    )
     ap.add_argument("--top", type=int, default=40, help="census rows to show")
     ap.add_argument("--json", action="store_true", help="machine JSON (--census)")
     args = ap.parse_args(argv)
 
+    if args.selftest:
+        return selftest()
     exe = args.exe or REPO / ".games" / args.game / "DSUN.EXE"
     if not exe.is_file():
         print(f"error: no EXE at {exe}", file=sys.stderr)

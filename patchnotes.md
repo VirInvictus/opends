@@ -4,6 +4,82 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## verify-install v0.5.0 (2026-12-29): Check files before copying and undo repairs fully
+
+- `--repair` checks each file from the installer before it touches
+  yours. With the installer of another version, that version's files used
+  to be copied into the install (#114).
+- `--rollback` also removes the files and folders that a repair added. An
+  added file that you have changed since is kept and named, and the exit
+  code is then 1. Backups from older versions still work (#115).
+- With `--json`, stdout is only JSON, and after `--repair` or
+  `--rollback` it describes the install as it is then (#113).
+- A repair or rollback that fails part way leaves each file either old or
+  new, never cut off, and a rollback can be run again (#145).
+- Paths in a manifest that lead out of the install are refused, also
+  through a link (#145).
+
+## save-inspect v0.9.11 (2026-12-29): Handle short records and keep unknown data
+
+- `roundtrip` and `save-edit` keep chunks of an unknown kind that are
+  longer than 128 bytes, and long data after `PSIN` and `PSST`. They used
+  to stop with an error (#141).
+- `edit-pc` and `find-empty-slots` handle a `CHAR` record that is too
+  short; they used to crash (#141).
+- `PSIN` and `PSST` values outside 0 to 255 are refused. 256 used to be
+  written as 0 (#141).
+- `ds1-party-edit.py` refuses the same file for `--darkrun` and
+  `--save01` before it makes a backup (#141).
+
+## audio-extract v0.1.3 (2026-12-29): Report bad files and print clean JSON
+
+- A file that is not a GFF, or is cut off, is reported and the other
+  files are still extracted. It used to end the run with a crash (#138).
+- A sound chunk without any audio counts as an error in the inventory
+  and in the exit code (#138).
+- With `--json`, stdout is only JSON; the summary goes to stderr. The
+  same is true of `audio-cue-sweep.py` without `-o` (#138, #149).
+- `audio-cue-sweep.py` accepts paths that start with a dash and reports a
+  `gpl-disasm` failure without a crash (#149).
+
+## exe-patch v0.1.2 (2026-12-29): Print clean JSON and refuse empty segments
+
+- With `--json`, stdout is only JSON; the closing line of `--patch` goes
+  to stderr (#131).
+- `--patch` and `--verify` cannot be combined. The patch used to be left
+  out without a word (#131).
+- A symbol in an empty overlay segment is refused. It used to point into
+  the segment that follows (#131).
+- An `-o` that is the input file is refused before anything is printed
+  (#131).
+
+## repro v0.5.2 (2026-12-29): Send Enter correctly and report DOSBox failures
+
+- `Return` and `Enter` in a fixture press Enter. They pressed the left
+  Ctrl key (#135).
+- Raw key codes such as `28:1 28:0` reach `ydotool` as separate
+  arguments, as it needs them (#135).
+- `--play` exits 2 if DOSBox ends with an error. The session is kept
+  (#123).
+- `--diff` checks for DOSBox and for files in the patch folder before it
+  runs or creates anything (#135).
+- The run time no longer includes a fixed second of waiting, unless keys
+  or video are used, so a DOSBox that closes at once is reported as such
+  (#135).
+
+## ovr-map v0.4.3 (2026-12-29): Fix the string and symbol scripts
+
+- `xref-string.py` looks at every copy of a string in the data segment,
+  not only at the first one in the file. In DS2 it now finds the code
+  that uses `DARKRUN`. An offset past the end of the file is an error
+  (#149).
+- `propose-exe-symbols.py --anchors` writes valid TOML for text with
+  quotes and backslashes (#149).
+- `propose-exe-symbols.py --census --json` has a new count,
+  `sites_in_overlay_area`: calls whose target lies past the resident
+  image (#149).
+- Both scripts have a `--selftest`. `ovr-map.py` itself is unchanged.
+
 ## atlas v0.2.0 (2026-12-29): Link DS1 maps to their exits
 
 - The DS1 regions page lists the ways out of each region, with links to

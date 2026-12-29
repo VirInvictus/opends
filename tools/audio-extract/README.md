@@ -30,7 +30,10 @@ Output layout under `--out`:
 ```
 
 `--no-wav` and `--no-payloads` produce an inventory-only run;
-`--kinds BVOC,GSEQ` narrows the extraction.
+`--kinds BVOC,GSEQ` narrows the extraction. `--json` prints the
+inventory on stdout and moves the summary to stderr. A file or chunk
+that cannot be read is listed under `errors`; the rest is still
+extracted, and the exit code is 1.
 
 ## What it verifies
 
@@ -59,7 +62,8 @@ carries one, so that path is covered by the selftest only.
 
 - `scripts/audio-cue-sweep.py`: sweeps `gpl-disasm --json` output for
   every `gpl sound` (0x5D) and `gpl music` (0x5F) instruction with
-  its operand and inline-string context. Produces the cue evidence
+  its operand and inline-string context, as JSON on stdout or in the
+  `-o` file. Produces the cue evidence
   `docs/reference/audio-cues.md` is written from. Requires a built gpl-disasm
   (`cargo build -p gpl-disasm`).
 

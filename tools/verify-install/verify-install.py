@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Iterable
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +29,9 @@ DEFAULT_MANIFEST_DIR = REPO_ROOT / "docs" / "source-hashes"
 GOG_FOLDERS = {"ds1": "Dark Sun", "ds2": "Dark Sun 2"}
 
 BACKUP_DIR = "__verify-install-backup"
+# Inside BACKUP_DIR: what a repair added, for --rollback to take away.
+CREATED_NAME = ".created-by-repair.json"
+TMP_SUFFIX = ".verify-install-tmp"
 
 
 def default_paths(game: str) -> list[Path]:
@@ -66,8 +69,13 @@ def resolve_install_path(install: Path, rel: str) -> Path:
     The same rule as the darkfix applier (ds1-patch/scripts/darkfix/
     patcher.py): each component must match one directory entry ignoring
     case, two that differ only by case raise ValueError, and no match
-    returns the canonical path.
+    returns the canonical path. A path that leaves the install, by `..`,
+    as an absolute path or through a link, raises ValueError.
     """
+    # Windows rules refuse the most: drives and both kinds of slash.
+    shape = PureWindowsPath(rel)
+    if shape.drive or shape.root or ".." in shape.parts:
+        raise ValueError(f"path {rel!r} does not stay inside {install}")
     current = install
     for part in Path(rel).parts:
         try:
@@ -84,7 +92,21 @@ def resolve_install_path(install: Path, rel: str) -> Path:
                 " case; keep the one the game uses and move the other away"
             )
         current = current / (hits[0] if hits else part)
+    if not current.resolve().is_relative_to(install.resolve()):
+        raise ValueError(f"{current} is a link that leads out of {install}")
     return current
+
+
+def copy_atomic(src: Path, dst: Path) -> None:
+    """Copy src over dst so dst is always the old file or the new one."""
+    dst = dst.resolve()  # an inner link stays a link
+    tmp = dst.with_name(dst.name + TMP_SUFFIX)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def matches_any(rel: str, patterns: list[str]) -> bool:
@@ -160,9 +182,11 @@ def _verify_install(
     extras: list[str] = []
     skipped: list[str] = []
 
+    # All paths first, so a bad one is refused before anything is read.
+    targets = {rel: resolve_install_path(install, rel) for rel in expected}
     seen: set[str] = set()
     for rel, want_hash in expected.items():
-        target = resolve_install_path(install, rel)
+        target = targets[rel]
         seen.add(relpath(target, install))
         # runtime_state patterns override [files] entries: an
         # entry that appears in both is treated as runtime_state
@@ -193,6 +217,7 @@ def _verify_install(
     report = {
         "install": str(install),
         "manifest": str(manifest_path),
+        "expected": expected,
         "matched": matched,
         "mismatched": mismatched,
         "missing": missing,
@@ -251,8 +276,8 @@ def _extract_from_installer(installer: Path) -> Path:
     cleanup (returned path lives under a TemporaryDirectory).
     """
     if shutil.which("innoextract") is None:
-        raise SystemExit(
-            "verify-install: --repair needs `innoextract` on PATH; "
+        raise RuntimeError(
+            "--repair needs `innoextract` on PATH; "
             "install it via `dnf install innoextract`."
         )
     tmp = Path(tempfile.mkdtemp(prefix="verify-install-repair-"))
@@ -265,9 +290,8 @@ def _extract_from_installer(installer: Path) -> Path:
     )
     if result.returncode != 0:
         shutil.rmtree(tmp, ignore_errors=True)
-        raise SystemExit(
-            f"verify-install: innoextract failed (rc={result.returncode}):\n"
-            f"{result.stderr}"
+        raise RuntimeError(
+            f"innoextract failed (rc={result.returncode}):\n{result.stderr}"
         )
     # GOG Inno installers extract the install tree directly at the
     # output root (DSUN.EXE, MIDITSR.EXE, *.GFF, etc.). The `app/`
@@ -277,42 +301,84 @@ def _extract_from_installer(installer: Path) -> Path:
     return tmp
 
 
-def _repair_file(rel: str, src: Path, install: Path, backup_root: Path) -> bool:
-    """Copy `<src>/<rel>` over `<install>/<rel>`, backing up the
-    current bytes to `<backup_root>/<rel>` first.
+def read_created(backup_root: Path) -> dict:
+    """What repairs added: `files` (path -> digest) and `folders`."""
+    path = backup_root / CREATED_NAME
+    if not path.is_file():
+        return {"files": {}, "folders": []}
+    try:
+        record = json.loads(path.read_text())
+        return {"files": dict(record["files"]), "folders": list(record["folders"])}
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"{path} is damaged: {e}") from e
 
-    Returns False when the installer tree has no such file. Raises
+
+def record_created(install: Path, backup_root: Path, dst: Path, digest: str) -> None:
+    """Note that `dst`, and any folder missing above it, is about to be
+    added. Written first, so a repair that is cut off can be undone."""
+    record = read_created(backup_root)
+    record["files"][relpath(dst, install)] = digest
+    for folder in dst.parents:
+        if folder.exists():
+            break
+        if relpath(folder, install) not in record["folders"]:
+            record["folders"].append(relpath(folder, install))
+    backup_root.mkdir(exist_ok=True)
+    path = backup_root / CREATED_NAME
+    tmp = path.with_name(path.name + TMP_SUFFIX)
+    tmp.write_text(json.dumps(record, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def _repair_file(
+    rel: str, want: str, src: Path, install: Path, backup_root: Path
+) -> str:
+    """Put `<src>/<rel>` at `<install>/<rel>` if its digest is `want`.
+
+    The bytes it replaces go to `<backup_root>/<rel>` first; a file that
+    was not there is recorded for --rollback. Returns "restored", or
+    "absent" (not in the installer) or "rejected" (other bytes in the
+    installer), and in those two cases touches nothing. Raises
     FileExistsError when a pre-repair backup already exists: a second
     repair run against changed bytes would overwrite the only copy of
     the originals (the darkfix applier's never-clobber policy).
     """
     src_file = src / rel
     if not src_file.is_file():
-        return False
+        return "absent"
+    if sha256_file(src_file) != want:
+        return "rejected"
     dst = resolve_install_path(install, rel)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        backup_dst = backup_root / rel
-        if backup_dst.exists():
-            raise FileExistsError(
-                f"refusing to repair {rel}: {backup_dst} already holds a"
-                f" pre-repair backup; repairing again would overwrite the"
-                f" only copy of the original bytes. Run --rollback first"
-                f" (restores that backup), or move it aside if you are sure."
-            )
-        backup_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(dst, backup_dst)
-    shutil.copy2(src_file, dst)
-    return True
+    if not dst.exists():
+        record_created(install, backup_root, dst, want)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        copy_atomic(src_file, dst)
+        return "restored"
+    backup_dst = backup_root / rel
+    if backup_dst.exists():
+        raise FileExistsError(
+            f"refusing to repair {rel}: {backup_dst} already holds a"
+            f" pre-repair backup; repairing again would overwrite the"
+            f" only copy of the original bytes. Run --rollback first"
+            f" (restores that backup), or move it aside if you are sure."
+        )
+    backup_dst.parent.mkdir(parents=True, exist_ok=True)
+    copy_atomic(dst, backup_dst)
+    try:
+        copy_atomic(src_file, dst)
+    except BaseException:
+        backup_dst.unlink()  # dst still has these bytes
+        raise
+    return "restored"
 
 
 def cmd_repair(args: argparse.Namespace, install: Path, report: dict) -> int:
     """Restore mismatched / missing files from the GOG installer.
 
     Stages a backup of any overwritten file at
-    `<install>/__verify-install-backup/<path>` so the change is
-    reversible. `--dry-run` reports what would be repaired
-    without writing.
+    `<install>/__verify-install-backup/<path>`, and a record of
+    added files beside them, so the change is reversible.
+    `--dry-run` reports what would be repaired without writing.
     """
     installer = args.repair
     if not installer.is_file():
@@ -333,46 +399,55 @@ def cmd_repair(args: argparse.Namespace, install: Path, report: dict) -> int:
         return 0
 
     backup_root = install / BACKUP_DIR
-    extracted_root = _extract_from_installer(installer)
     try:
-        restored = 0
-        skipped = []
+        resolve_install_path(install, BACKUP_DIR)
+        extracted_root = _extract_from_installer(installer)
+    except (RuntimeError, ValueError) as e:
+        print(f"verify-install: {e}", file=sys.stderr)
+        return 1
+    try:
+        done: dict[str, list[str]] = {"restored": [], "absent": [], "rejected": []}
         for rel in targets:
             try:
-                if _repair_file(rel, extracted_root, install, backup_root):
-                    restored += 1
-                    print(f"  restored {rel}")
-                else:
-                    skipped.append(rel)
-            except FileExistsError as e:
-                print(f"error: {e}", file=sys.stderr)
+                state = _repair_file(
+                    rel, report["expected"][rel], extracted_root, install, backup_root
+                )
+            except (OSError, ValueError) as e:
+                print(f"error: {rel}: {e}", file=sys.stderr)
                 print(
-                    "  files restored before this refusal are backed up"
+                    "  files restored before this error are backed up"
                     " and reversible via --rollback",
                     file=sys.stderr,
                 )
-                return 2
+                return 2 if isinstance(e, FileExistsError) else 1
+            done[state].append(rel)
+            if state == "restored":
+                print(f"  restored {rel}")
         print(
-            f"repair: restored {restored}/{len(targets)} file(s); "
-            f"{len(skipped)} not found in installer"
+            f"repair: restored {len(done['restored'])}/{len(targets)} file(s); "
+            f"{len(done['absent'])} not found in installer"
         )
-        if skipped:
+        if done["absent"]:
             print("  not in installer:")
-            for s in skipped:
-                print(f"    {s}")
-        if restored > 0:
+            for rel in done["absent"]:
+                print(f"    {rel}")
+        if done["rejected"]:
+            print("  not restored, the installer has another build of:")
+            for rel in done["rejected"]:
+                print(f"    {rel}")
+        if done["restored"]:
             print(f"  backups in {backup_root}")
-        return 0 if not skipped else 1
+        return 0 if len(done["restored"]) == len(targets) else 1
     finally:
         shutil.rmtree(extracted_root, ignore_errors=True)
 
 
 def cmd_rollback(args: argparse.Namespace, install: Path) -> int:
-    """Restore every file under `<install>/__verify-install-backup/`
-    to its original location. Inverse of v0.2.0's `--repair`. The
-    backup dir was populated by `cmd_repair` with the
-    pre-repair contents; after a successful rollback the dir is
-    removed (with `--dry-run` it just lists what would happen).
+    """Undo `--repair`: put back every file under
+    `<install>/__verify-install-backup/`, and remove the files and
+    folders the repair added. An added file that has changed since is
+    kept. Then the backup dir is removed (with `--dry-run` it just
+    lists what would happen).
     """
     backup_root = install / BACKUP_DIR
     if not backup_root.is_dir():
@@ -382,32 +457,69 @@ def cmd_rollback(args: argparse.Namespace, install: Path) -> int:
             file=sys.stderr,
         )
         return 0
-    targets: list[Path] = sorted(p for p in backup_root.rglob("*") if p.is_file())
-    if not targets:
+    try:
+        # Everything is looked up before the first write.
+        resolve_install_path(install, BACKUP_DIR)
+        backups = {
+            relpath(p, backup_root): p
+            for p in walk_files(backup_root)
+            if p.name != CREATED_NAME and not p.name.endswith(TMP_SUFFIX)
+        }
+        restore = {rel: resolve_install_path(install, rel) for rel in backups}
+        record = read_created(backup_root)
+        remove, changed = [], []
+        for rel, digest in record["files"].items():
+            path = resolve_install_path(install, rel)
+            if path in restore.values() or not path.is_file():
+                continue
+            (remove if sha256_file(path) == digest else changed).append((rel, path))
+        folders = [resolve_install_path(install, rel) for rel in record["folders"]]
+    except (OSError, ValueError) as e:
+        print(f"error: {e}; nothing was rolled back", file=sys.stderr)
+        return 2
+    if not backups and not record["files"]:
         print(
             f"verify-install: backup directory {backup_root} is empty.", file=sys.stderr
         )
         return 0
     if args.dry_run:
-        print(f"rollback --dry-run: would restore {len(targets)} file(s):")
-        for src in targets:
-            rel = src.relative_to(backup_root)
+        print(f"rollback --dry-run: would restore {len(restore)} file(s):")
+        for rel in restore:
             print(f"  {rel}")
-        return 0
-    restored = 0
-    for src in targets:
-        rel = src.relative_to(backup_root)
-        dst = resolve_install_path(install, rel.as_posix())
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        restored += 1
-        print(f"  restored {rel}")
-    print(
-        f"rollback: restored {restored} file(s) from {backup_root}; "
-        f"removing backup directory."
-    )
-    shutil.rmtree(backup_root, ignore_errors=True)
-    return 0
+        if remove:
+            print(f"would remove {len(remove)} file(s) that the repair added:")
+            for rel, _ in remove:
+                print(f"  {rel}")
+    else:
+        try:
+            for rel, dst in restore.items():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                copy_atomic(backups[rel], dst)
+                print(f"  restored {rel}")
+            for rel, path in remove:
+                path.unlink()
+                print(f"  removed {rel}")
+        except OSError as e:
+            print(
+                f"error: {e}\n  the backups are still in {backup_root};"
+                " run --rollback again once this is solved",
+                file=sys.stderr,
+            )
+            return 1
+        for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
+            with contextlib.suppress(OSError):  # in use, or gone
+                folder.rmdir()
+        print(
+            f"rollback: restored {len(restore)} file(s) from {backup_root}, "
+            f"removed {len(remove)} added file(s); removing backup directory."
+        )
+        shutil.rmtree(backup_root, ignore_errors=True)
+    for rel, _ in changed:
+        print(
+            f"  kept {rel}: the repair added it, but it has changed since",
+            file=sys.stderr,
+        )
+    return 1 if changed else 0
 
 
 def _print_summary(meta: dict, report: dict) -> None:
@@ -488,6 +600,31 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 2
     report["meta"] = meta
 
+    acts = args.rollback or args.repair is not None
+    if args.json:
+        pass  # printed last, so that it describes what an action left
+    elif args.summary:
+        _print_summary(meta, report)
+    else:
+        _print_report(meta, report, args)
+
+    rc = 0
+    # stdout has one JSON document or the text, never both.
+    with contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
+        if args.rollback:
+            rc = cmd_rollback(args, install)
+        elif args.repair is not None:
+            rc = cmd_repair(args, install, report)
+    if acts and not args.dry_run:
+        try:
+            _, report = _verify_install(install, manifest_path)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if args.repair is not None and rc == 0:
+            state = "matches" if report["ok"] else "still does not match"
+            print(f"after repair: install {state} the manifest", file=sys.stderr)
+
     if args.json:
         # Sort lists so identical inputs produce identical JSON
         # (useful in CI diff comparisons).
@@ -511,27 +648,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
             "ok": report["ok"],
         }
         print(json.dumps(report_json, indent=2))
-    elif args.summary:
-        _print_summary(meta, report)
-    else:
-        _print_report(meta, report, args)
 
-    if args.rollback:
-        # The restored bytes are the pre-repair ones, so they are not
-        # expected to match the manifest: success is the rollback's.
-        rc = cmd_rollback(args, install)
-        return rc if rc != 0 or not args.dry_run else int(not report["ok"])
-
-    if args.repair is not None:
-        rc = cmd_repair(args, install, report)
-        if rc != 0:
-            return rc
-        if not args.dry_run:
-            _, report = _verify_install(install, manifest_path)
-            # stderr: --json promises one document on stdout.
-            state = "matches" if report["ok"] else "still does not match"
-            print(f"after repair: install {state} the manifest", file=sys.stderr)
-
+    # The bytes a rollback restores are the pre-repair ones, so they are
+    # not expected to match the manifest: success is the rollback's.
+    if rc != 0 or (args.rollback and not args.dry_run):
+        return rc
     return 0 if report["ok"] else 1
 
 
@@ -612,7 +733,8 @@ def build_parser() -> argparse.ArgumentParser:
             "verify-mode: emit the report as JSON on stdout instead of "
             "the human-readable summary. Useful for CI checks, the "
             "repro harness's pre-run sanity check, or downstream "
-            "tooling. Lists are sorted for stable output."
+            "tooling. Lists are sorted for stable output. With --repair "
+            "or --rollback it describes the install afterwards."
         ),
     )
     undo = p.add_mutually_exclusive_group()
@@ -626,7 +748,8 @@ def build_parser() -> argparse.ArgumentParser:
             "re-extract the canonical bytes from the GOG installer "
             "via `innoextract` and write them back. Stages a backup "
             "at <install>/__verify-install-backup/<path> so the "
-            "change is reversible. Requires `innoextract` on PATH."
+            "change is reversible. A file that the installer has in "
+            "another build is left alone. Requires `innoextract` on PATH."
         ),
     )
     p.add_argument(
@@ -643,8 +766,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "verify-mode: restore every file under "
             "<install>/__verify-install-backup/ to its original "
-            "location and remove the backup directory. Inverse of "
-            "--repair. Pair with --dry-run to preview."
+            "location, remove the files that --repair added, and "
+            "remove the backup directory. Pair with --dry-run to preview."
         ),
     )
     p.add_argument(
@@ -679,22 +802,31 @@ def _selftest_fixture(tmp: Path) -> tuple[Path, Path, dict[str, bytes]]:
 
 def _run_quiet(*argv: str) -> tuple[int, str]:
     out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    return _run_split(*argv, out=out, err=out), out.getvalue()
+
+
+def _run_split(*argv: str, out: io.StringIO, err: io.StringIO) -> int:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             rc = main(["--game", "ds1", *argv])
         except SystemExit as e:
             rc = int(e.code or 0)
-    return rc, out.getvalue()
+    return rc
 
 
-def _selftest_exit_codes(tmp: Path, ok) -> None:
-    """The exit code describes the install as the run left it (#73)."""
-    install, manifest, good = _selftest_fixture(tmp)
-    base = ["--path", str(install), "--manifest", str(manifest)]
-    installer = tmp / "setup.exe"
-    installer.write_bytes(b"")
+def _tree(root: Path) -> dict[str, bytes | None]:
+    """Every file (its bytes) and folder (None) below root."""
+    return {
+        relpath(p, root): p.read_bytes() if p.is_file() else None
+        for p in root.rglob("*")
+    }
 
-    def fake_extract(_installer: Path) -> Path:
+
+@contextlib.contextmanager
+def _fake_installer(tmp: Path, contents: dict[str, bytes]):
+    """Let --repair find `contents`; yields the installer's path."""
+
+    def extract(_installer: Path) -> Path:
         # cmd_repair deletes the tree it is given, so build a new one.
         tree = Path(tempfile.mkdtemp(dir=tmp))
         for rel, data in contents.items():
@@ -703,10 +835,22 @@ def _selftest_exit_codes(tmp: Path, ok) -> None:
         return tree
 
     global _extract_from_installer
-    real_extract = _extract_from_installer
-    _extract_from_installer = fake_extract
+    real = _extract_from_installer
+    _extract_from_installer = extract
+    installer = tmp / "setup.exe"
+    installer.write_bytes(b"")
     try:
-        contents = dict(good)
+        yield installer
+    finally:
+        _extract_from_installer = real
+
+
+def _selftest_exit_codes(tmp: Path, ok) -> None:
+    """The exit code describes the install as the run left it (#73)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest)]
+    contents = dict(good)
+    with _fake_installer(tmp, contents) as installer:
         ok("clean install exits 0", _run_quiet(*base)[0] == 0)
         (install / "A.DAT").write_bytes(b"damaged")
         (install / "B.DAT").unlink()
@@ -726,10 +870,158 @@ def _selftest_exit_codes(tmp: Path, ok) -> None:
             _run_quiet(*repair, "--rollback")[0] == 2,
         )
         # An installer of some other build repairs nothing.
-        contents = {**good, "A.DAT": b"other build"}
-        ok("repair that leaves a mismatch exits 1", _run_quiet(*repair)[0] == 1)
-    finally:
-        _extract_from_installer = real_extract
+        contents["A.DAT"] = b"other build"
+        (install / "B.DAT").unlink(missing_ok=True)
+        rc, text = _run_quiet(*repair)
+        ok("repair that leaves a mismatch exits 1", rc == 1)
+        ok("the rejected file is named", "another build of:\n    A.DAT" in text)
+        ok(
+            "a wrong build is not copied, a right file still is",
+            (install / "A.DAT").read_bytes() == b"damaged"
+            and not (install / BACKUP_DIR / "A.DAT").exists()
+            and (install / "B.DAT").read_bytes() == good["B.DAT"],
+        )
+        contents["B.DAT"] = b"other build"
+        (install / "B.DAT").unlink()
+        _run_quiet(*repair)
+        ok("a wrong build does not add a file", not (install / "B.DAT").exists())
+
+
+def _selftest_undo(tmp: Path, ok) -> None:
+    """Rollback returns the install to what it was (#115, #145)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest)]
+    rollback = [*base, "--rollback"]
+    with _fake_installer(tmp, good) as installer:
+        repair = [*base, "--repair", str(installer)]
+        (install / "A.DAT").write_bytes(b"damaged")
+        (install / "B.DAT").unlink()
+        shutil.rmtree(install / "SUB")
+        before = _tree(install)
+        ok("repair adds files and a folder", _run_quiet(*repair)[0] == 0)
+        repaired = _tree(install)
+        rc, text = _run_quiet(*rollback, "--dry-run")
+        ok("the preview lists added files", "added:\n  B.DAT\n  SUB/C.DAT" in text)
+        ok("the preview changes nothing", _tree(install) == repaired)
+        rc, _ = _run_quiet(*rollback)
+        ok("rollback gives the old tree back", rc == 0 and _tree(install) == before)
+
+        (install / "A.DAT").write_bytes(good["A.DAT"])
+        _run_quiet(*repair)
+        (install / "B.DAT").write_bytes(b"mine")
+        rc, text = _run_quiet(*rollback)
+        ok(
+            "an added file that changed is kept and named",
+            rc == 1
+            and "kept B.DAT" in text
+            and (install / "B.DAT").read_bytes() == b"mine"
+            and not (install / "SUB").exists(),
+        )
+
+        # A backup from before 0.5.0 has no record of added files.
+        old = install / BACKUP_DIR
+        old.mkdir()
+        (old / "A.DAT").write_bytes(b"older")
+        rc, _ = _run_quiet(*rollback)
+        ok(
+            "an old backup is restored",
+            rc == 0 and (install / "A.DAT").read_bytes() == b"older",
+        )
+
+        _run_quiet(*repair)
+        repaired = _tree(install)
+        real_copy = shutil.copy2
+
+        def full_disk(src: Path, dst: Path) -> None:
+            Path(dst).write_bytes(b"cut")
+            raise OSError("no space left")
+
+        shutil.copy2 = full_disk
+        try:
+            rc, text = _run_quiet(*rollback)
+        finally:
+            shutil.copy2 = real_copy
+        ok("a failed rollback is an error message", rc == 1 and "no space" in text)
+        ok("it keeps the files and backups", _tree(install) == repaired)
+        rc, _ = _run_quiet(*rollback)
+        ok("and works the next time", (install / "A.DAT").read_bytes() == b"older")
+
+
+def _selftest_json(tmp: Path, ok) -> None:
+    """--json prints one document, about the install afterwards (#113)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest), "--json"]
+
+    def run(*argv: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        rc = _run_split(*base, *argv, out=out, err=io.StringIO())
+        try:
+            return rc, json.loads(out.getvalue())
+        except ValueError:
+            return rc, {}
+
+    def wrong(report: dict) -> list[str]:
+        changed = [m["path"] for m in report.get("mismatched", ["no JSON"])]
+        return changed + report["missing"]
+
+    contents = dict(good)
+    with _fake_installer(tmp, contents) as installer:
+        repair = ("--repair", str(installer))
+        (install / "A.DAT").write_bytes(b"damaged")
+        (install / "B.DAT").unlink()
+        both = ["A.DAT", "B.DAT"]
+        for name, argv, want_rc, want in (
+            ("verify", (), 1, both),
+            ("preview", (*repair, "--dry-run"), 1, both),
+            ("repair", repair, 0, []),
+            ("rollback preview", ("--rollback", "--dry-run"), 0, []),
+            ("rollback", ("--rollback",), 0, both),
+        ):
+            rc, report = run(*argv)
+            ok(
+                f"--json {name} describes the install",
+                rc == want_rc and wrong(report) == want and report["ok"] == (not want),
+            )
+        contents["A.DAT"] = b"other build"
+        rc, report = run(*repair)
+        ok("--json partial repair", rc == 1 and wrong(report) == ["A.DAT"])
+
+
+def _selftest_containment(tmp: Path, ok) -> None:
+    """Paths that lead out of the install are refused (#145)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest)]
+    outside = tmp / "outside"
+    outside.mkdir()
+    (outside / "X.DAT").write_bytes(b"secret")
+    rows = manifest.read_text()
+    with _fake_installer(tmp, good) as installer:
+        repair = [*base, "--repair", str(installer)]
+        (install / "A.DAT").write_bytes(b"damaged")
+        before = _tree(tmp)
+        for rel in ("../outside/X.DAT", str(outside / "X.DAT"), "C:/X.DAT"):
+            manifest.write_text(f'{rows}"{rel}" = "00"\n')
+            rc, text = _run_quiet(*repair)
+            manifest.write_text(rows)
+            ok(
+                f"{Path(rel).name} outside is refused",
+                rc == 2 and "does not stay inside" in text and _tree(tmp) == before,
+            )
+        try:
+            (install / "LINK").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            print("  SKIP: no symbolic links here")
+            return
+        manifest.write_text(f'{rows}"LINK/X.DAT" = "00"\n')
+        rc, text = _run_quiet(*repair)
+        ok("a link that leads out is refused", rc == 2 and "is a link" in text)
+        manifest.write_text(rows)
+        (install / BACKUP_DIR).symlink_to(outside, target_is_directory=True)
+        rc, _ = _run_quiet(*repair)
+        ok(
+            "so is a backup folder that is such a link",
+            rc == 1 and [p.name for p in outside.iterdir()] == ["X.DAT"],
+        )
 
 
 def _selftest_filename_case(tmp: Path, ok) -> None:
@@ -745,7 +1037,8 @@ def _selftest_filename_case(tmp: Path, ok) -> None:
     tree = tmp / "tree"
     tree.mkdir()
     (tree / "A.DAT").write_bytes(good["A.DAT"])
-    _repair_file("A.DAT", tree, install, install / BACKUP_DIR)
+    want = hashlib.sha256(good["A.DAT"]).hexdigest()
+    _repair_file("A.DAT", want, tree, install, install / BACKUP_DIR)
     names = {e.name for e in install.iterdir()}
     ok(
         "repair writes the existing lowercase file",
@@ -789,9 +1082,7 @@ def _selftest_default_paths(tmp: Path, ok) -> None:
 
 
 def selftest() -> int:
-    """Checks that need no installer or game files: the repair clobber
-    guard, the exit codes, and filename-case handling.
-    """
+    """Checks that need no installer or game files."""
     failures = 0
 
     def ok(label: str, cond: bool) -> None:
@@ -812,10 +1103,11 @@ def selftest() -> int:
         (extracted / "TEST.DAT").write_bytes(b"PATCHED")
         backup_root = install / BACKUP_DIR
 
-        ok(
-            "first repair succeeds",
-            _repair_file("TEST.DAT", extracted, install, backup_root),
-        )
+        def repair(rel: str) -> str:
+            want = hashlib.sha256((extracted / "TEST.DAT").read_bytes()).hexdigest()
+            return _repair_file(rel, want, extracted, install, backup_root)
+
+        ok("first repair succeeds", repair("TEST.DAT") == "restored")
         ok(
             "backup holds the pristine bytes",
             (backup_root / "TEST.DAT").read_bytes() == b"ORIGINAL",
@@ -825,7 +1117,7 @@ def selftest() -> int:
         (extracted / "TEST.DAT").write_bytes(b"PATCHED-2")
         refused = False
         try:
-            _repair_file("TEST.DAT", extracted, install, backup_root)
+            repair("TEST.DAT")
         except FileExistsError:
             refused = True
         ok("second repair refuses to clobber its own backup", refused)
@@ -838,17 +1130,18 @@ def selftest() -> int:
             target.read_bytes() == b"PATCHED",
         )
 
-        ok(
-            "missing installer file reports as skipped",
-            not _repair_file("NOPE.DAT", extracted, install, backup_root),
-        )
+        ok("missing installer file reports as skipped", repair("NOPE.DAT") == "absent")
 
-    with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
-        _selftest_exit_codes(Path(td), ok)
-    with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
-        _selftest_filename_case(Path(td), ok)
-    with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
-        _selftest_default_paths(Path(td), ok)
+    for part in (
+        _selftest_exit_codes,
+        _selftest_undo,
+        _selftest_json,
+        _selftest_containment,
+        _selftest_filename_case,
+        _selftest_default_paths,
+    ):
+        with tempfile.TemporaryDirectory(prefix="verify-install-selftest-") as td:
+            part(Path(td), ok)
 
     print()
     if failures:

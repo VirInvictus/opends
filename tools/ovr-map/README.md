@@ -178,7 +178,7 @@ it runnable from this checkout, is in `docs/reference/re-tooling.md`.
 - `xref-string.py`: string cross-references: given a resident
   string, finds the `push`/`mov` immediates that reference it
   (DS-relative against DGROUP, auto-discovered from the entry
-  point). The tool behind the catalogue's verified anchors.
+  point), for every copy of the string in DGROUP. The tool behind the catalogue's verified anchors.
 - `gpl-xref.py`: the GPL↔EXE index: joins `66 68 <FOURCC>` push
   sites (with immediate ids) and their loader calls against a
   `gpl-disasm --global-cfg --json` chunk inventory, answering

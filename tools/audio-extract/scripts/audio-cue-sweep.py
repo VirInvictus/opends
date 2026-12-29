@@ -6,7 +6,8 @@ Mineout Phase A deliverable 3's tooling. Runs `gpl-disasm --all
 consumes) and collects every `gpl sound` (0x5D) and `gpl music`
 (0x5F) instruction with its operand: which script, in which
 container, requests which sound/music id. Output is a JSON inventory
-plus a stdout summary (per-file counts, per-id histograms).
+(-o FILE, or stdout) plus a summary (per-file counts, per-id
+histograms), which goes to stderr when the JSON is on stdout.
 
 audio-routing.md owns the routing model (DS1: sound id = BVOC chunk
 id, music ids 1..23; DS2: sound id N -> BVOC id N+1, no GPL music
@@ -62,7 +63,7 @@ def locate_gpl_disasm(hint: str | None) -> str:
 
 def run_disasm(gff: Path, binary: str, tmpdir: Path) -> list[dict]:
     result = subprocess.run(
-        [binary, str(gff), "--all", "-o", str(tmpdir), "--json"],
+        [binary, "--all", "-o", str(tmpdir), "--json", "--", str(gff)],
         capture_output=True,
         text=True,
     )
@@ -184,6 +185,56 @@ def summarize(inv: dict) -> str:
     return "\n".join(lines)
 
 
+# Stands in for gpl-disasm: one script that asks for sound 7. It takes a
+# path only behind `--`, and fails on a file that says "bad".
+FAKE_DISASM = """
+import json, pathlib, sys
+argv, (path,) = sys.argv[: sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1 :]
+if pathlib.Path(path).read_text() == "bad":
+    sys.exit("bad file")
+params = [[{"kind": "immediate14", "value": 7}]]
+ins = {"opcode": 0x5D, "offset": 3, "params": params}
+out = pathlib.Path(argv[argv.index("-o") + 1])
+(out / "GPL-4.json").write_text(json.dumps({"instructions": [ins]}))
+"""
+
+
+def selftest() -> int:
+    with tempfile.TemporaryDirectory(prefix="audio-cue-sweep-selftest-") as tmp:
+        root = Path(tmp)
+        disasm = root / "gpl-disasm"
+        disasm.write_text(f"#!{sys.executable}\n{FAKE_DISASM}")
+        disasm.chmod(0o755)
+        (root / "-good.gff").write_text("good")
+        (root / "bad.gff").write_text("bad")
+
+        def run(*argv: str) -> subprocess.CompletedProcess:
+            script = [sys.executable, str(Path(__file__).resolve())]
+            return subprocess.run(
+                [*script, "--gpl-disasm", str(disasm), *argv],
+                cwd=root,
+                capture_output=True,
+                text=True,
+            )
+
+        streamed = run("--", "-good.gff")
+        assert streamed.returncode == 0, streamed.stderr
+        inv = json.loads(streamed.stdout)
+        (cue,) = inv["files"][0]["cues"]
+        assert (cue["op"], cue["operand"], cue["chunk_id"]) == ("sound", "7", 4), cue
+        assert "sound (0x5D) call sites: 1" in streamed.stderr
+
+        saved = run("-o", "cues.json", "--", "-good.gff")
+        assert saved.stdout.startswith("files with cues: 1"), saved.stdout
+        assert json.loads((root / "cues.json").read_text()) == inv
+
+        failed = run("bad.gff")
+        assert failed.returncode == 1 and not failed.stdout, failed
+        assert failed.stderr.startswith("error: gpl-disasm failed"), failed.stderr
+    print("audio-cue-sweep selftest ok")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -192,9 +243,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("files", nargs="*", type=Path, help="GFF containers to sweep")
     ap.add_argument("-o", "--output", type=Path, help="write the JSON inventory here")
     ap.add_argument("--gpl-disasm", help="explicit path to the gpl-disasm binary")
+    ap.add_argument(
+        "--selftest", action="store_true", help="synthetic checks, no game files"
+    )
     ap.add_argument("--version", action="version", version=VERSION)
     args = ap.parse_args(argv)
 
+    if args.selftest:
+        return selftest()
     if not args.files:
         ap.error("at least one GFF file is required")
     for f in args.files:
@@ -203,9 +259,12 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     binary = locate_gpl_disasm(args.gpl_disasm)
-    inv = sweep(args.files, binary)
-    text = summarize(inv)
-    print(text)
+    try:
+        inv = sweep(args.files, binary)
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(summarize(inv), file=sys.stdout if args.output else sys.stderr)
     if args.output:
         args.output.write_text(json.dumps(inv, indent=2) + "\n")
         print(f"\ninventory: {args.output}", file=sys.stderr)
