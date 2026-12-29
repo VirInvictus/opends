@@ -17,26 +17,23 @@
 #   manifest.toml   VERSION   apply.py   README.md   LICENSE   darkfix/   fixes/
 #
 # Gates before anything is zipped, run against the staged tree:
-# every manifest fix is loaded through the real contract checker
-# (plus the same two-enabled-fixes-one-target refusal cmd_apply
-# enforces, so a manifest the applier rejects can never ship), the
-# tree byte-compiles, and the staged applier passes --selftest.
-# Zip entries carry fixed timestamps, so rebuilding an unchanged
-# tree yields a byte-identical zip. --selftest exercises the gate
-# logic against synthetic manifests whose enabled fixes overlap (as
-# EDITS and as REPAIRS), which must refuse, and disjoint ones, which
-# must pass.
+# every manifest fix, enabled or not, loads through the staged
+# applier's own checks, and enabled fixes must not touch the same
+# bytes (several may share a file); the tree byte-compiles; and the
+# staged applier passes --selftest, on copies of the real game files
+# when .games/ is present. Zip entries carry fixed timestamps, so
+# rebuilding an unchanged tree with the same Python yields a
+# byte-identical zip (zlib and zlib-ng compress differently).
+# --selftest runs the first gate against synthetic manifests.
 
 set -euo pipefail
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
 }
 
-# Gate 1 of the zip build: load every manifest fix (enabled or not;
-# a player can flip any of them on) through apply.py's real contract
-# checker, then replicate cmd_apply's composition refusal for the
-# enabled set.
+# Gate 1 of the zip build: apply.py's check_package, so the gate and
+# a player's apply refuse the same manifests.
 gate1_contracts() {
     python3 - "$1" <<'PY'
 import importlib.util
@@ -48,40 +45,11 @@ spec = importlib.util.spec_from_file_location("staged_apply", stage / "apply.py"
 mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
-manifest = mod.P.load_manifest(stage / "manifest.toml")
-targets = manifest["target"]["files"]
-# spec 5 composition (2026-10-07 amendment): enabled fixes may share
-# a target when their edit ranges are disjoint (the applier composes
-# them into one write); overlapping ranges refuse, and gate 1 must
-# refuse them too because every player's apply would.
-# REPAIRS address a chunk, not the file, so they are compared per
-# (target, kind, chunk id); no gff-cat or game data is needed.
-ranges = {}
-repairs = {}
-for entry in manifest["fixes"]:
-    fix = mod.load_fix_module(stage / entry["path"])
-    target_rel = mod.check_fix_contract(fix, entry, targets)
-    if entry.get("enabled", True):
-        for i, d in enumerate(getattr(fix, "EDITS", [])):
-            e = mod.P.Edit.from_dict(d, what=f"{fix.ID} edit {i}")
-            start, end = e.offset, e.offset + len(e.replace)
-            for r0, r1, other in ranges.get(target_rel, []):
-                if start < r1 and r0 < end:
-                    sys.exit(
-                        f"gate 1: {fix.ID} edit at {start:#x} overlaps"
-                        f" {other} edit at {r0:#x} in {target_rel}:"
-                        " composed fixes must touch disjoint ranges;"
-                        " every player's apply would refuse this manifest"
-                    )
-            ranges.setdefault(target_rel, []).append((start, end, fix.ID))
-        for i, d in enumerate(getattr(fix, "REPAIRS", [])):
-            r = mod.P.GplRepair.from_dict(d, what=f"{fix.ID} repair {i}")
-            repairs.setdefault(target_rel, []).append((fix.ID, r))
-        try:
-            mod.P.check_repair_overlaps(repairs.get(target_rel, []))
-        except mod.P.PatchError as e:
-            sys.exit(f"gate 1: {target_rel}: {e}")
-    print(f"  contract OK: {entry['id']}")
+try:
+    for fix in mod.check_package(stage):
+        print(f"  contract OK: {fix.id}")
+except mod.P.PatchError as e:
+    sys.exit(f"gate 1: {e}")
 PY
 }
 
@@ -117,7 +85,8 @@ if [ -n "$selftest" ]; then
     # Regression for gate 1, not the zip: enabled fixes that OVERLAP
     # on one target must be refused and disjoint ones must compose
     # (2026-10-07 spec 5 amendment), for byte EDITS and for chunk
-    # REPAIRS alike. Runs against a synthetic tree; touches nothing.
+    # REPAIRS alike, and a malformed fix is refused even when it is
+    # disabled. Runs against a synthetic tree; touches nothing.
     s="$(mktemp -d)"
     trap 'command rm -rf "$s"' EXIT
     mkdir -p "$s/patch/fixes"
@@ -134,27 +103,25 @@ TARGET = "TEST.DAT"
 SOURCE_SHA256 = "$hash64"
 EDITS = $2
 REPAIRS = $3
-def apply(source_path, dest_path):
-    raise NotImplementedError
 EOF
     }
-    # expect <pass|refuse> <label> <fix> <fix>
+    # expect <pass|refusal text> <label> <fix> <fix> [second enabled]
     expect() {
         {
             printf '[meta]\nschema_version = 1\ngame = "ds1"\n'
             printf 'name = "selftest"\nlicense = "MIT"\n\n'
             printf '[target]\nsource = "GOG"\nengine_version = "1.10"\n\n'
             printf '[target.files]\n"TEST.DAT" = "%s"\n' "$hash64"
-            for f in "$3" "$4"; do
-                printf '\n[[fixes]]\nid = "fix.selftest.%s"\n' "$f"
-                printf 'path = "fixes/%s.py"\nenabled = true\n' "$f"
+            for f in "$3 true" "$4 ${5:-true}"; do
+                printf '\n[[fixes]]\nid = "fix.selftest.%s"\n' "${f% *}"
+                printf 'path = "fixes/%s.py"\nenabled = %s\n' "${f% *}" "${f#* }"
             done
         } > "$s/patch/manifest.toml"
         got=pass
-        gate1_contracts "$s/patch" > "$s/log" 2>&1 || got=refuse
-        # A refusal must be the overlap, not some other breakage.
-        if [ "$got" = refuse ] && ! grep -q overlaps "$s/log"; then
-            got=broken
+        gate1_contracts "$s/patch" > "$s/log" 2>&1 || got=refused
+        # A refusal must be the expected one, not some other breakage.
+        if [ "$got" = refused ] && grep -q "gate 1: .*$1" "$s/log"; then
+            got="$1"
         fi
         if [ "$got" != "$1" ]; then
             echo "build-release.sh --selftest: FAIL: $2: wanted $1, got $got" >&2
@@ -170,16 +137,22 @@ EOF
     write_fix edit-a "$(edit 16)" "[]"
     write_fix edit-b "$(edit 17)" "[]"
     write_fix edit-c "$(edit 1000)" "[]"
+    write_fix edit-bad '[{"offset": 16}]' "[]"
+    write_fix edit-long '[{"offset": 16, "expect": "aa", "replace": "1122"}]' "[]"
     write_fix repair-a "[]" "$(repair 1 16)"
     write_fix repair-b "[]" "$(repair 1 18)"
     write_fix repair-c "[]" "$(repair 1 19)"
     write_fix repair-d "[]" "$(repair 2 16)"
-    expect refuse "overlapping EDITS" edit-a edit-b
+    expect overlaps "overlapping EDITS" edit-a edit-b
     expect pass "disjoint EDITS" edit-a edit-c
-    expect refuse "overlapping REPAIRS" repair-a repair-b
+    expect overlaps "overlapping REPAIRS" repair-a repair-b
     expect pass "adjacent REPAIRS" repair-a repair-c
     expect pass "same offset in another chunk" repair-a repair-d
-    echo "build-release.sh --selftest: PASS (overlaps refused, disjoint fixes compose)"
+    expect pass "overlap with a disabled fix" edit-a edit-b false
+    expect "missing keys" "malformed EDITS in a disabled fix" edit-a edit-bad false
+    expect "changes length" "longer EDITS in a disabled fix" edit-a edit-long false
+    echo "build-release.sh --selftest: PASS (overlaps and malformed fixes refused," \
+         "disjoint fixes compose)"
     exit 0
 fi
 
@@ -223,8 +196,7 @@ find "$stage" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 echo "staging $game-patch at $version:"
 
-# Gate 1: the real contract checker plus the enabled-set
-# composition refusal (see gate1_contracts).
+# Gate 1: every fix's declarations and the default set's overlaps.
 gate1_contracts "$stage"
 
 # Gate 2: the tree byte-compiles.
@@ -232,7 +204,20 @@ python3 -m compileall -q "$stage"
 
 # Gate 3: the staged applier passes its own apply/verify/unapply
 # selftest (synthetic cycle everywhere; the real-install cycles ride
-# along when .games/ is present on the build machine).
+# along when .games/ is present on the build machine). The stage is
+# outside the repo, so it has to be told where the games and a built
+# gff-cat are.
+if [ -z "${DARKFIX_GAMES_DIR:-}" ] && [ -d "$root/.games" ]; then
+    export DARKFIX_GAMES_DIR="$root/.games"
+fi
+if [ -z "${DARKFIX_GFF_CAT:-}" ]; then
+    for built in "$root"/target/release/gff-cat "$root"/target/debug/gff-cat; do
+        if [ -x "$built" ]; then
+            export DARKFIX_GFF_CAT="$built"
+            break
+        fi
+    done
+fi
 python3 "$stage/apply.py" --selftest
 
 # Gate 4: the direct CLI path finds its manifest in the flattened

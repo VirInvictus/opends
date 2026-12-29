@@ -77,19 +77,15 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
 
+      # The script comes from the workflow's own commit, not the tag's
+      # checkout: a dispatch may name a tag older than the script.
       - name: Attach to the release
         run: |
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json id > /dev/null 2>&1; then
-            # Release not cut yet: create it with the annotated tag's
-            # message (the verbatim patchnotes entry) as the notes.
-            git for-each-ref "refs/tags/$TAG" --format="%(contents)" > tag-notes.txt
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "$TAG" --notes-file tag-notes.txt
-          fi
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
-            dist/darkfix-*.zip --clobber
+          git show "$GITHUB_WORKFLOW_SHA:tools/publish-release.sh" > "$RUNNER_TEMP/publish.sh"
+          bash "$RUNNER_TEMP/publish.sh" "$TAG" dist/darkfix-*.zip
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
 
       # SECURITY.md promises the zip's sha256 in the release notes

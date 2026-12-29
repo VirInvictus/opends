@@ -217,7 +217,7 @@ script re-fires and whether the enemy survives (2009 FAQ class).
 
 | Save | Test |
 |---|---|
-| `DS1-MINDHOME-reask-pre` | After the spider quest, talk to the leader again: record the repeated question AND the XP. Extends the guide's W checkpoint, which tests only the award half; the re-ask half (the GPL-204 router never consulting GF695) is in no shipped fix. |
+| `DS1-MINDHOME-reask-pre` | After the spider quest, talk to the leader again: record the repeated question AND the XP. Extends the guide's W checkpoint, which tests only the award half; the re-ask half (the GPL-204 router never consulting GF695) is fixed by `fix.ds1.mindhome-reask` from darkfix-ds1 0.2.0-beta.9 on, off by default (packet site W2). |
 | `DS1-SLAVER-alarm-pre` | Followers fighting near the slaver camp: does the alarm state leak into other regions? |
 | `DS1-ELVEN-branch-pre` | Preserve the Elven slaver leader conversation before denial/goodbye options; record which branches lead to the slave-pen consent scene. |
 | `DS1-SEMYON-order-pre` | Give-water / refuse-water / free-first on separate branches; record GF28 and the dialog outcomes. TRIAGE CONTRADICTION on record: sweep-triage row 3 finds freed-first EXPLICITLY HANDLED (no static fault; GF28 set even on the refuse path at 0x8b1, a coin-flip exit at 1797, the clone field72 question at 0x575). This A/B arbitrates the community warning against the 1.10 data. |

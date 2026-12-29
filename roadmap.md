@@ -28,11 +28,11 @@ independent of whether later phases happen.
 ## Where we are (snapshot 2026-12-26)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
-The patch program is live: darkfix-ds1 0.2.0-beta.8 carries eight
+The patch program is live: darkfix-ds1 0.2.0-beta.9 carries nine
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
 candidates; beta.8 withdrew two disproofs, trustee-rounds and
 slave-follow) gated by
-runtime QA (#18); darkfix-ds2 0.2.0 carries the dead-trigger
+runtime QA (#18); darkfix-ds2 0.3.0 carries the dead-trigger
 round. The community lane is fully adopted (yuan-ti catalog
 complete; DarkSunTools Apache-2.0 with three ports shipped:
 string codec, FONT codec, GPLDocument editing layer). The 2026
@@ -43,7 +43,7 @@ tool that had an open bug (versions in
 Open work: the backlog below, phases 7 to 10 (they need the game
 running), and the issue queue:
 
-- needs the game running: #18 (the QA that gates 0.2.0 final), #21;
+- needs the game running: #18 (the QA that gates 0.2.0 final);
 - community threads: #13, #14, #49, #66.
 
 ## Phases 0-5.7 (shipped, condensed)

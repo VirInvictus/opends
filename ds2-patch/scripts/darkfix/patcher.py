@@ -1,9 +1,11 @@
 """darkfix.patcher: the fix-application engine for darkfix patches.
 
 Stdlib-only. Python 3.11+ (tomllib). This is the library half of
-the applier; apply.py is the CLI half. Per-fix scripts import
-``apply_bytes`` / ``apply_gff_chunk`` from here, matching the
-contract in docs/reference/patch-workflow.md §4.2.
+the applier; apply.py is the CLI half. ``read_declarations`` and the
+two ``check_*_overlaps`` functions are the only reading of a fix
+script's EDITS and REPAIRS (docs/reference/fix-format.md): the
+applier and the release gate both go through them. ``apply_bytes``,
+``apply_gff_chunk`` and ``apply_gpl_repairs`` are standalone helpers.
 
 Refusals are exceptions; the CLI turns them into exit code 1.
 Everything is all-or-nothing per fix: fingerprints are checked on
@@ -133,6 +135,8 @@ def load_manifest(path: Path) -> dict:
         if fid in seen:
             raise ManifestError(f"{path}: duplicate fix id {fid!r}")
         seen.add(fid)
+        if not isinstance(entry.get("summary", ""), str):
+            raise ManifestError(f"{path}: {fid}: summary must be a string")
     return manifest
 
 
@@ -180,11 +184,39 @@ class Edit:
             raise PatchError(
                 f"{what}: offset must be a non-negative integer, got {offset}"
             )
-        return cls(
+        edit = cls(
             offset=offset,
             expect=_coerce_bytes(d["expect"], f"{what}.expect"),
             replace=_coerce_bytes(d["replace"], f"{what}.replace"),
         )
+        check_edit_shape(edit, what=what)
+        return edit
+
+
+def check_edit_shape(edit: Edit, *, what: str = "edit") -> None:
+    """Refuse an edit no file could accept, without needing the file."""
+    if len(edit.replace) != len(edit.expect):
+        raise PatchError(
+            f"{what} changes length"
+            f" ({len(edit.expect)} -> {len(edit.replace)} bytes);"
+            " byte patches must be in-place (spec.md §4)"
+        )
+
+
+def check_edit_overlaps(target: str, edits: list[tuple[str, Edit]]) -> None:
+    """Refuse (owner, edit) pairs whose sites overlap in ``target``."""
+    seen: list[tuple[int, int, str]] = []
+    for owner, edit in edits:
+        start, end = edit.offset, edit.offset + len(edit.expect)
+        for start0, end0, other in seen:
+            if start < end0 and start0 < end:
+                raise ManifestError(
+                    f"{owner} edit at {start:#x} overlaps"
+                    f" {other} edit at {start0:#x} in {target}:"
+                    " fixes sharing a target must touch disjoint"
+                    " byte ranges; disable one of them"
+                )
+        seen.append((start, end, owner))
 
 
 def apply_edits(data: bytes, edits: list[Edit], *, what: str = "fix") -> bytes:
@@ -200,12 +232,7 @@ def apply_edits(data: bytes, edits: list[Edit], *, what: str = "fix") -> bytes:
             raise FingerprintMismatch(
                 f"{what}: edit {i} at offset {edit.offset:#x} runs past end of file"
             )
-        if len(edit.replace) != len(edit.expect):
-            raise PatchError(
-                f"{what}: edit {i} changes length"
-                f" ({len(edit.expect)} -> {len(edit.replace)} bytes);"
-                " byte patches must be in-place (spec.md §4)"
-            )
+        check_edit_shape(edit, what=f"{what}: edit {i}")
         actual = data[edit.offset : end]
         if actual != edit.expect:
             raise FingerprintMismatch(
@@ -398,6 +425,32 @@ def check_repair_overlaps(repairs: list[tuple[str, GplRepair]]) -> None:
                     " disable one of them"
                 )
         sites.append((start, end, owner))
+
+
+def read_declarations(module, fid: str) -> tuple[list[Edit], list[GplRepair]]:
+    """Decode a fix module's EDITS and REPAIRS, refusing a malformed one.
+
+    Either list may be missing or empty, but not both missing: such a
+    script would count as applied and change nothing.
+    """
+    decoded: dict[str, list] = {}
+    for name, cls, what in (("EDITS", Edit, "edit"), ("REPAIRS", GplRepair, "repair")):
+        raw = getattr(module, name, None)
+        if raw is None:
+            continue
+        if not isinstance(raw, list) or not all(isinstance(d, dict) for d in raw):
+            raise ManifestError(f"{fid}: {name} must be a list of dicts")
+        decoded[name] = []
+        for i, d in enumerate(raw):
+            try:
+                decoded[name].append(cls.from_dict(d, what=f"{fid} {what} {i}"))
+            except (TypeError, ValueError) as e:
+                raise ManifestError(f"{fid} {what} {i}: {e}") from None
+    if not decoded:
+        raise ManifestError(
+            f"{fid}: fix script declares neither EDITS nor REPAIRS; nothing to apply"
+        )
+    return decoded.get("EDITS", []), decoded.get("REPAIRS", [])
 
 
 def _jump(address: int) -> bytes:
@@ -643,81 +696,88 @@ def read_journal(install: Path) -> dict | None:
         raise PatchError(message) from None
 
 
+def find_originals(
+    install: Path, journal: dict, *, pending: bool = False
+) -> dict[str, Path]:
+    """Map every journaled file to a verified copy of its original.
+
+    Usually that is the backup; a missing backup is fine when the game
+    file already matches its original hash (an earlier --unapply got
+    that far). Every copy is hash-checked against the journal; nothing
+    is written.
+
+    With pending=True (an interrupted apply: the journal was written
+    before the first file), a file the apply never changed is left out:
+    one without a backup, or one with a damaged backup beside a game
+    file that is still the original (the copy was cut short).
+    """
+    # Composition (spec 5, 2026-10-07 amendment): several fixes may
+    # list the same file. Their recorded original hashes agree by
+    # construction (every record carries the same pristine source
+    # hash), so the first entry stands.
+    wanted: dict[str, str] = {}
+    for fix in journal.get("fixes", []):
+        for f in fix.get("files", []):
+            wanted.setdefault(f["path"], f["original_sha256"])
+    if not wanted:
+        raise PatchError("journal records no files; nothing to restore")
+    found: dict[str, Path] = {}
+    for rel, want in sorted(wanted.items()):
+        target = resolve_install_path(install, rel)
+        backup = backup_root(install) / rel
+        if backup.is_file() and sha256_file(backup) == want:
+            found[rel] = backup
+            continue
+        if not backup.is_file() and pending:
+            continue
+        is_original = target.is_file() and sha256_file(target) == want
+        if not backup.is_file():
+            if not is_original:
+                raise PatchError(
+                    f"backup missing: {backup}; the install cannot be"
+                    " reverted automatically"
+                )
+            found[rel] = target
+        elif not (pending and is_original):
+            raise HashMismatch(
+                f"backup {backup} does not match the journaled original hash"
+            )
+    return found
+
+
 def restore_from_backup(
     install: Path, journal: dict, *, pending: bool = False
 ) -> list[str]:
     """Restore every journaled file from darkfix-backup/.
 
-    All backups are hash-verified against the journal before any
-    restore begins. Every file is put back atomically, and the backups
-    are deleted only once all of them are back, so a failure partway
+    All originals are verified (find_originals) before any restore
+    begins. Every file is put back atomically, and the backups are
+    deleted only once all of them are back, so a failure partway
     leaves everything a second --unapply needs. Returns the restored
     relative paths.
 
-    A missing backup is fine when the game file already matches its
-    original hash: an earlier --unapply got that far.
-
-    With pending=True (an interrupted apply: the journal was written
-    before the first file), entries without a backup are skipped
-    rather than refused: a file whose backup is absent was never
-    written, so it needs no restore. A damaged backup is dropped when
-    the game file is still the original (the copy was cut short before
-    the file was touched). Leftover staged <name>.darkfix-tmp files
-    from the interrupted write are removed.
+    With pending=True, files the interrupted apply never changed need
+    no restore; their damaged backups and leftover staged
+    <name>.darkfix-tmp files are removed.
     """
-    wanted: list[tuple[str, str]] = []
-    for fix in journal.get("fixes", []):
-        for f in fix.get("files", []):
-            wanted.append((f["path"], f["original_sha256"]))
-    if not wanted:
-        raise PatchError("journal records no files; nothing to restore")
-    # Composition (spec 5, 2026-10-07 amendment): several fixes may
-    # list the same file; restore each path once. Their recorded
-    # original hashes agree by construction (every record carries
-    # the same pristine source hash), so the first entry stands.
-    deduped: dict[str, str] = {}
-    for rel, want in wanted:
-        deduped.setdefault(rel, want)
-    wanted = sorted(deduped.items())
-    targets = {rel: resolve_install_path(install, rel) for rel, _ in wanted}
-
-    def is_original(rel: str, want: str) -> bool:
-        return targets[rel].is_file() and sha256_file(targets[rel]) == want
-
-    verified: list[str] = []
-    already: list[str] = []
-    for rel, want in wanted:
-        src = backup_root(install) / rel
-        if not src.is_file():
-            if pending:
-                continue
-            if is_original(rel, want):
-                already.append(rel)
-                continue
-            raise PatchError(
-                f"backup missing: {src}; the install cannot be reverted automatically"
-            )
-        if sha256_file(src) != want:
-            if pending and is_original(rel, want):
-                src.unlink()
-                continue
-            raise HashMismatch(
-                f"backup {src} does not match the journaled original hash"
-            )
-        verified.append(rel)
-    for rel in verified:
+    found = find_originals(install, journal, pending=pending)
+    for rel, original in found.items():
+        target = resolve_install_path(install, rel)
+        if original == target:
+            continue
         try:
-            copy_atomic(backup_root(install) / rel, targets[rel])
+            copy_atomic(original, target)
         except OSError as e:
             raise PatchError(
                 f"could not restore {rel}: {e}; every backup is still in"
                 f" {BACKUP_DIR}/, so fix the cause and run --unapply again"
             ) from None
-    for rel in verified:
-        (backup_root(install) / rel).unlink()
+    journaled = {f["path"] for x in journal["fixes"] for f in x.get("files", [])}
+    for rel in journaled:
+        (backup_root(install) / rel).unlink(missing_ok=True)
     if pending:
-        for rel, _ in wanted:
-            staged_path(targets[rel]).unlink(missing_ok=True)
+        for rel in journaled:
+            staged_path(resolve_install_path(install, rel)).unlink(missing_ok=True)
             staged_path(backup_root(install) / rel).unlink(missing_ok=True)
         staged_path(journal_path(install)).unlink(missing_ok=True)
     root = backup_root(install)
@@ -726,4 +786,4 @@ def restore_from_backup(
             os.rmdir(dirpath)
         except OSError:
             pass  # not empty; leave it
-    return sorted(verified + already)
+    return sorted(found)

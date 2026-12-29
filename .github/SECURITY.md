@@ -24,18 +24,40 @@ effort timing; this is a volunteer project.
 
 ## Verifying a player zip
 
-Every `darkfix-dsN-vX.Y.Z.zip` is built by `tools/build-release.sh`
-with fixed zip-entry timestamps, so the bytes are deterministic:
-rebuilding the same tag from a clean checkout is byte-identical.
-The release workflow quotes the zip's sha256 in the release
-notes. Verify your download against it:
+The release notes quote the sha256 of the zip. Compare your download
+with it:
 
 ```sh
-sha256sum darkfix-ds1-v0.1.0.zip
+sha256sum darkfix-dsN-vX.Y.Z.zip
 ```
 
 If the hash does not match the release notes, do not run
-`apply.py` from that zip.
+`apply.py` from that zip. This check works for every release that
+quotes a hash.
+
+You can also rebuild a zip from its tag and get the same bytes. Use
+Python 3.11 with the usual zlib, as the release workflow does:
+
+```sh
+git checkout darkfix-ds1-v0.2.0-beta.8
+tools/build-release.sh ds1
+```
+
+Some newer systems build Python with zlib-ng, which compresses
+differently: the zip then has another hash, but the files in it are the
+same.
+
+The rebuild matches from darkfix-ds1 0.2.0-beta.8 and darkfix-ds2 0.3.0
+on. It does not match older zips, which stay as published:
+
+- darkfix-ds1 0.1.1 to 0.2.0-beta.7 and darkfix-ds2 0.1.0 to 0.2.0 also
+  contain Python cache files (`.pyc`) from the build machine. A rebuild
+  leaves them out, so its hash differs. For darkfix-ds2 0.2.0 the
+  published zip is `c78e12cc8789c178ed67ebed50746bd2bbcaf9dba23aabd6aea43116eab5dae7`
+  and a rebuild is `748882a18b59bbe2aa5cb13d31984f221f36948f34c095d8075d4f7339916ce3`;
+  all other files in it are the same.
+- darkfix-ds1 0.1.0 is older than the build script and carries one later
+  fix to `apply.py`, so its tag does not rebuild it.
 
 ## What the applier promises
 

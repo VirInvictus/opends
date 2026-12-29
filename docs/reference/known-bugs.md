@@ -274,7 +274,9 @@ the game is unwinnable. Known trigger conditions and variants:
    Source: kibbitz 3.1. Surface: GPL dialog/flag order.
 4. **Rebel Mindhome quest state regresses**: NPCs re-ask the spider
    quest after completion. Source: kibbitz 3.21. Surface: GPL quest
-   flags.
+   flags. The cause is a router that never reads the "quest done" flag.
+   `fix.ds1.mindhome-reask` (darkfix-ds1 0.2.0-beta.9, off by default)
+   is written and waits for a check in the game (#18, site W2).
 5. **Linara/Jasmine spellbook event (Gedron) breaks** after visiting
    Linara first; the topic never becomes discussable again. Source:
    kibbitz 3.15/3.17. Surface: GPL dialog tree/flag order.
@@ -540,7 +542,8 @@ below are yuan-ti's `engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
    spiders are dead); Calvin's fix gates the award on
    `gflag[695] == 0` via a detour at GPL 204 @0x5C9. The re-ask half
    of that bug (the GPL-204 router at 0xb2/0xd2 never consulting
-   GF695) is still unimplemented by either project.
+   GF695) is our `fix.ds1.mindhome-reask`: the test at 0xb2 becomes
+   `gflag[683] or gflag[695]` (#21).
 8. **The Trustee in the slave pens can stop for good**
    (DISPROVEN 2026-12-28; the beta.3 repair `fix.ds1.trustee-rounds`
    was withdrawn in beta.8): the 2026-11-17 trace confirmed the

@@ -115,19 +115,16 @@ bookkeeping mean running twice does not double-apply).
 The authoritative skeleton and contract live in
 [`fix-format.md`](fix-format.md) (one canonical copy, so it
 cannot drift): a fix module declares `ID`, `TARGET`,
-`SOURCE_SHA256`, `EDITS` (fingerprint-checked, in-place byte
-edits), and an `apply(source_path, dest_path)` function the
-applier loads. `ds1-patch/fixes/001-deadtriggers.py` is a live
-example; the engine behind it is `darkfix.patcher`
-(`ds1-patch/scripts/darkfix/`: byte edits, GFF chunk
-replacement, backup, journal) and the umbrella applier
-`ds1-patch/scripts/apply.py` (verify, backup, apply,
-`--unapply`). GPL data fixes use `apply_gff_chunk` from the
-same module: extract via `gff-edit`, edit via `gpl-asm`'s
-verified `--patch` output, reinsert.
+`SOURCE_SHA256`, and its edits as `REPAIRS` (inside a GPL or MAS
+script) or `EDITS` (same-length edits by file offset). The applier
+reads these lists and never runs code of the fix.
+`ds1-patch/fixes/001-deadtriggers.py` is a live example; the engine
+behind it is `darkfix.patcher` (`ds1-patch/scripts/darkfix/`: byte
+edits, GFF chunk replacement, backup, journal) and the umbrella
+applier `ds1-patch/scripts/apply.py` (verify, backup, apply,
+`--reapply`, `--unapply`).
 
-Length-changing GPL repairs (detours) go through
-`apply_gpl_repairs` with `GplRepair` records instead: each repair
+GPL repairs may change the length (detours): each repair
 is addressed chunk-relative (`kind`, `chunk_id`, `offset`),
 carries the same fingerprint discipline (`expect` checked on the
 pristine chunk before any write), and a `replace` longer than
@@ -217,11 +214,12 @@ When the next minor version is ready:
 2. Add the release's entry at the top of
    [`../../patchnotes.md`](../../patchnotes.md).
 3. Build the distribution zip:
-   `tools/build-release.sh dsN <version>`. The script assembles
+   `tools/build-release.sh dsN`. The script assembles
    the flattened zip spec.md §4 defines (manifest.toml, VERSION,
    apply.py, darkfix/, fixes/, the player README), gates it
    through the fix-contract checks, a compile pass, and the
-   staged applier's `--selftest`, then writes
+   staged applier's `--selftest` (on copies of the real game files
+   when `.games/` and a built `gff-cat` are there), then writes
    `darkfix-dsN-v<version>.zip` (default output
    `scratch/releases/`, override with `--out`; rebuilding an
    unchanged tree is byte-identical).
@@ -232,7 +230,10 @@ When the next minor version is ready:
 5. Push. Create a GitHub release and attach the zip. From the
    next darkfix tag onward the `release zip` workflow does this
    automatically on the tag push (and on a manual dispatch with a
-   tag input, for a release that already exists).
+   tag input, for a release that already exists). A version with a
+   prerelease part, such as `0.2.0-beta.8`, becomes a GitHub
+   prerelease; if a release already exists and is marked the other way
+   round, the workflow stops and says how to correct it.
 
 ## 8. When stuck
 

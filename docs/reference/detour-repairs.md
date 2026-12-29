@@ -23,8 +23,9 @@ FIX-CANDIDATE (needs chunk growth):
   follow order after a zone transition.
 - 3.2(2) Alhena never appears: neutralize the GF123 early exit for
   the post-war case (if-depth rebalancing).
-- 3.2(4) Rebel Mindhome re-ask: +2-byte `gflag[695]` expression in
-  the GPL-204 router.
+- 3.2(4) Rebel Mindhome re-ask: a wider test with `gflag[695]` in
+  the GPL-204 router (shipped as a detour in 0.2.0-beta.9,
+  `fix.ds1.mindhome-reask`).
 
 Detour repairs lift exactly this constraint: a repair may inject
 arbitrary new GPL code appended after the script's own bytes, with

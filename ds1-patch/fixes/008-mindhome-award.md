@@ -6,9 +6,9 @@ steps 1-3 passed; the DOSBox QA packet is pending).
 **Bug** (our triage 3.2(4) bonus finding): the Rebel Mindhome's
 5000 XP for the spiders re-awards on every re-talk once the
 spiders are dead; nothing reads gflag[695], which the first
-award sets. (The re-ask half of the same triage row - the GPL-204
-router never consulting GF695 - is NOT fixed by this fix and
-stays queued.)
+award sets. (The re-ask half of the same triage row, the GPL-204
+router never consulting GF695, is its own fix:
+[`fix.ds1.mindhome-reask`](014-mindhome-reask.md).)
 
 **Cause and fix**: Calvin Rodo's fix gates the award (the
 `gnum[16] = 5000` store and its GPL 74 call) on

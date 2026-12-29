@@ -120,9 +120,10 @@ exe-patch.py .games/ds1/DSUN.EXE --patch fix.toml -o DSUN-fixed.exe
 16-bit assembly for replacement bytes:
 `exe-patch.py --asm "mov ax, 0x4b75"` (nasm, `bits 16`).
 
-GFF data: `gff-edit`'s write path (`gff-cat replace`) for whole
-chunks; the fix script wraps it
-(`darkfix.patcher.apply_gff_chunk`).
+GFF data: try the change on a copy with `gff-cat replace`. The fix
+script then lists the changed bytes as `REPAIRS`, and the applier
+replaces the chunk
+([`fix-format.md`](../reference/fix-format.md)).
 
 *Worked example (fix.ds1.deadtriggers):* all three tools in one
 pass. Extract each owning chunk (`gff-cat extract .games/ds1/GPLDATA.GFF GPL 195 -o gpl-195.bin`),
@@ -160,10 +161,10 @@ In `dsN-patch/`:
 
 - `fixes/<id>.md`: the writeup (symptom, root cause, the fix).
 - `fixes/<id>.py`: the fix script (`ID`, `TARGET`,
-  `SOURCE_SHA256`, `EDITS` or the chunk-level apply function).
-- `manifest.toml`: add the fix under `[[fixes]]` with its
-  default on/off state (on for clear bugs, off for
-  balance-affecting ones).
+  `SOURCE_SHA256`, and `REPAIRS` or `EDITS`).
+- `manifest.toml`: add the fix under `[[fixes]]` with a one-line
+  `summary` for players and its default on/off state (on for clear
+  bugs, off for balance-affecting ones).
 - The manifest's `[target.files]` must hash every file the fix
   touches.
 

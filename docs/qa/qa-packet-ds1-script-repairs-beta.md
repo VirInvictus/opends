@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.8)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.9)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,10 +27,10 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.8)
-   (the zip is the release; beta.8 carries every remaining beta fix
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.9)
+   (the zip is the release; beta.9 carries every remaining beta fix
    -- beta.3's Trustee fix and beta.4's slave-follow fix were
-   withdrawn there, see checks O-R/O-F. Do not test tracking on
+   withdrawn in beta.8, see checks O-R/O-F. Do not test tracking on
    beta.4 or older: its bytes were wrong),
    unzip it, and apply with the default set (001 + 002, enabled,
    previously shipped):
@@ -40,11 +40,11 @@ helps.
    ```
 
 5. **Enable the beta fixes you want to test** by name, repeating
-   `--enable` for each. If you already applied a set, run
-   `--unapply` first. Then verify:
+   `--enable` for each. If you already applied a set, or an older
+   beta, add `--reapply`. Then verify:
 
    ```
-   python3 apply.py /path/to/your-install-copy --enable fix.ds1.tracking
+   python3 apply.py /path/to/your-install-copy --reapply --enable fix.ds1.tracking
    python3 apply.py /path/to/your-install-copy --verify
    ```
 
@@ -115,7 +115,12 @@ Beta fixes (turn on with `--enable`):
   the insult names the race. Unpatched: generic greeting, the
   insult names nothing.
 
-Not in this beta: the re-ask half of the Mindhome bug.
+- **W2. Rebel Mindhome after peace (fix.ds1.mindhome-reask, beta.9)**:
+  bring the spider prince to the leader and make peace, without killing
+  the spiders. Leave the prince elsewhere, then talk to the leader
+  again. Pass: "Leave us in peace!". Unpatched: the quest starts over
+  ("Do you come in peace, or are you killers like the spiders?"). Also
+  check that a first visit, before any deal, still starts the quest.
 
 - **L. Legcrusher gone (fix.ds1.legcrusher-gone, beta.3)**: in
   the slave pens, kill Legcrusher (the half-giant monster

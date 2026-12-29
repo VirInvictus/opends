@@ -3,8 +3,8 @@ spiders re-awards on every re-talk once the spiders are dead
 (our triage 3.2(4) bonus finding); nothing reads gflag[695],
 which the first award sets. Calvin Rodo's fix gates the award
 (and its GPL 74 call) on gflag[695] == 0. The re-ask half of the
-bug (the GPL-204 router never consulting GF695) is NOT fixed
-here and remains queued. Beta: UNTESTED at runtime; disabled by
+bug (the GPL-204 router never consulting GF695) is its own fix,
+fix.ds1.mindhome-reask. Beta: UNTESTED at runtime; disabled by
 default. Source: CalvinRodo/yuan-ti GplRepairs.cs (MIT);
 docs/reports/gate-review-yuan-ti-2026-11-13.md.
 """

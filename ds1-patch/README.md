@@ -37,9 +37,12 @@ by default. Beta.8 withdraws two beta fixes after Arkana Mechanika's
 repaired a stall the original cannot hit (GPL 8's rounds switch ends
 in an `orelse` default covering states 1/5/negatives with corner
 (111,87)), and `fix.ds1.slave-follow` appended to a MAS 9 block that
-is unreachable dead code. Eight more fixes ship disabled pending the
+is unreachable dead code. Eight more fixes shipped disabled pending the
 runtime QA run; the withdrawn fixes' files stay in `fixes/` as
-corrected trace records. See [`../roadmap.md`](../roadmap.md) and `fixes/`
+corrected trace records. Beta.9 upgrades a patched game in one step
+(`--reapply`), describes each fix in `--status`, and adds
+`fix.ds1.mindhome-reask`, off by default like the other untested fixes.
+See [`../roadmap.md`](../roadmap.md) and `fixes/`
 for per-fix writeups.
 
 ## Layout
@@ -49,7 +52,7 @@ for per-fix writeups.
   by the applier).
 - `manifest.toml`: schema v1 (spec.md §4); target game, the
   canonical hashes of every file a fix touches, and the ordered
-  fix list with on/off state.
+  fix list with on/off state and a one-line summary each.
 - `fixes/`: one markdown writeup + one applier script per fix.
   Each fix has a stable identifier (`fix.ds1.<short-name>`).
 - `scripts/apply.py`: the umbrella applier.
@@ -103,17 +106,27 @@ the originals from the backups. To re-check a patched install:
 `--verify`; to see what is applied: `--status`.
 
 To choose fixes yourself, name them (repeat a flag for more than
-one; `--status` lists the ids). `--dry-run` runs every check and
-lists what would be patched without writing anything:
+one; `--status` lists them, with what each one does). `--dry-run` runs
+every check and lists what would be patched without writing anything:
 
 ```sh
 python3 apply.py "/path/to/Dark Sun" --enable fix.ds1.tracking --dry-run
 python3 apply.py "/path/to/Dark Sun" --disable fix.ds1.script-repairs
 ```
 
-To move to a newer release, or to a different set of fixes, run
-`--unapply` first and then apply again. The applier refuses to
-layer one release over another.
+To move to a newer release, or to a different set of fixes, add
+`--reapply`. From the new release's folder:
+
+```sh
+python3 apply.py "/path/to/Dark Sun" --reapply
+```
+
+It checks everything first, then puts the originals back and applies
+the new set. If a check fails, your game stays as it was. The new set is
+the release's default plus the `--enable` and `--disable` you give, so
+repeat the flags for fixes you had turned on; the output names any that
+drop out. Without `--reapply` the applier refuses to layer one set over
+another.
 
 Filename case does not matter: `gpldata.gff` copied from a CD works
 as well as `GPLDATA.GFF`. If a folder holds both spellings, the
@@ -150,11 +163,13 @@ Exercises the full apply/verify/unapply cycle in temp dirs: a
 synthetic byte edit, the refusal paths (tampered target, wrong
 site fingerprint, overlapping fixes, negative offsets, another
 release already applied), recovery from interrupted applies and
-restores, fix selection, filename case, a failing `gff-cat`, and,
+restores, fix selection, upgrades with `--reapply`, malformed or
+missing fix scripts, filename case, a failing `gff-cat`, and,
 when `.games/ds1/` is present, a no-op fix round-tripping a copy of
 the real `DSUN.EXE` plus the shipped fix set applied to copies of
 every file the manifest touches (the patched `GPLDATA.GFF` hash is
-pinned). Never touches the canonical install.
+pinned). `DARKFIX_GAMES_DIR` names another folder that holds `ds1/`.
+Never touches the canonical install.
 
 ## Authoring a new fix
 
@@ -164,14 +179,11 @@ and the cookbook skeleton
 Authoring-time full-install hash check: `--check-all` (uses
 `docs/source-hashes/ds1-gog-1.10.toml`; a distributed zip does not
 ship docs/, so players never need it).
-A fix script is a small Python module next to its writeup: it
-declares `ID`, `TARGET`, `SOURCE_SHA256`, `EDITS`, and
-`apply(source_path, dest_path)`. The canonical skeleton and
-contract live in
+A fix script is a small Python file next to its writeup. It declares
+`ID`, `TARGET`, `SOURCE_SHA256`, and its edits as `REPAIRS` (inside a
+GPL or MAS script, also longer than the original) or `EDITS` (same
+length, by file offset). The applier reads them and makes the edits. The
+contract and a skeleton are in
 [`../docs/reference/fix-format.md`](../docs/reference/fix-format.md);
 [`fixes/001-deadtriggers.py`](fixes/001-deadtriggers.py) is a live
-example.
-Then add the fix to `manifest.toml` under `[[fixes]]`.
-Byte edits are strictly in-place (same length); chunk-level GFF
-fixes go through `darkfix.patcher.apply_gff_chunk` (shells to
-`gff-cat replace`).
+example. Then add the fix to `manifest.toml` under `[[fixes]]`.

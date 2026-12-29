@@ -28,6 +28,7 @@ reference_manifest = "docs/source-hashes/ds1-gog-1.10.toml"
 [[fixes]]
 id = "fix.ds1.deadtriggers"
 path = "fixes/001-deadtriggers.py"
+summary = "Darkhold creatures fight back and can be looked at again."
 enabled = true
 
 # Enabled by default (2026-10-07): the spec 5 composition amendment
@@ -37,6 +38,7 @@ enabled = true
 [[fixes]]
 id = "fix.ds1.script-repairs"
 path = "fixes/002-script-repairs.py"
+summary = "Ends the Lava Rifts ranger loop; Linara talks again after the extract."
 enabled = true
 
 # ---- 0.2.0-beta.1 community fixes -----------------------------------
@@ -54,31 +56,37 @@ enabled = true
 [[fixes]]
 id = "fix.ds1.halfling-race"
 path = "fixes/003-halfling-race.py"
+summary = "Untested: the caravan halfling recognizes a halfling in the party."
 enabled = false
 
 [[fixes]]
 id = "fix.ds1.tracking"
 path = "fixes/004-tracking-chain.py"
+summary = "Untested: a ranger can succeed at tracking near the bodies (region 8)."
 enabled = false
 
 [[fixes]]
 id = "fix.ds1.grate-hack"
 path = "fixes/005-grate-hack.py"
+summary = "Untested: hacking the sewer grate in the slave pens opens it."
 enabled = false
 
 [[fixes]]
 id = "fix.ds1.serf-follow"
 path = "fixes/006-serf-follow.py"
+summary = "Untested: the Draj serf follows at any distance. Changes balance."
 enabled = false
 
 [[fixes]]
 id = "fix.ds1.messenger-trigger"
 path = "fixes/007-messenger-trigger.py"
+summary = "Untested: the messenger arrives without leaving the region (region 9)."
 enabled = false
 
 [[fixes]]
 id = "fix.ds1.mindhome-award"
 path = "fixes/008-mindhome-award.py"
+summary = "Untested: the Rebel Mindhome gives its 5000 XP only once."
 enabled = false
 
 # ---- 0.2.0-beta.3: the first source-authored detour fix -------------
@@ -92,6 +100,7 @@ enabled = false
 [[fixes]]
 id = "fix.ds1.legcrusher-gone"
 path = "fixes/009-legcrusher-gone.py"
+summary = "Untested: the slave pens stop expecting Legcrusher once he is gone."
 enabled = false
 
 # ---- 0.2.0-beta.8: two withdrawals ----------------------------------
@@ -108,6 +117,7 @@ enabled = false
 [[fixes]]
 id = "fix.ds1.alhena-campfire"
 path = "fixes/012-alhena-campfire.py"
+summary = "Untested: Alhena appears at the campfire after the final battle."
 enabled = false
 
 # ---- 0.2.0-beta.7: an option, not a repair --------------------------
@@ -116,4 +126,12 @@ enabled = false
 [[fixes]]
 id = "fix.ds1.stage-gate"
 path = "fixes/013-stage-gate.py"
+summary = "Option: no wait between the stages of the final battle."
+enabled = false
+
+# ---- 0.2.0-beta.9: the other half of the Mindhome bug ---------------
+[[fixes]]
+id = "fix.ds1.mindhome-reask"
+path = "fixes/014-mindhome-reask.py"
+summary = "Untested: the Rebel Mindhome stops restarting its quest after peace."
 enabled = false

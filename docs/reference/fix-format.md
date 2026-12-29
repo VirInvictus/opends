@@ -36,40 +36,61 @@ example: [`../../ds1-patch/fixes/001-deadtriggers.py`](../../ds1-patch/fixes/001
 ```python
 """fix.ds1.<short-id>: one-line summary"""
 
-from darkfix.patcher import apply_bytes, apply_gff_chunk
-
 ID = "fix.ds1.<short-id>"
-TARGET = "DSUN.EXE"              # or "GPLDATA.GFF", "RESOURCE.GFF", ...
+TARGET = "GPLDATA.GFF"           # or "DSUN.EXE", "RESOURCE.GFF", ...
 SOURCE_SHA256 = "<canonical install hash of TARGET>"
 
-EDITS = [
-    # binary fix: exact-length in-place byte replacement
-    {"offset": 0x1234, "expect": b"\x74\x0a", "replace": b"\x75\x0a"},
+# Edits inside one GPL or MAS script, addressed from its first byte.
+REPAIRS = [
+    {
+        "kind": "GPL",
+        "chunk_id": 68,
+        "offset": 0xAA,
+        "expect": "13134e",
+        "replace": "1300d1",
+    },
 ]
 
-def apply(source_path, dest_path):
-    apply_bytes(source_path, dest_path, EDITS)
+# And/or: same-length edits anywhere in the file, by file offset.
+EDITS = [
+    {"offset": 0x1234, "expect": "740a", "replace": "750a"},
+]
 ```
+
+The script is data. The applier (`apply.py`) reads the declarations,
+checks them, and makes the edits itself; it never calls a function of
+the script.
 
 Contract:
 
 - `ID` matches `fix.dsN.<short-id>` and the `[[fixes]]` entry in
   the package's `manifest.toml` (spec.md §4).
-- `SOURCE_SHA256` documents the canonical hash the fix targets;
-  the umbrella applier (`ds1-patch/scripts/apply.py`) verifies the
-  install against `manifest.toml`'s hashes before running any fix.
-  The per-edit fingerprints are the second, byte-level gate.
-- `EDITS` entries are `{"offset", "expect", "replace"}`: seek,
-  verify `expect` byte-for-byte (refuse on mismatch:
-  `FingerprintMismatch`), write `replace`. Lengths must be equal;
+- `SOURCE_SHA256` is the canonical hash of `TARGET`. The applier
+  compares it with the manifest and with the player's file before it
+  writes anything. The fingerprints of the single edits are the second,
+  byte-level gate.
+- At least one of `EDITS` and `REPAIRS` must be declared, each a list
+  of dicts. Byte values are hex strings or `bytes`.
+- `EDITS` entries are `{"offset", "expect", "replace"}`: the bytes at
+  `offset` must equal `expect`, and `replace` must have the same length.
   **EXE edits are in-place only**; an inserted byte shifts every
   later overlay payload into garbage.
-- GPL chunk fixes use `apply_gff_chunk` (chunk replacement,
-  in-place if the new bytes fit, append otherwise, per the
-  `gff-edit` writer policy).
-- The script is journal-gated: the applier's journal
-  (`darkfix-applied.json`) plus `AlreadyApplied` /
-  `NotApplied` bookkeeping make re-runs and `--unapply` exact.
+- `REPAIRS` entries are for `GPL` and `MAS` chunks. `replace` may be
+  longer than `expect`; the applier then puts the new code behind the
+  script and jumps to it, and `relocate` lists the jump targets to
+  adjust. See [`detour-repairs.md`](detour-repairs.md). A script whose
+  chunk may also be changed by another fix should use `REPAIRS`, not
+  file offsets. They need `gff-cat` at apply time.
+- Enabled fixes may share a file, but not bytes. `tools/build-release.sh`
+  runs the same checks (`check_package` in `apply.py`) on every fix,
+  disabled ones too.
+- A script may define `apply(source_path, dest_path)` for use on its
+  own, with the helpers `apply_bytes`, `apply_gpl_repairs` or
+  `apply_gff_chunk` from `darkfix.patcher`. Older fixes do. Nothing in
+  the package needs it.
+- The applier's journal (`darkfix-applied.json`) records what was
+  applied, with the hashes before and after. `--verify`, `--unapply`
+  and `--reapply` work from it, so a player never needs the old zip.
 - The `darkfix.patcher` exception taxonomy a fix author codes
   against: `PatchError`, `HashMismatch`, `FingerprintMismatch`,
   `AlreadyApplied`, `NotApplied` (plus `ManifestError` at the
@@ -78,6 +99,20 @@ Contract:
   the targeted GOG 1.10 base) gets the hash-mismatch refusal;
   that is the documented policy, not a bug
   ([`install-variants.md`](install-variants.md) section 7).
+
+## The manifest entry
+
+```toml
+[[fixes]]
+id = "fix.ds1.<short-id>"
+path = "fixes/NNN-<short-id>.py"
+summary = "What the player notices, in one line."
+enabled = true
+```
+
+`summary` is optional and shown by `apply.py --status`. Start it with
+"Untested:" until the fix has been seen working in the game. `enabled`
+defaults to true; spec.md §5 says which fixes ship off.
 
 ## The authoring TOML (`gpl-asm --patch`)
 
@@ -109,7 +144,6 @@ reason = "retarget the immediate after the label"
   described an applier that was never written; its *semantics*
   (fingerprint-gated in-place edits) are preserved exactly in the
   fix-script `EDITS` above. That section now points here.
-- [`patch-workflow.md`](patch-workflow.md) §4.2's skeleton is the
-  same contract; its older prose about routing GPL fixes through
+- [`patch-workflow.md`](patch-workflow.md) §4.2 points here; its older prose about routing GPL fixes through
   `gff-tool` (the dsun_music Java tool) is historical: GPL fixes
   use `gff-edit` + `gpl-asm`, per spec §7a.

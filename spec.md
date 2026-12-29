@@ -87,9 +87,9 @@ being authored against ad-hoc one-off code.
   (DOSBox-Staging, radare2/Ghidra, hash utilities) is
   available natively.
 
-The patch artifact is platform-agnostic: it's a zip of edited GFF
-chunks plus a binary diff for `DSUN.EXE`, plus a small applier
-script in Python or shell.
+The patch artifact is platform-agnostic: a zip with a Python applier
+and one small script per fix that lists the bytes to change (§4). It
+contains no game files.
 
 ## 3. Two patch surfaces
 
@@ -114,8 +114,8 @@ chunk, edit, replace.
 Each fix produces:
 
 - A short markdown writeup in `dsN-patch/fixes/<id>.md`.
-- A per-fix script (Python; see §7a) that takes the original GFF
-  and emits the patched GFF.
+- A per-fix script (Python; see §7a) that declares the edits; the
+  applier makes them (§4).
 - A test record: hash of the original chunk, hash of the patched
   chunk.
 
@@ -161,16 +161,18 @@ earlier sketches in `binary-patching.md` and here.)*
 A darkfix patch is a directory tree:
 
 ```
-darkfix-ds1-v0.1.0/            # the release zip, flattened
+darkfix-ds1-vX.Y.Z.zip         # the player zip, flattened
 ├── manifest.toml         # target hashes and the fix list
-├── apply.py              # the applier
+├── VERSION               # the patch version, read by the applier
+├── README.md             # how to install, choose fixes and undo
 ├── LICENSE               # the patch license (MIT, resolved below)
+├── apply.py              # the applier
 │                         #   (repo path: ds1-patch/scripts/apply.py)
 ├── darkfix/              # the engine the applier and fixes share
 │                         #   (repo path: ds1-patch/scripts/darkfix/)
 └── fixes/
     ├── 001-deadtriggers.md    # per-fix writeup: symptom, cause, fix
-    ├── 001-deadtriggers.py    # the fix script the applier runs
+    ├── 001-deadtriggers.py    # the edits, as data the applier reads
     └── ...
 ```
 
@@ -184,7 +186,8 @@ run `python3 apply.py <game folder>` from the unzipped root.
 - Required source hashes (rejects mismatched installs): every
   file at least one enabled fix touches, hashed on the canonical
   install
-- Ordered list of fixes with on/off state
+- Ordered list of fixes with on/off state and an optional one-line
+  summary for players
 - License and homepage; the patch version lives in the
   directory's `VERSION` file and is never duplicated in the
   manifest
@@ -199,7 +202,10 @@ run `python3 apply.py <game folder>` from the unzipped root.
 - Finds target files whatever their filename case, and refuses a
   folder holding two names that differ only by case.
 - Refuses an install patched by another release, or with another
-  fix set, until `--unapply` has run.
+  fix set, unless `--reapply` is given. That checks the new set
+  against the verified backups first, and only then restores the
+  originals and applies it; if any check fails, the install stays as
+  it was. An interrupted apply must be undone with `--unapply` first.
 - Writes a `darkfix-applied.json` next to the game files for
   later un-applying or upgrading. The journal is written as
   *pending* before the first write and completed after the last:
@@ -431,12 +437,14 @@ reference material.
 ## 10. Distribution
 
 Per-tool and per-patch releases under `github.com/VirInvictus/opends`.
-Each release is a single zip:
 
-- `darkfix-ds1-v0.1.0.zip` for DS1
-- `darkfix-ds2-v0.1.0.zip` for DS2
-
-User downloads, unzips, runs `python3 apply.py /path/to/game`.
+- **Patches**: each release has one player zip,
+  `darkfix-ds1-vX.Y.Z.zip` or `darkfix-ds2-vX.Y.Z.zip`. The user
+  downloads it, unzips it and runs `python3 apply.py /path/to/game`.
+  Versions with a prerelease part, such as `0.2.0-beta.8`, are published
+  as GitHub prereleases.
+- **Tools**: a release is a tag with its notes. Nothing is attached;
+  tools are built or run from the source tree.
 
 A future Flatpak helper can wrap this for Linux desktop users; not
 in v1 scope.

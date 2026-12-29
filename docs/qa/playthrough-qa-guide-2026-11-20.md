@@ -559,9 +559,10 @@ Gedron: deliver the extract, then:
 > **Pass:** the +5000 XP award appears exactly once. Unpatched: every
 > re-talk re-awards (the triage doc's bonus finding: sub 830 adds
 > GNUM16 += 5000 per re-talk once the spiders are dead). The re-ask
-> half of this bug (the router never consulting GF695) is in NO
-> shipped fix: NPCs re-asking the spider quest after completion is
-> expected on this run.
+> half of this bug (the router never consulting GF695) is fixed by
+> `fix.ds1.mindhome-reask` from 0.2.0-beta.9 on (packet site W2). On an
+> older beta, NPCs re-asking the spider quest after completion is
+> expected.
 > Placement note: kibbitz 3.21 covers the Mindhome together with the
 > Undermountain arc; run this check during the Undermountain visit.
 

@@ -35,4 +35,5 @@ reference_manifest = "docs/source-hashes/ds2-gog-1.10.toml"
 [[fixes]]
 id = "fix.ds2.deadtriggers"
 path = "fixes/001-deadtriggers.py"
+summary = "37 creatures and objects respond again when used, looked at or attacked."
 enabled = true

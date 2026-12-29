@@ -4,6 +4,48 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.9 (2026-12-29): Upgrade in one step
+
+- `--reapply` moves a patched game to this release, or to another set of
+  fixes, in one step:
+  `python3 apply.py "/path/to/Dark Sun" --reapply`. It works from every
+  older release. If any check fails, your game stays as it was (#154).
+- `--status` says in one line what each fix does (#154).
+- New, off by default and not yet tested in the game:
+  `fix.ds1.mindhome-reask`. After a peace deal with the spiders, the Rebel
+  Mindhome no longer starts its quest over. Turn it on with
+  `--enable fix.ds1.mindhome-reask` (#21).
+- `--verify` no longer crashes when a fix script is missing (#137).
+- For fix authors: a fix only declares its edits; the unused `apply`
+  function is optional (#118). The release build uses the applier's own
+  checks, also on disabled fixes, and tests against the real game files
+  when it can (#126, #137).
+
+The fixes from beta.8 patch exactly the same bytes as before.
+
+## darkfix-ds2 v0.3.0 (2026-12-29): Upgrade in one step
+
+- `--reapply` moves a patched game to this release in one step:
+  `python3 apply.py "/path/to/Dark Sun 2" --reapply`. It works from every
+  older release. If any check fails, your game stays as it was (#154).
+- `--status` says in one line what each fix does (#154).
+- `--verify` no longer crashes when a fix script is missing (#137).
+
+The patched game file is the same as with 0.2.0.
+
+## Patch release tooling and documentation (2026-12-29)
+
+- The release workflow publishes beta versions of darkfix as GitHub
+  prereleases, and stops when an existing release is marked the other way
+  round (#125).
+- The security guide says which zips can be rebuilt byte for byte:
+  darkfix-ds1 from 0.2.0-beta.8 and darkfix-ds2 from 0.3.0. Older zips
+  contain Python cache files or, for darkfix-ds1 0.1.0, a later fix, and
+  stay as published. A download can still be checked against the hash in
+  its release notes (#127).
+- The spec and the fix format page describe the zip and the fix scripts
+  as they are now (#117).
+
 ## verify-install v0.5.0 (2026-12-29): Check files before copying and undo repairs fully
 
 - `--repair` checks each file from the installer before it touches

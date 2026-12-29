@@ -51,8 +51,8 @@ Build descriptors must read from `VERSION`, not duplicate it:
   packaging tool reads `VERSION` (for example, hatchling's
   `version = { source = "regex", path = "VERSION" }` or
   equivalent), so the file remains the single source of truth.
-- **Patches**: `manifest.toml` reads from the patch directory's
-  `VERSION`.
+- **Patches**: `apply.py` reads the patch directory's `VERSION`
+  itself. `manifest.toml` does not carry the version.
 
 ## Semver rules (per item)
 

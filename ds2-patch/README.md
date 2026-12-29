@@ -12,7 +12,7 @@ game-breaking bugs that even SSI's 1.02 and 1.10 patches did not
 fully resolve. There has never been a public unofficial patch.
 This will be the first.
 
-Status: v0.2.0 ships `fix.ds2.deadtriggers`
+Status: v0.3.0 ships `fix.ds2.deadtriggers`
 (37 dead-trigger registrations repointed to their objects' working
 handlers; the 2 provably handlerless pickup rows are documented as
 left; see [`fixes/001-deadtriggers.md`](fixes/001-deadtriggers.md)).
@@ -42,7 +42,7 @@ stays self-contained, everything specific to a game comes from its
   Each fix has a stable identifier (`fix.ds2.<short-name>`).
 - `scripts/apply.py`: the umbrella applier.
 
-## Player install (forthcoming)
+## Player install
 
 The mechanics are identical to
 [`darkfix-ds1`](../ds1-patch/README.md); read its full
@@ -52,8 +52,9 @@ the release, run `py apply.py "C:\GOG Games\Dark Sun 2"` from
 the unzipped folder, and launch the game normally. The applier
 verifies your install hash, backs up touched files to
 `darkfix-backup/`, applies the enabled fixes, and journals;
-`--unapply` reverts, `--dry-run` previews, and `--enable` /
-`--disable` pick fixes for one run. GOG 1.10 is the only supported base by
+`--unapply` reverts, `--reapply` upgrades a patched game to this
+release in one step, `--dry-run` previews, `--status` says what each
+fix does, and `--enable` / `--disable` pick fixes for one run. GOG 1.10 is the only supported base by
 policy; a non-canonical install gets a hard refusal
 ([`../docs/reference/install-variants.md`](../docs/reference/install-variants.md)
 section 7).

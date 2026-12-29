@@ -38,10 +38,11 @@ implementation-language split.
 | [`exe-patch`](exe-patch/) | Python | 0.1.2 | Authors, verifies, and applies in-place byte patches to `DSUN.EXE`: `ovr:`/symbol addressing resolved against ovr-map, mandatory `bytes_old` fingerprints, and hard refusals for length changes, segment straddles, and padding sites. |
 
 
-`tools/` also carries one non-tool: `build-release.sh`, the
-maintainer script that assembles the darkfix player zips
-(`tools/build-release.sh ds1 0.1.0`; docs/reference/patch-workflow.md §7).
-It versions with the repo, not as a tool.
+`tools/` also carries two maintainer scripts that version with the repo,
+not as tools (docs/reference/patch-workflow.md §7): `build-release.sh`
+assembles a darkfix player zip (`tools/build-release.sh ds1`), and
+`publish-release.sh` attaches it to its GitHub release from the
+`release zip` workflow.
 
 ## Planned
 
