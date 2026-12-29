@@ -1,7 +1,7 @@
 # xmi2mid
 
 Convert Dark Sun XMI sequence payloads to standard MIDI files,
-branch-aware. Every GSEQ/LSEQ/PSEQ/CSEQ/FSEQ chunk payload (the XMI
+branch-aware. Every GSEQ/LSEQ/PSEQ/CSEQ/MSEQ/FSEQ chunk payload (the XMI
 dialect: FORM XDIR / CAT XMID / TIMB / RBRN / EVNT) becomes a
 format-0 SMF at 120 Hz plus a JSON sidecar carrying the
 adaptive-music data a plain MIDI cannot hold: the RBRN branch table,
@@ -16,9 +16,10 @@ patch lists.
 ## Usage
 
 ```sh
-# inputs are the *.xmi payloads audio-extract dumps
-python3 xmi2mid.py port-spike/generated/audio/RESOURCE/*.xmi --out midi-out
-python3 xmi2mid.py --selftest
+# from the repo root; inputs are the *.xmi files audio-extract writes
+python3 tools/audio-extract/audio-extract.py .games/ds1/RESOURCE.GFF --out audio-out/ds1
+python3 tools/xmi2mid/xmi2mid.py audio-out/ds1/RESOURCE/*.xmi --out midi-out
+python3 tools/xmi2mid/xmi2mid.py --selftest
 ```
 
 Output per input: `<stem>.mid` (the linear pass, note-ons resolved

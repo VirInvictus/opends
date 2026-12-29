@@ -18,7 +18,7 @@ Lead: **Paul West**. Discord: https://discord.gg/W942xHN72S.
 - URL: https://github.com/dsoageofheroes/libgff
 - Language: C, with optional Zig
 - License: MIT
-- Status: actively maintained as of May 2025
+- Status: dormant; last commit 2026-05-04, which is our pin
 
 The reference GFF reader. Full chunk-type catalog in
 `include/gff/gfftypes.h`. Provides:
@@ -29,10 +29,9 @@ The reference GFF reader. Full chunk-type catalog in
 - Bundled `xmi2mid` for XMI → standard MIDI conversion
 - Build via CMake, Zig, Make, or Premake5
 
-**darkfix strategy**: use `libgff`'s `gfftool` as a read-side reference
-and validation tool. We don't reimplement the reader for v1; we either
-shell out to `gfftool` or read just enough of the format to extract
-`GPL ` chunks for our disassembler.
+**How we use it**: as a reference for formats and opcodes. Our own
+reader and writer is [`gff-edit`](../../tools/gff-edit/); nothing calls
+`gfftool`.
 
 ### `soloscuro-archive`
 
@@ -350,7 +349,7 @@ encoding we re-encoded in 0.2.0-beta.5 (credited in
 - Language: Python (the loader) plus patched game resources
 - License: GPL-3.0 for the mod's own code and documentation (the
   game's own art is excluded)
-- Status: actively released as of 2026-11-23 (2.19.2)
+- Status: actively released; 2.21.6 on 2026-12-18
 - Workspace clone at `.darksun-obsidian-edition/` (read-only
   research; GPL-3.0)
 

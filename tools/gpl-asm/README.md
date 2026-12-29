@@ -45,9 +45,13 @@ reason = "example: retarget the immediate after the label"
 ```sh
 gpl-asm <input> [-o <output>]           # assemble text or JSON to bytecode
 gpl-asm <input> --validate-only         # check a listing, write nothing
+gpl-asm <input> --text                  # read it as a listing, whatever its name
 gpl-asm --patch fix.patch chunk.bin -o new.bin   # apply a patch script
 gpl-asm --patch fix.patch chunk.bin --dry-run    # validate without writing
 ```
+
+The input format follows the file extension: `.json` is JSON, anything
+else a text listing. `--json` and `--text` override that.
 
 `--dry-run` validates every edit in the patch script (fingerprint
 check, address resolution) and prints `dry-run: N edit(s) would
@@ -67,6 +71,16 @@ directive's position (nested includes supported, depth-limited).
 Paths are relative to the including file (since 0.10.3 also in the
 file given on the command line; before, that one used the current
 directory).
+
+`%define <name> <replacement>` replaces a name with a text in every
+later line. `%define <name>(<args>) <body>` defines a macro with
+arguments, called as `<name>(a, b)`. Both work in the operands:
+
+```
+%define YES 1i8
+%define FLAG(n) GF+[n]
+0000  16  gpl load variable       YES, FLAG(712)
+```
 
 `%search-tail <hex bytes>` gives the next `gpl search` line the bytes
 after its first parameter. Having no instruction after it is an error.
@@ -135,7 +149,9 @@ For each instruction, the encoder writes:
    - `Menu` (0x48): one expression + N x 3 entries + 0x4A
      terminator.
    - `SetRecord` (0x40): an access-complex body + one expression.
-   - `Search` (0x33): rejected (side bytes not in v0.1.0 IR).
+   - `Search` (0x33): the first expression, then the raw bytes after it
+     as `gpl-disasm` recorded them (`raw_tail` in JSON and listings, or
+     `%search-tail`). Without them it is an error.
    - `Custom`: rejected.
 
 Per `Expression` token:
@@ -159,8 +175,8 @@ Per `Expression` token:
 - `BinaryOp`: 1 byte `0xD1..=0xDF`.
 - `OpenParen` / `CloseParen`: `0xE2` / `0xE1`.
 - `RetVal`: `0x8C` marker + inner opcode byte + recursive params
-  encoded per the inner opcode's `ParamSpec` (Fixed only for
-  v0.1.0; Search-inner triggers `UnsupportedOpcode`).
+  encoded per the inner opcode's `ParamSpec` (`Fixed` and `Search`;
+  others give `UnsupportedOpcode`).
 - `ComplexAccess`: dispatch byte `(tag & 0x7F) | 0x80` + word
   `obj_name` BE + `depth` byte + `depth` element bytes.
 - `AccmError` / `ImmediWordUnimplemented` / `Unknown`: defensive

@@ -29,8 +29,8 @@ manifest.
 | `xxd`, `bvi`, `hexedit`   | Manual hex inspection                      |
 
 Most on Fedora via `sudo dnf install radare2 hexedit` (or pip /
-`uv tool` for the Python ones). DOSBox-Staging via Flatpak:
-`flatpak install flathub io.github.dosbox-staging`.
+`uv tool` for the Python ones). For DOSBox-Staging see
+[`build-environment.md`](build-environment.md) 3.
 
 ⚠ **`ghidra` is NOT in the Fedora repos** (verified against F44:
 `dnf list --available ghidra` finds nothing). This line used to
@@ -105,17 +105,10 @@ the fix script.
 
 ### 3.5. Distribute
 
-Two options:
-
-- **Hex-pair format** (the format, resolved 2026-09-06):
-  the TOML format above. Human-readable, easy to review in a
-  PR, easy to apply; per-edit fingerprints and composability
-  are load-bearing properties a whole-file diff cannot carry.
-- `bsdiff` was considered for larger fixes and is not adopted
-  (see `build-environment.md` 2). Darkfix edits are
-  bytes-to-hundreds of bytes; the size win never applies.
-
-We use the hex-pair format, period; and in-place only, always.
+As `EDITS` in the fix script (3.4), always in place. They are easy to
+review, each has its own fingerprint, and several fixes can share a
+file; a whole-file diff gives up all three. `bsdiff` was considered
+for larger fixes and is not adopted (see `build-environment.md` 2).
 
 ### 3.6. Verify
 

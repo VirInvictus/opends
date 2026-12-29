@@ -27,16 +27,17 @@ BioWare's by years and is structurally unrelated.
 ## Library
 
 ```rust
-use gff_edit::Gff;
+use gff_edit::{FourCC, Gff};
 
-let gff = Gff::open("path/to/RGN02.GFF")?;
+let gff = Gff::open("path/to/GPLDATA.GFF")?;
 for chunk in gff.chunks() {
     println!(
         "{} id={} offset={} len={}",
-        chunk.kind(), chunk.id(), chunk.location(), chunk.len()
+        chunk.kind, chunk.id, chunk.location, chunk.length
     );
 }
-let bytes = gff.read(b"GPL ", 7)?;  // get the bytes of GPL chunk id 7
+// The bytes of GPL chunk 7, or None if there is no such chunk.
+let bytes: Option<&[u8]> = gff.read(FourCC::from_str("GPL ")?, 7);
 ```
 
 To build a GFF from scratch (v0.5.0+, indexed-only):

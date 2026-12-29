@@ -30,9 +30,9 @@ In the GFF container (see [`file-formats.md`](file-formats.md)):
 | `GPLX` | GPL index file                            |
 
 Both DS1 and DS2 ship a single `GPLDATA.GFF` containing all of
-these: DS1's is 1.4 MB, DS2's is 2.2 MB. Region-specific scripts
-may also live inside the per-region `RGN*.GFF` files; that needs
-verification by chunk-counting once we have a reader running.
+these: DS1's is 1.4 MB, DS2's is 2.2 MB. The per-region
+`RGN*.GFF` files hold no scripts: `gff-cat list` over all 53 of them
+(33 in DS1, 20 in DS2) shows no `GPL ` or `MAS ` chunk.
 
 ## 2. Where GPL came from
 
@@ -356,12 +356,11 @@ read-only in practice. Patch authoring uses the assembler for
 in-place edits (`--patch`, fingerprint-checked, label-relative)
 and movable code where a fix needs bytes to land differently.
 
-What remains true from the original framing: a fix that must
-*insert or delete* bytes (changing chunk size, shifting
-offsets) is still out of reach for in-place patches; that case
-is the detour-repairs design note
-([`detour-repairs.md`](detour-repairs.md)), contract only, not
-implemented in-tree.
+A fix that must *insert* bytes cannot be an in-place patch. It
+ships as a detour: the new code goes behind the script and the
+old place jumps to it. The applier does this for `REPAIRS`, and
+`gpl-asm`'s `assemble_movable` (0.10.0) produces the code
+([`detour-repairs.md`](detour-repairs.md)).
 
 ## 8. Risks
 

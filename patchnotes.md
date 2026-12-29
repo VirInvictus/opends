@@ -4,6 +4,22 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Documentation (2026-12-29): Correct setup, QA and tool guides
+
+- The developer setup starts the games through the test harness, which
+  never writes to your install. The old commands pointed at missing files
+  and would have let the game change it (#124).
+- The QA guide and packet match darkfix-ds1 0.2.0-beta.9 and darkfix-ds2
+  0.3.0, with the commands to bring the test installs up to date (#132).
+- The `opends` walkthrough works from a fresh checkout (#128).
+- Corrected READMEs for image-extract, gpl-asm, gff-edit, xmi2mid,
+  audio-extract, save-inspect and dialog-extract: current features,
+  options that exist, and a library example that compiles (#150, #152).
+- Corrected `AGENTS.md`, the roadmap and five reference pages (#151). The
+  old tool inventory left the roadmap; its findings are linked from the
+  mines elevator phase and the campaign ledger (#129).
+- No em-dashes are left in these notes (#152).
+
 ## darkfix-ds1 v0.2.0-beta.9 (2026-12-29): Upgrade in one step
 
 - `--reapply` moves a patched game to this release, or to another set of
@@ -2313,7 +2329,7 @@ docs/reports/mining-release-post-2026-10-06.md.
 
 ## The first per-tool tags: ovr-map v0.3.0, save-inspect v0.9.5 (2026-09-04)
 
-- **`save-inspect` v0.9.5** — the DARKRUN SAVE semantic
+- **`save-inspect` v0.9.5**: the DARKRUN SAVE semantic
   differ. `scripts/save-semantic-diff.py` diffs two
   DARKRUN-shape GFFs, clusters the byte differences per SAVE
   chunk, and annotates each cluster from the new
@@ -2327,7 +2343,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   verified SAVE/5 + SAVE/6 layouts from ds1-party-edit and
   the README's one-save speculation rows).
 
-- **`ovr-map` v0.3.0** — the Phase 5.6.0 investigatory-tooling
+- **`ovr-map` v0.3.0**: the Phase 5.6.0 investigatory-tooling
   release. The curated **EXE symbol catalogue**
   (`syms/<game>.toml`: name, segment, offset, evidence,
   confidence, optional `dso_source`; curation rule in the
@@ -2604,7 +2620,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     `all_chunks_ok=True, file_bytes_equal=True`; list-items
     shows the new item at slot 5.
   - This makes DS1 the right test bed for `give-item`'s
-    real-DOSBox verification — Brandon's
+    real-DOSBox verification. Brandon's
     `~/.wine/.../Dark Sun 2/CHARSAVE.GFF` isn't connected to
     a working DS2 install (his DS2 playthrough used
     `repro.py --play` sessions instead).
@@ -2667,7 +2683,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   `give-item` (chunk-growth) path.
   - **`find-empty-slots <save>`**: scans every PC's inventory,
     reports slots with `quantity = 0`. Those are safe `edit-
-    item` swap targets — modifying them doesn't displace any
+    item` swap targets: modifying them doesn't displace any
     item the player is actually carrying. Brandon's DS2 played
     save: 87 empty slots across the 19 records, plenty for the
     bootstrap loop.
@@ -2741,7 +2757,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     (PC 0) HP 21 → 999, max-HP 21 → 999, STR/CON 17 → 18,
     verified via list-pcs that the values stuck.
   - **What still doesn't ship**: `give-item` (append a new
-    inventory slot) — needs RE of the `rdff_header.index` and
+    inventory slot): needs RE of the `rdff_header.index` and
     `item.next` chaining conventions; deferred to v0.9.2+.
     `edit-item` covers the bootstrap-catalogue use case
     without the chunk-growth complexity.
@@ -2839,7 +2855,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   editing) or delete after.
 
   Text annotations (`--annotate` entity-name overlays + region-
-  id labels) skipped from v0.7.0 — no in-tree Rust font
+  id labels) skipped from v0.7.0: no in-tree Rust font
   available without a new dep. Land in v0.7.1 once we pick
   between embedding a bitmap font const, a small font crate, or
   the SVG-sidecar route.
@@ -4442,7 +4458,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   CHARSAVE.GFFs. Full DS2 schema RE rolls to v0.4.0.
   - **DS2 combat partial decode**: v0.2.0 surfaced only the
     character name + raw hex. v0.3.0 decodes the DS1-shared
-    prefix (the first 24 bytes — HP, PSP, char_index, id,
+    prefix (the first 24 bytes: HP, PSP, char_index, id,
     ready/weapon/pack item indices, data_block,
     special_attack, special_defense) since hex inspection
     confirms those fields match DS1 byte-for-byte on the GOG
@@ -4509,7 +4525,7 @@ docs/reports/mining-release-post-2026-10-06.md.
 
 - **`tools/image-extract/` v0.2.0** adds PLAN frame support and
   fixes PLNR's cross-byte bit-chomp. Corpus coverage jumps from
-  67% (1,328 / 1,976 frames) to **99.95% (1,975 / 1,976)** —
+  67% (1,328 / 1,976 frames) to **99.95% (1,975 / 1,976)**;
   the lone non-decoded frame is a malformed chunk that fails
   header parsing.
   - **PLAN decoder**: bit-packed dictionary, no RLE.
@@ -4602,7 +4618,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     can_edit_opcode}`.
   - **Branch retargeting**: works on the seven branch opcodes
     (`gpl jump` 0x12, `gpl local sub` 0x13, `gpl ifcompare`
-    0x27 — param[1] only, `gpl if` 0x3E, `gpl else` 0x3F,
+    0x27 (param[1] only), `gpl if` 0x3E, `gpl else` 0x3F,
     `gpl while` 0x63, `gpl wend` 0x64). Targets `>=
     cutoff_offset` shift by `delta`; targets below are left
     alone. `gpl global sub` (0x14) intentionally not retargeted
@@ -4713,7 +4729,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     aligned chunks): `bytes -> disassemble -> render text ->
     parse -> encode` is byte-identical for **456 / 456**
     non-Search chunks. The 144 Search-containing chunks are
-    skipped — same reason as v0.1.0 had to skip them in JSON
+    skipped, for the same reason as v0.1.0 had to skip them in JSON
     mode before v0.1.1: their `raw_tail` side bytes aren't in
     the text format. v0.2.x adds a `; raw_tail=hex...` trailer
     annotation to close that gap.
@@ -4740,8 +4756,8 @@ docs/reports/mining-release-post-2026-10-06.md.
   - **New `gpl-disasm` fields** (both `#[serde(default,
     skip_serializing_if = "Option::is_none")]` so JSON for
     non-Search instructions is byte-identical to v0.4.4):
-    - `Instruction.raw_tail: Option<Vec<u8>>` — top-level Search.
-    - `Expression::RetVal::inner_raw_tail: Option<Vec<u8>>` —
+    - `Instruction.raw_tail: Option<Vec<u8>>`: top-level Search.
+    - `Expression::RetVal::inner_raw_tail: Option<Vec<u8>>`:
       Search nested inside `GPL_RETVAL` (143 of 144 cases).
     Captured by `read_instruction_params_with_depth` from the
     bytes consumed past the first expression. `params[1..]`
@@ -4751,8 +4767,8 @@ docs/reports/mining-release-post-2026-10-06.md.
   - **Encoder logic** in `gpl-asm`: when handling
     `ParamSpec::Search` (either top-level or via the `RetVal`
     branch's inner-Search case), write `opcode +
-    encode(params[0]) + raw_tail`. If `raw_tail` is None — i.e.
-    the JSON came from a pre-v0.4.5 disassembler — the encoder
+    encode(params[0]) + raw_tail`. If `raw_tail` is None (i.e.
+    the JSON came from a pre-v0.4.5 disassembler), the encoder
     errors with a clear "needs gpl-disasm v0.4.5+" message
     rather than silently emitting wrong bytes.
   - **Corpus test** in `tests/corpus_roundtrip.rs`: no more
@@ -5053,7 +5069,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   - **Corpus** (GOG 1.10):
     - DS1 GPLDATA: 250 chunks, 587 inter-chunk edges.
     - DS2 GPLDATA: 350 chunks, 797 inter-chunk edges.
-    - Combined: 1,384 edges — exactly the figure the v0.3.0
+    - Combined: 1,384 edges, exactly the figure the v0.3.0
       corpus soundness test has been reporting since the cross-
       chunk indexing landed.
   - **Most-called chunk in DS1**: GPL-74 with 169 inbound
@@ -5064,7 +5080,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     `global_cfg_annotates_edges_with_symbols`). gpl-disasm
     test count: 40 unit + 2 integration.
   - **DOT renderer**: self-loops (a chunk calling itself via
-    `global sub` — we observe a few of these, e.g. GPL-106 /
+    `global sub`; we observe a few of these, e.g. GPL-106 /
     GPL-107 in DS1) get a dashed-gray style to distinguish them
     from inter-chunk edges. Each chunk node carries inbound /
     outbound counts in its label.
@@ -5157,7 +5173,7 @@ docs/reports/mining-release-post-2026-10-06.md.
     `tools/dialog-extract/dialog-extract.py` as `build_dialog_tree`
     and `_walk_tree`. Tested via inline corpus validation
     (run-once script in the README's empirical-results notes;
-    no formal test framework — matches the other Python tools
+    no formal test framework; matches the other Python tools
     in this repo).
   - Roadmap Phase 4 dialog-extract v0.3.0 box ticked.
 
@@ -5799,7 +5815,7 @@ docs/reports/mining-release-post-2026-10-06.md.
   questions" renumbered to §14).
 - Initial project skeleton: README, spec, roadmap, docs, per-game
   patch folders (`ds1-patch/`, `ds2-patch/`), logo.
-- Project framed as **OpenDS — a community toolkit**: tools,
+- Project framed as **OpenDS, a community toolkit**: tools,
   patches, and documentation as three first-class deliverables.
   Patches ship as **darkfix-ds1** and **darkfix-ds2**. The full
   engine reimplementation remains the aspiration encoded in the

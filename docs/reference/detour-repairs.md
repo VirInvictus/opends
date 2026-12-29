@@ -177,11 +177,9 @@ independent construction, and the selftest's detour block covers
 the pure math (in-place, JUMP+fill site, relocated label, JUMP
 back, oversize and overlap refusals) plus the full
 extract/replace round trip on a synthetic GFF when `gff-cat` is
-available. The existing 001/002 fixes stay absolute-offset until
-a reviewed migration (their selftest hashes are the regression
-net); a detour fix must not share its target file with an
-absolute-offset fix until then (documented in
-`patch-workflow.md` §4.2). The `gpl-asm` movable assembly mode
+available. The 001 and 002 fixes moved to chunk-relative `REPAIRS` in
+darkfix-ds1 0.2.0-beta.2 with byte-identical output (issue #22), so all
+GPL fixes now share `GPLDATA.GFF`. The `gpl-asm` movable assembly mode
 landed 2026-11-17 (gpl-asm 0.10.0, issue #19):
 `assemble_movable(source, base)` parses a detour body authored
 against base 0 with every declared label rebased by `base`

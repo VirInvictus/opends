@@ -25,7 +25,7 @@ authoring fixes is plumbing, not archaeology.
 Each phase ships a deliverable that is useful on its own,
 independent of whether later phases happen.
 
-## Where we are (snapshot 2026-12-26)
+## Where we are (snapshot 2026-12-29)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
 The patch program is live: darkfix-ds1 0.2.0-beta.9 carries nine
@@ -73,8 +73,8 @@ one-line record per phase plus anything still open.
   CLI, write paths, `atlas`.
 - **Phase 5, `gpl-asm` + `opcode-fuzz`**: 600/600 byte-identical
   round-trip, structural edits, `--patch`, movable assembly
-  (0.10.x, the detour enabler). Open (backlog): macros;
-  opcode-fuzz semantics discovery (DOSBox calendar).
+  (0.10.x, the detour enabler), `%define` macros and `@include`.
+  Open (backlog): opcode-fuzz semantics discovery (DOSBox calendar).
 - **Phase 5.5, `ovr-map`**: overlay segment map for both
   binaries, 935/854 entry stubs, syms catalogues, Ghidra
   pipeline.
@@ -122,6 +122,14 @@ shipped the dead-trigger round).
       RE it and build the sibling tooling. Cookbook entry
       mirroring `edit-ds1-party.md` either way; darkfix-ds2
       authoring needs this fluency.
+- Evidence so far: the freeze candidates, the mines dossier and the
+  capture recipes in
+  [engine quirks 6](docs/reference/engine-quirks.md), the site row in
+  [known bugs](docs/reference/known-bugs.md) section 3a, and the
+  [elevator digs](docs/reports/elevator-digs-2026-11-02.md). An earlier
+  site report is in this file's git history (box 5.6.1); all of it goes
+  into `ds2-patch/fixes/fix.ds2.mines-elevator.md` when the fix is
+  written.
 - [ ] Reproduce in DOSBox via `tools/repro/`.
 - [ ] Locate the GPL function or DSUN.EXE routine controlling
       the elevator transition. New leverage since this phase
@@ -339,11 +347,8 @@ abandoned; nothing here is scheduled.
       CFG-distance ordering or symbolic trace instead of the
       current narrowing. Queued since v0.5.0; promote when an
       unresolved dialog actually misleads someone.
-- [ ] **`gpl-asm` parameterised macros and `@include`.**
-      Queued since v0.6.0. Promote when a darkfix script
-      gets repetitive enough to want them; the `--patch` TOML
-      mode may obsolete the need instead. Re-evaluate at
-      Phase 6.
+- [x] **`gpl-asm` parameterised macros and `@include`.**
+      SHIPPED in gpl-asm 0.7.0; include paths fixed in 0.10.3.
 - [ ] **`opcode-fuzz` first opcode-semantics discovery (JSON
       recipes).** The harness runs a swapped chunk through DOSBox
       and diffs `DARKRUN.GFF`; what remains is the loop that
@@ -384,77 +389,6 @@ abandoned; nothing here is scheduled.
       flags actually gate instead of living on the dev
       machine.)
 
-## Tooling inventory and gaps
-
-Checked on the dev host 2026-08-28; capabilities updated
-2026-09-05 (dispatch tables, OBJEX sprite pipeline, symbol
-catalogue). **Everything the docs cite is installed.** Nothing
-blocks any phase.
-
-| Tool | Status | Used by |
-|---|---|---|
-| Ghidra 12.1.2 | installed (`~/.local/share/ghidra_12.1.2_PUBLIC/`; `analyzeHeadless` not on `$PATH`, invoke by full path) | Phase 5.6; `ovr-map --ghidra` |
-| radare2 5.9.8 (incl. `radiff2`, `rabin2`, `rahash2`) | installed | Phase 5.6 official-patch diffing; `dsun-exe-re.md` §6 |
-| `ndisasm` / `nasm` | installed | `ovr-map --disasm`; patch byte authoring |
-| DOSBox-Staging 0.82.2 (as `dosbox`) | installed | `repro`, `opcode-fuzz` |
-| `ffmpeg` | installed | `repro` video capture; `region-render --gif` |
-| `innoextract` | installed | `verify-install --repair` |
-| `ydotool` | installed | `repro` keystroke automation |
-| `wine` | installed | Phase 6 applier testing |
-| `pwndbg` | installed; **not for this project** (gdb plugin for live Linux ELF; these binaries run under DOSBox) | nothing |
-
-Optional, only if a phase asks for it:
-
-- **DOSBox-X**: a second emulator with a deeper built-in
-  debugger (instruction tracing, more breakpoint/logging
-  surface than Staging's). `opcode-fuzz` and hard-to-catch
-  races are the plausible consumers. Staging's debugger plus
-  the `DARKRUN.GFF` diff loop has sufficed so far; install
-  when the first bug defeats both.
-- ~~**`keystone-engine` + `bsdiff4`** in the applier venv.~~
-  RESOLVED 2026-09-06, neither adopted: the applier is pure
-  stdlib (in-place offset-keyed edits need no diff library),
-  and assembly goes through system nasm (`tools/exe-patch
-  --asm`, round-tripped against ndisasm; pwntools cannot
-  assemble 16-bit x86 at all). `docs/reference/build-environment.md` §2
-  carries the full reasoning.
-
-Not needed, for the record: LE/LX Ghidra loaders (the DOS/4GW
-model was disproved, `dsun-exe-re.md` §1), decompilers beyond
-Ghidra (16-bit real-mode support elsewhere is worse), and any
-Windows-cross toolchain (patches are data + Python, not
-compiled code).
-
-2026-09-05 session findings promoted to the durable docs (one
-line each here; the evidence chains live at the targets):
-
-- Freeze-mechanism candidates and the complete mines dossier
-  (scheduler deadlock, dangling GF[647-652], the intra-region
-  floor system, the freeze window, the capture recipes):
-  `docs/reference/engine-quirks.md` section 6.
-- GF flags are GPL-layer-only; the EXE never reads individual
-  flags: `docs/reference/engine-quirks.md` section 7.
-- GPLI-1's real format (and the retracted dispatch-index
-  theory): `docs/reference/engine-quirks.md` section 8 and the
-  `docs/reference/file-formats.md` GPLI row.
-- DS1 has no region names; RDAT is config, not names:
-  `docs/reference/engine-quirks.md` section 9.
-- The DS2 GPL request dispatcher map, the DGROUP BSS layout,
-  and the scheduler's 0x100:0x2 character-output function:
-  `docs/reference/engine-quirks.md` sections 10-11 (the scheduler also
-  appears in section 6 as freeze candidate A).
-- DS2 overlay manager at file 0x404c4 and FBOV segnum =
-  exeinfo record count: already durable in
-  `docs/reference/dsun-exe-re.md` / `docs/reference/dsun-exe-survey.md`
-  (corrected 2026-09-05; the syms row fixed in ovr-map 0.3.1).
-
-The elevator site-report narrative from the pre-condensation 5.6.1
-box (git history of this file) is the Phase 7 site report's draft;
-it assembles into
-`ds2-patch/fixes/fix.ds2.mines-elevator.md` when Phase 7 opens,
-from this ledger, `docs/reference/engine-quirks.md` 6, and the census row.
-
-
 ## Campaign ledger (condensed 2026-11-17)
 
 The dated campaign narratives (2026-09-12 audit, 2026-09-14/15
@@ -473,6 +407,14 @@ lives.
   shipped (the FINAL-REPORT section was left uncommitted and is
   not retained); darkfix-ds2 0.1.0
   (first DS2 fix) and 7 tool releases in one day.
+- **Tooling inventory (2026-08-28, updated 2026-09-05)**: every tool the
+  docs name was installed; no phase waited for one. Setup now lives in
+  [build environment](docs/reference/build-environment.md) and
+  [RE tooling](docs/reference/re-tooling.md). DOSBox-X stays an option for
+  a bug that defeats Staging's debugger. The findings of 2026-09-05 are in
+  [engine quirks](docs/reference/engine-quirks.md) 6 to 11,
+  [file formats](docs/reference/file-formats.md) (GPLI) and
+  [the EXE guide](docs/reference/dsun-exe-re.md).
 - **Bestiary campaign (2026-09-16/17)**: complete world-data
   mining (bestiary/items/spells/inventories/world-dumps, 12
   anchor-gated docs), complete GPL VM spec, presentation stack,

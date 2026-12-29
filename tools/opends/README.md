@@ -20,23 +20,23 @@ You cloned the repo. You have a GOG install. You want to look
 at the game.
 
 ```sh
-# Build the workspace once.
+# Build the workspace once, and put the tools on this shell's PATH.
 cargo build --release
+export PATH="$PWD/target/release:$PATH"
 
-# What's installed? Versions, where each tool lives, what's
-# present / missing.
-./target/release/opends tools
+# Which tools does opends use? Versions, where each one lives, and
+# which are missing.
+opends tools
 
 # You have a file. Skip thinking about which tool reads it.
 opends inspect .games/ds1/RESOURCE.GFF       # → gff-cat info
 opends inspect .games/ds1/DARKRUN.GFF        # → save-inspect
-opends inspect .games/ds1/SAVE00.SAV         # → save-inspect
 opends inspect /path/to/sprite.png           # → PNG metadata + pack hint
 
 # Bulk operations.
-opends extract .games/ds1/RESOURCE.GFF       # → gff-cat extract --all
+opends extract .games/ds1/RESOURCE.GFF -o resource-out   # → gff-cat extract --all
 opends render .games/ds1/RGN02.GFF -o map.png
-opends find "Magnolia" .games/ds1/GPLDATA.GFF
+opends find "Magnolia" .games/ds2/GPLDATA.GFF
 ```
 
 ## Subcommand dispatch
@@ -56,10 +56,17 @@ Other subcommands are thin wrappers:
 | `opends render <gff> -o <png>`   | `region-render --output=<png> -- <gff>`        |
 | `opends find <pattern> <gff>`    | `dialog-extract.py` with a literal, case-sensitive query       |
 | `opends extract <gff> -o <dir>`  | `gff-cat extract --all --output=<dir> -- <gff>` |
-| `opends tools`                   | reads every `tools/*/VERSION` and prints     |
+| `opends tools`                   | the tools below, with version and location |
 
 A path that starts with `-` works after `--`, for example
 `opends inspect -- -odd-name.gff`.
+
+`opends tools` lists the tools that `opends` knows, not everything in
+the toolkit: `gff-cat`, `gpl-disasm`, `gpl-asm`, `gpl-text`,
+`image-extract`, `image-pack`, `region-render`, `save-inspect.py`,
+`dialog-extract.py`, `verify-install.py`, `repro.py` and
+`opcode-fuzz.py`. (`image-pack` is part of `image-extract` and shares its
+version.) [`tools/README.md`](../README.md) has the full list.
 
 ## Tool discovery
 
@@ -82,14 +89,10 @@ dispatcher passes the `gpl-disasm` selected by the order above to
 `dialog-extract.py`. The dispatcher reports a missing tool before
 starting the search.
 
-## What v0.1.0 does NOT ship
+## Limits
 
-- **Interactive / TUI mode**. v0.1.0 is plain CLI.
-- **Editor integration** (drop into a disassembler with the
-  right chunk pre-loaded). Modder UX experiment for v0.2.0.
-- **Magic detection beyond GFF / PNG / save-by-filename**.
-  Bitmap chunks inside a GFF still need
-  `opends inspect <gff>` followed by reading the chunk list;
-  there's no auto-render of an embedded sprite yet.
-- **Cross-GFF search** (`opends find` is single-GFF). A
-  whole-`.games/` sweep is a v0.2.0 candidate.
+- Plain command line; there is no interactive mode.
+- `inspect` recognizes GFF files, PNGs and saves (by file name). It does
+  not look inside a GFF; use `image-extract` for its pictures and
+  `gpl-disasm` for its scripts.
+- `find` searches one GFF at a time.

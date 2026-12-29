@@ -96,6 +96,14 @@ python3 dialog-extract.py /path/to/GPLDATA.GFF \
     --text-source /path/to/RESOURCE.GFF --grep '^Garn$'
 ```
 
+Other options:
+
+- `--quick-resolve` lists as possible writers of a string variable only
+  the same chunk and its direct callers.
+- `--speakers <file>` uses another speaker list than
+  `syms/speakers.toml`.
+- `--selftest` checks the tool itself; it needs no game files.
+
 `--grep <regex>` filters output to chunks whose strings match
 the pattern. Useful for finding chunks by NPC name or dialog
 snippet.

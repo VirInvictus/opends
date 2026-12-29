@@ -118,10 +118,11 @@ Running against the GOG 1.10 release:
 | Source | bitmap chunks | total frames | decoded |
 |--------|--------------:|-------------:|--------:|
 | DS1 GPLDATA.GFF | 112 PORT chunks | 112 | 112 (100%) |
-| DS1+DS2 combined corpus | 1,334 | 1,976 | 1,328 (67%) |
+| DS1+DS2 combined corpus | 1,334 | 1,976 | 1,975 (99.95%) |
 
-The 648 skipped frames are mostly `PLAN` and other variants not
-yet implemented; v0.2.0 will add support as the formats are RE'd.
+By format: 883 DS1 RLE, 855 PLNR and 237 PLAN frames. The one that does
+not decode is damaged in the shipped file: DS1 `RESOURCE.GFF` ICON 2041,
+frame 2, whose offset lies outside the chunk.
 
 ## Usage
 

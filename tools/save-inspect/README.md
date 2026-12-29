@@ -117,5 +117,5 @@ out to `gff-cat`. `CHARSAVE.GFF` only ever uses indexed chunks
 (no `GFFI` segmented cross-reference), so a small embedded parser
 is sufficient and avoids subprocess overhead. If we ever need to
 inspect a save type that uses segmented chunks, the embedded
-parser can be replaced with `gff-cat --json` calls or a Python
+parser can be replaced with `gff-cat info --json` and `gff-cat list --json` calls or a Python
 binding to the `gff-edit` Rust crate.

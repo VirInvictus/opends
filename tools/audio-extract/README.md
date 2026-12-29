@@ -13,11 +13,12 @@ durations, magic sniff per sequence).
 ## Usage
 
 ```sh
-python3 audio-extract.py .games/ds1/RESOURCE.GFF .games/ds1/CINE.GFF \
-    --out ../../port-spike/generated/audio
-python3 audio-extract.py .games/ds2/RESOURCE.GFF --out ../../port-spike/generated/audio
-python3 audio-extract.py --selftest             # synthetic container, no games needed
-python3 audio-extract.py --selftest-corpus      # measured DS1 invariants (skips if absent)
+# from the repo root
+python3 tools/audio-extract/audio-extract.py .games/ds1/RESOURCE.GFF .games/ds1/CINE.GFF \
+    --out audio-out/ds1
+python3 tools/audio-extract/audio-extract.py .games/ds2/RESOURCE.GFF --out audio-out/ds2
+python3 tools/audio-extract/audio-extract.py --selftest          # synthetic container, no games needed
+python3 tools/audio-extract/audio-extract.py --selftest-corpus   # measured DS1 invariants (skips if absent)
 ```
 
 Output layout under `--out`:

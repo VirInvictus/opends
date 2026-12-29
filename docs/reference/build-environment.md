@@ -64,16 +64,22 @@ them (see `.github/workflows/ci.yml`).
 
 ## 3. DOSBox-Staging
 
-Flatpak is the easiest path:
+`tools/repro/` and `tools/opcode-fuzz/` start the emulator as `dosbox`,
+so [DOSBox-Staging](https://www.dosbox-staging.org/) must be on your
+`PATH` under that name. On Fedora:
 
 ```sh
-flatpak install flathub io.github.dosbox_staging
+sudo dnf install dosbox-staging
+dosbox --version          # must say "dosbox-staging"
 ```
+
+The Flatpak (`io.github.dosbox_staging`) is fine for playing, but it does
+not provide a `dosbox` command, so the harness cannot use it.
 
 DOSBox-Staging is the modern fork of DOSBox; it has better
 sound, better debugging, and is where the community has been
-since ~2020. Original DOSBox 0.74-2 (which GOG bundles) also
-works but offers less.
+since ~2020. The original DOSBox 0.74-2 that GOG bundles is not enough
+for the harness.
 
 ## 4. Game files
 
@@ -145,8 +151,8 @@ undoes a repair. See the
 No special config required. The project follows the
 conventions in the repo's `AGENTS.md`:
 
-- Python files: `pyproject.toml`-driven if/when we add
-  formatting; stdlib only otherwise.
+- Python files: stdlib only, checked and formatted with the ruff
+  version that the root `ruff.toml` names (section 2).
 - Markdown: 80-char wrap, GFM.
 - TOML for manifests.
 - No emojis in source.
@@ -170,26 +176,25 @@ If all of the above pass, you're ready to start fixing bugs.
 
 ## 8. Running the games for repro
 
-```sh
-flatpak run io.github.dosbox_staging \
-    -conf .games/ds1/DOSBOX/dosbox_darksun_single.conf
-flatpak run io.github.dosbox_staging \
-    -conf .games/ds2/DOSBOX/dosbox_darksun_2_single.conf
-```
-
-(Confirm the .conf paths in `.games/{ds1,ds2}/DOSBOX/` after
-extraction; GOG ships the configurations there.)
-
-For debugging, use `--debug`:
+Always start the games through the harness. The engine writes into its
+own folder as soon as it boots (it empties `DARKRUN.GFF`), so the harness
+lays an overlay over the game folder and every write goes there. Do not
+point DOSBox at `.games/` directly.
 
 ```sh
-flatpak run io.github.dosbox_staging --debug \
-    -conf .games/ds2/DOSBOX/...
+python3 tools/repro/repro.py --list               # the fixtures
+python3 tools/repro/repro.py ds1-smoke            # boots DS1 for 30 s and checks it
+python3 tools/repro/repro.py ds2-smoke
+python3 tools/repro/repro.py ds1-smoke --play     # play it yourself
+python3 tools/repro/repro.py ds2-smoke --play --session main
 ```
 
-DOSBox's debugger lets you set breakpoints in DOS memory,
-which is invaluable when correlating r2 disassembly to live
-behavior.
+`--play` keeps your saves in a session outside the repo. The
+[harness README](../../tools/repro/README.md) covers sessions, scripted
+key presses, video and your own fixtures; the
+[capture guide](../cookbook/capture-sessions.md) covers save diffs and
+the DOSBox debugger, which needs a build of DOSBox-Staging with the
+debugger enabled.
 
 ## 9. Common gotchas
 

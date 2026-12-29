@@ -1,11 +1,15 @@
 # Playthrough + runtime-QA guide: darkfix run, 2026-11-20
 
 The full walkthrough for Brandon's QA playthrough: DS1 on darkfix-ds1
-0.2.0-beta.4 with all 12 fixes enabled (the run IS the issue-#18 runtime
-QA), then DS2 on darkfix-ds2 0.1.2 with the mines-elevator capture. The
-rig, versions, and environment live in the repo root
-[`QA_REPORT.md`](QA_REPORT.md) in this folder; this file owns the play
-plan itself.
+0.2.0-beta.9 with every fix enabled (the run IS the issue-#18 runtime
+QA), then DS2 on darkfix-ds2 0.3.0 with the mines-elevator capture. The
+rig is described in [`QA_REPORT.md`](QA_REPORT.md) beside this file; this
+file owns the play plan itself.
+
+**Before the first session, refresh the rig.** It was set up on
+2026-11-20 with darkfix-ds1 0.2.0-beta.4, whose tracking fix had wrong
+bytes, and darkfix-ds2 0.1.2. Section 0 has the commands.
+
 Sources: the repo's own data docs (chargen-flow, rules-tables, both spell
 catalogues, both item catalogues, container contents, known-bugs, the QA
 packet) plus gibberishh's completionist walkthroughs on sorcerers.net for
@@ -22,9 +26,8 @@ darksun ds1      # Shattered Lands, straight in
 darksun ds2      # Wake of the Ravager, straight in
 ```
 
-- Installs: `.testing_facility/ds1-patched/` (13 journal entries: noop +
-  12 real fixes) and `.testing_facility/ds2-patched/` (1 entry:
-  deadtriggers). Both applied 2026-11-20, both `apply.py --verify` OK.
+- Installs: `.testing_facility/ds1-patched/` (12 fixes) and
+  `.testing_facility/ds2-patched/` (1 fix), after the refresh below.
 - Saves: `.testing_facility/<game>-saves/` (the C: overlay). The install
   is mounted read-only under an overlay mount; DSUN.EXE can never touch
   it. Backup a save set by copying `Save*.sav` **plus `DARKRUN.GFF`**;
@@ -38,32 +41,44 @@ darksun ds2      # Wake of the Ravager, straight in
 - DS2's 40 CD tracks load from GOG's OGGs automatically (verified in the
   launch log); DS1 music rides the primary conf.
 
-**The enabled-fix inventory (the regression-vs-untested reference;
-corrected 2026-12-28: beta.8 withdrew `fix.ds1.trustee-rounds` and
-`fix.ds1.slave-follow` -- the Trustee stall is disproven and the
-slave fix's carrier block is dead code, see the QA packet's O-R and
-O-F).**
-The DS1 install carries 13 journal entries, in manifest order
-(beta.4; `fix.ds1.noop` was scaffolding and is gone from beta.6, so
-a refreshed install carries 12; beta.8 withdrew two, so a refresh on
-beta.8 or newer carries 10):
-`fix.ds1.noop`, `fix.ds1.deadtriggers`, `fix.ds1.script-repairs`,
+**The enabled-fix inventory (the regression-vs-untested reference).**
+DS1, in manifest order: two fixes that are on by default,
+`fix.ds1.deadtriggers` and `fix.ds1.script-repairs`; nine untested ones,
 `fix.ds1.halfling-race`, `fix.ds1.tracking`, `fix.ds1.grate-hack`,
 `fix.ds1.serf-follow`, `fix.ds1.messenger-trigger`,
 `fix.ds1.mindhome-award`, `fix.ds1.legcrusher-gone`,
-`fix.ds1.alhena-campfire`. DS2 carries exactly `fix.ds2.deadtriggers`.
+`fix.ds1.alhena-campfire`, `fix.ds1.mindhome-reask`; and one option,
+`fix.ds1.stage-gate`, which skips the wait between the stages of the
+final battle (check D6). DS2 has `fix.ds2.deadtriggers`.
+
+Refresh the rig from the two release zips, in the repo root. The untested fixes change
+script lengths, so `gff-cat` must be on the `PATH` or named:
+
+```sh
+unzip -d darkfix-ds1-v0.2.0-beta.9 darkfix-ds1-v0.2.0-beta.9.zip
+unzip -d darkfix-ds2-v0.3.0 darkfix-ds2-v0.3.0.zip
+export DARKFIX_GFF_CAT="$PWD/target/release/gff-cat"
+python3 darkfix-ds1-v0.2.0-beta.9/apply.py .testing_facility/ds1-patched --reapply \
+    --enable fix.ds1.halfling-race --enable fix.ds1.tracking \
+    --enable fix.ds1.grate-hack --enable fix.ds1.serf-follow \
+    --enable fix.ds1.messenger-trigger --enable fix.ds1.mindhome-award \
+    --enable fix.ds1.legcrusher-gone --enable fix.ds1.alhena-campfire \
+    --enable fix.ds1.mindhome-reask --enable fix.ds1.stage-gate
+python3 darkfix-ds2-v0.3.0/apply.py .testing_facility/ds2-patched --reapply
+```
+
 Cross-check before playing:
 
 ```sh
-jq -r '.fixes[].id' .testing_facility/ds1-patched/darkfix-applied.json
-rg -c 'enabled = true' .testing_facility/ds1-patch/manifest.toml   # expect 13
+jq -r '.version, .fixes[].id' .testing_facility/ds1-patched/darkfix-applied.json   # 12 ids
+python3 darkfix-ds1-v0.2.0-beta.9/apply.py .testing_facility/ds1-patched --verify
 ```
 
 Failure triage under this inventory: a checkpoint failing where its
 letter's fix is enabled is either a fix bug (report the site) or a
 genuine regression/new bug (report it); a failure at a site with no
 enabled fix behind it is the unpatched baseline behaving as documented.
-If the journal and this list ever disagree, the manifest and the guide
+If the journal and this list ever disagree, the install and the guide
 have drifted and must be reconciled before the run counts.
 
 ---
@@ -754,7 +769,7 @@ transitions (1.1 README item 10: transfer lockups).
     whistle (keep), three ore veins at 18.
 
 > ## 🔊 THE ELEVATOR CAPTURE (Card B route 1, cookbook/capture-sessions.md)
-> The headline bug is UNFIXED in 0.1.2. Regions 56/57/58; the shaft is
+> The headline bug is UNFIXED in 0.3.0. Regions 56/57/58; the shaft is
 > object 5807 (usetrigger 3753, 287 in MAS-57); the ride chain is
 > GPL-287; the ride service (ovr35 + 0x1d2e) does
 > `load_resource("PAL ", region)` inside the transition window, which
@@ -885,13 +900,13 @@ File issues at VirInvictus/opends titled `beta QA: <site letter(s)>
 <pass/fail>` with:
 
 ```
-site(s):       D1..D6, T, G, W, M, S, H, L, R, F, A2
+site(s):       D1..D6, T, G, W, W2, M, S, H, L, O-R, O-F, A2, P1, P2, P3
 result:        pass / fail per site
 game version:  GOG 1.10
-fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.4,
-               13 entries incl. noop); see
+fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.9,
+               12 entries); see
                .testing_facility/ds1-patched/darkfix-applied.json
-environment:   QA_REPORT.md at the repo root (Fedora 45,
+environment:   docs/qa/QA_REPORT.md (Fedora 45,
                dosbox-staging 0.82.2, SB IRQ 7 rig)
 what happened: one or two sentences per site; Ctrl+F5 screenshots
 ```
@@ -909,7 +924,7 @@ chargen-flow.md, rules-tables.md, spell-catalogue-ds1.md,
 spell-catalogue-ds2.md, item-catalogue-ds1.md,
 container-contents-ds1.md, container-contents-ds2.md,
 cookbook/capture-sessions.md, cookbook/edit-ds1-party.md,
-elevator-digs-2026-11-02.md, QA_REPORT.md (repo root).
+elevator-digs-2026-11-02.md, docs/qa/QA_REPORT.md.
 
 Community: gibberishh's completionist walkthroughs,
 classicgames.sorcerers.net/darksun1/ (01gameinfo, 07fields,

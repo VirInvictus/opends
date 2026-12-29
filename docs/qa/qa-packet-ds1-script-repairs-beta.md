@@ -189,7 +189,7 @@ Open an issue at
 titled `beta QA: <site letter(s)> <pass/fail>` with:
 
 ```
-site(s):      D1..D6, T, G, W, M, S, H, L, R, F, A2, P1, P2, P3
+site(s):      D1..D6, T, G, W, W2, M, S, H, L, O-R, O-F, A2, P1, P2, P3
 result:       pass / fail per site
 game version: GOG 1.10
 fixes enabled: (paste from --status)
