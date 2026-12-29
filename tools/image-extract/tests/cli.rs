@@ -114,4 +114,69 @@ fn bad_flag_combinations_stop_before_writing() {
         assert_eq!(ran.status.code(), Some(2), "{extra:?}");
         assert!(!out.exists(), "{extra:?} wrote something");
     }
+    let ran = extract(&["missing.gff", "--id", "1", "--frames-all"]);
+    assert_eq!(ran.status.code(), Some(2), "--frames-all needs -o: {ran:?}");
+}
+
+#[test]
+fn a_missing_ffmpeg_stops_before_writing() {
+    let dir = scratch("no-ffmpeg");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 2);
+    let out = dir.join("out");
+    let ran = Command::new(env!("CARGO_BIN_EXE_image-extract"))
+        .env("PATH", "")
+        .arg(&gff)
+        .args(["--id", "1", "--frames-all", "--gif", "-o"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("ffmpeg"));
+    assert!(!out.exists());
+}
+
+/// opends #142: the kind decides, not the order in the file.
+#[test]
+fn palette_kind_is_honoured() {
+    let dir = scratch("palette-kind");
+    let gff = dir.join("a.gff");
+    let mut builder = GffBuilder::new();
+    let chunk = encode_bitmap_rle_in(&frames(1), RowOrder::TopDown).unwrap();
+    builder.add_chunk(BMP, 1, chunk);
+    // Chunk types keep the order they are added in.
+    for (kind, id, shade) in [(b"CPAL", 1, 1), (b"CPAL", 2, 2), (b"PAL ", 1, 3)] {
+        builder.add_chunk(FourCC(*kind), id, vec![shade; 768]);
+    }
+    std::fs::write(&gff, builder.build().unwrap()).unwrap();
+    let out = dir.join("a.png");
+    let shade = |args: &[&str]| {
+        let _ = std::fs::remove_file(&out);
+        let base = [
+            gff.to_str().unwrap(),
+            "--id",
+            "1",
+            "-o",
+            out.to_str().unwrap(),
+        ];
+        if !extract(&[&base[..], args].concat()).status.success() {
+            assert!(!out.exists());
+            return None;
+        }
+        let decoder =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&out).unwrap()));
+        let reader = decoder.read_info().unwrap();
+        Some(reader.info().palette.as_ref().unwrap()[0] / 4)
+    };
+    assert_eq!(shade(&[]), Some(3));
+    assert_eq!(shade(&["--palette-kind", "CPAL"]), Some(1));
+    assert_eq!(shade(&["--palette", "1"]), Some(3));
+    assert_eq!(shade(&["--palette", "2"]), Some(2), "no PAL 2: CPAL 2");
+    assert_eq!(shade(&["--palette", "1", "--palette-kind", "PAL"]), Some(3));
+    assert_eq!(
+        shade(&["--palette", "1", "--palette-kind", "cpal"]),
+        Some(1)
+    );
+    assert_eq!(shade(&["--palette", "2", "--palette-kind", "PAL"]), None);
+    assert_eq!(shade(&["--palette", "1", "--palette-kind", "XXXX"]), None);
 }

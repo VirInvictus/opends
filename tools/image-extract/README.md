@@ -100,6 +100,9 @@ let chunk_bytes: Vec<u8> = encode_bitmap_rle(&[frame])?;
 
 ## Limitations
 
+- **Frames are limited to 16,777,216 pixels** (4096x4096). The games'
+  largest are 320x200; a larger one means a damaged file.
+
 - **Wide rows split into multiple spans.** Rows are split on
   code boundaries before a span would exceed either of the two
   one-byte span-header limits, 255 encoded payload bytes or 255
@@ -149,7 +152,9 @@ image-extract RESOURCE.GFF --kind ICON --id 100 \
 CLI defaults:
 
 - `--kind BMP` (FOURCC; pads `BMP` → `"BMP "`).
-- `--palette-kind PAL` (also pads). If `--palette` isn't given,
+- `--palette <id>` takes the `PAL ` chunk with that id, or the
+  `CPAL` chunk if there is no such `PAL `; with `--palette-kind`
+  (also pads) it takes only that kind. If `--palette` isn't given,
   picks the lowest-id `PAL ` chunk in the same GFF, falling back
   to the lowest-id `CPAL` chunk.
 - `--frame 0` (the first frame).
@@ -170,8 +175,9 @@ pixel-art colours stay exact). `--gif-fps` sets the frame rate
 (default 8, at least 1). The frame PNGs are kept; delete them if
 you only want the GIF. Before writing, `--frames-all` deletes that
 chunk's `<KIND>-<ID>-frame-<N>.png` files from an earlier run, so
-keep edited frames somewhere else. A missing `ffmpeg` is a clear error, not a silent
-skip. Needs at least 2 decodable frames. APNG output stays
+keep edited frames somewhere else. A missing `ffmpeg` is an error
+before anything is written. Needs at least 2 decodable frames; frames
+that cannot be decoded are left out of the GIF. APNG output stays
 deferred; ffmpeg's `-f apng` muxer is the obvious route if it is
 ever wanted.
 

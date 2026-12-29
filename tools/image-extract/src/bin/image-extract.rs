@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
-use image_extract::gif::{assemble_gif, remove_stale_frames};
+use image_extract::gif::{assemble_gif, find_ffmpeg, remove_stale_frames};
 use image_extract::{
     Bitmap, Frame, Palette, RowOrder, composite_horizontal_strip, is_bitmap_kind, write_png,
 };
@@ -26,14 +26,17 @@ struct Cli {
     #[arg(long)]
     id: Option<i32>,
     /// Frame number within the chunk (default 0 = first frame).
-    /// Ignored when `--frames all` or `--spritesheet` is set.
+    /// Ignored when `--frames-all` or `--spritesheet` is set.
     #[arg(long, default_value_t = 0)]
     frame: usize,
     /// Emit every frame instead of just `--frame N`. Single-chunk
-    /// mode: writes `<name>-frame-<N>.png` per frame to `-o
-    /// <dir>` (or alongside the source if `-o` is a directory).
-    /// Conflicts with `--spritesheet`.
-    #[arg(long = "frames-all", conflicts_with = "spritesheet")]
+    /// mode: writes `<name>-frame-<N>.png` per frame into `-o
+    /// <dir>`, which it requires. Conflicts with `--spritesheet`.
+    #[arg(
+        long = "frames-all",
+        requires = "output",
+        conflicts_with = "spritesheet"
+    )]
     frames_all: bool,
     /// With `--frames-all`: bundle the written frame PNGs into a
     /// single animated GIF (`<kind>-<id>.gif` inside the output
@@ -53,14 +56,17 @@ struct Cli {
     /// spritesheet). Conflicts with `--frames-all`.
     #[arg(long, conflicts_with = "frames_all")]
     spritesheet: bool,
-    /// Resource id of the palette chunk to apply. Defaults to the
+    /// Resource id of the palette chunk to apply: that `PAL ` chunk,
+    /// or the `CPAL` chunk if no `PAL ` has the id. Defaults to the
     /// lowest-id `PAL ` chunk in the same GFF, or the lowest-id
     /// `CPAL` chunk if no `PAL ` is present.
     #[arg(long)]
     palette: Option<i32>,
-    /// FOURCC of the palette chunk. Defaults to `PAL `.
-    #[arg(long, default_value = "PAL")]
-    palette_kind: String,
+    /// FOURCC of the palette chunk (`PAL` or `CPAL`). With
+    /// `--palette`, only this kind is used; without it, this kind is
+    /// tried before `CPAL`.
+    #[arg(long)]
+    palette_kind: Option<String>,
     /// Extract every `BMP `, `PORT`, and `ICON` chunk; write
     /// each frame as `<kind>-<id>-<frame>.png` under `<output>`.
     /// With `--spritesheet`, writes one `<kind>-<id>-spritesheet
@@ -79,7 +85,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let gff = Gff::open(&cli.file).with_context(|| format!("opening {}", cli.file.display()))?;
 
-    let palette = load_palette(&gff, &cli.palette_kind, cli.palette)?;
+    let palette = load_palette(&gff, cli.palette_kind.as_deref(), cli.palette)?;
 
     if cli.all {
         let out_dir = cli
@@ -209,6 +215,9 @@ fn main() -> Result<()> {
         let out_dir = cli
             .output
             .ok_or_else(|| anyhow!("--frames-all requires -o <dir>"))?;
+        if cli.gif && bmp.frame_count > 1 {
+            find_ffmpeg()?;
+        }
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
         let stem = format!("{}-{}", kind.filename_stem(), id);
@@ -304,8 +313,8 @@ fn decode_all_or_warn(bmp: &Bitmap<'_>, kind: FourCC, id: i32) -> (Vec<Frame>, u
     (frames, skipped)
 }
 
-fn load_palette(gff: &Gff, kind: &str, id: Option<i32>) -> Result<Palette> {
-    let primary = FourCC::parse_padded(kind)?;
+fn load_palette(gff: &Gff, kind: Option<&str>, id: Option<i32>) -> Result<Palette> {
+    let primary = FourCC::parse_padded(&kind.unwrap_or("PAL").to_ascii_uppercase())?;
     let cpal = FourCC::new(*b"CPAL");
     let candidates: Vec<&gff_edit::ChunkRef> = gff
         .chunks()
@@ -319,11 +328,14 @@ fn load_palette(gff: &Gff, kind: &str, id: Option<i32>) -> Result<Palette> {
         ));
     }
     let chosen = if let Some(want) = id {
-        candidates
-            .iter()
-            .find(|c| c.id == want)
+        let find = |kind| candidates.iter().find(|c| c.kind == kind && c.id == want);
+        find(primary)
+            .or_else(|| find(cpal).filter(|_| kind.is_none()))
             .copied()
-            .ok_or_else(|| anyhow!("palette chunk id={} not found", want))?
+            .ok_or_else(|| match kind {
+                Some(_) => anyhow!("no palette chunk '{primary}' id={want} in this GFF"),
+                None => anyhow!("no palette chunk '{primary}' or '{cpal}' id={want} in this GFF"),
+            })?
     } else {
         // Prefer 'PAL ' over 'CPAL'; within each kind, pick lowest id.
         let mut sorted = candidates.clone();

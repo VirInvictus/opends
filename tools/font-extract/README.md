@@ -55,7 +55,8 @@ font-pack font-out /path/to/RESOURCE.GFF --write  # replace the chunk
 `font-pack` refuses to write anything until the packed chunk
 matches expectations, and glyph edits must keep each glyph's width
 (as recorded in `manifest.json`) so the chunk stays the same size
-and lands in place. The header is never edited: it is carried over
+and lands in place. A `--write` that fails, for example on a full disk,
+leaves the GFF as it was. The header is never edited: it is carried over
 from the shipped chunk.
 
 ## Tests

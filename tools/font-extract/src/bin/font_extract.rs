@@ -45,24 +45,32 @@ fn main() -> Result<()> {
     let body = gff.read_chunk(chunk);
     let font = parse(body).context("parsing FONT chunk")?;
 
+    // Every input is read and drawn before the output folder exists, so
+    // a bad one leaves nothing behind (opends #148).
+    let rules = match &cli.rules {
+        Some(path) => {
+            let text =
+                fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+            Some(
+                translit::parse_rules(&text)
+                    .with_context(|| format!("parsing {}", path.display()))?,
+            )
+        }
+        None => None,
+    };
+    let preview = render_preview(&font, cli.scale)?;
+    let text = match &cli.render_text {
+        Some(text) => Some(render_text(&font, text, rules.as_deref(), cli.scale)?),
+        None => None,
+    };
+
     fs::create_dir_all(&cli.output)?;
     write_manifest(&cli.output, &font)?;
     write_glyph_pngs(&cli.output, &font)?;
-    write_preview(&cli.output.join("preview.png"), &font, cli.scale)?;
-    if let Some(text) = &cli.render_text {
-        let rules = match &cli.rules {
-            Some(path) => {
-                let text = fs::read_to_string(path)
-                    .with_context(|| format!("reading {}", path.display()))?;
-                Some(
-                    translit::parse_rules(&text)
-                        .with_context(|| format!("parsing {}", path.display()))?,
-                )
-            }
-            None => None,
-        };
-        let png = render_text(&font, text, rules.as_deref(), cli.scale)?;
-        write_gray_png(&cli.output.join("text.png"), &png.0, png.1, png.2)?;
+    for (name, image) in [("preview.png", Some(preview)), ("text.png", text)] {
+        if let Some((pixels, w, h)) = image {
+            write_gray_png(&cli.output.join(name), &pixels, w, h)?;
+        }
     }
 
     println!(
@@ -153,8 +161,9 @@ fn canvas(w: u64, h: u64, scale: u32) -> Result<(Vec<u8>, u32, u32)> {
     Ok((vec![255u8; (w * h) as usize], w as u32, h as u32))
 }
 
-/// A 16x16 grid of all glyphs, scaled, one-pixel gutters.
-fn write_preview(path: &Path, font: &FontResource, scale: u32) -> Result<()> {
+/// A 16x16 grid of all glyphs, scaled, one-pixel gutters. Returns
+/// (pixels, width, height).
+fn render_preview(font: &FontResource, scale: u32) -> Result<(Vec<u8>, u32, u32)> {
     let cell_w = font
         .glyphs
         .iter()
@@ -193,7 +202,7 @@ fn write_preview(path: &Path, font: &FontResource, scale: u32) -> Result<()> {
             }
         }
     }
-    write_gray_png(path, &image, w, h)
+    Ok((image, w, h))
 }
 
 /// Render TEXT left to right through the font, optionally mapping

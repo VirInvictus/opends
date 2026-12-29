@@ -56,3 +56,40 @@ fn carve_then_verify() {
     assert!(!ovr_carve(&["carve"], &[&plain]).status.success());
     assert!(!dir.join("PLAIN.ovrflat.exe").exists());
 }
+
+/// opends #140.
+#[test]
+fn a_leading_dash_is_a_path_and_two_maps_are_refused() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ovr-carve-dash");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("-DSUN.EXE"), fixture()).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ovr-carve"))
+            .env_remove("OVR_MAP_PY")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["carve", "-o", "out.exe", "--", "-DSUN.EXE"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run(&["verify", "--", "-DSUN.EXE", "out.exe"]);
+    assert!(out.status.success());
+
+    let both = ["--map", "m.json", "--ovr-map", "ovr-map.py"];
+    for command in [
+        &["carve", "x.exe", "-o", "no.exe"][..],
+        &["verify", "x.exe", "out.exe"],
+    ] {
+        let out = run(&[command, &both].concat());
+        assert_eq!(out.status.code(), Some(2), "{command:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used with"));
+    }
+    assert!(!dir.join("no.exe").exists());
+}

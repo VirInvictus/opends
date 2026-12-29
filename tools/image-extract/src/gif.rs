@@ -25,24 +25,41 @@ pub enum GifError {
     },
     #[error("creating a temporary folder in {dir}: {source}")]
     TempDir { dir: String, source: io::Error },
+    #[error("collecting the frames in {dir}: {source}")]
+    Frames { dir: String, source: io::Error },
+}
+
+/// The `<stem>-frame-<number>.png` files in `dir`, with their numbers.
+fn numbered_frames(dir: &Path, stem: &str) -> io::Result<Vec<(String, PathBuf)>> {
+    let prefix = format!("{stem}-frame-");
+    let mut frames = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let number = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".png"))
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if let Some(number) = number {
+            frames.push((number.to_string(), entry.path()));
+        }
+    }
+    Ok(frames)
 }
 
 /// Delete `<stem>-frame-<number>.png` files left by an earlier run, so
 /// a shorter animation does not pick up the old one's last frames.
 pub fn remove_stale_frames(dir: &Path, stem: &str) -> io::Result<()> {
-    let prefix = format!("{stem}-frame-");
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let is_frame = entry.file_name().to_str().is_some_and(|name| {
-            name.strip_prefix(&prefix)
-                .and_then(|rest| rest.strip_suffix(".png"))
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        });
-        if is_frame {
-            std::fs::remove_file(entry.path())?;
-        }
+    for (_, path) in numbered_frames(dir, stem)? {
+        std::fs::remove_file(path)?;
     }
     Ok(())
+}
+
+/// The `ffmpeg` that [`assemble_gif`] will run. Ask before writing any
+/// frames, so that a missing one leaves nothing behind.
+pub fn find_ffmpeg() -> Result<PathBuf, GifError> {
+    find_on_path("ffmpeg").ok_or(GifError::FfmpegMissing)
 }
 
 /// Bundle the `<stem>-frame-<N>.png` sequence in `frames_dir` into an
@@ -55,7 +72,7 @@ pub fn assemble_gif(
     output: &Path,
     fps: u32,
 ) -> Result<u64, GifError> {
-    let ffmpeg = find_on_path("ffmpeg").ok_or(GifError::FfmpegMissing)?;
+    let ffmpeg = find_ffmpeg()?;
     assemble_with(
         &ffmpeg,
         &std::env::temp_dir(),
@@ -81,7 +98,10 @@ fn assemble_with(
     // would otherwise complain that it does not match the sequence.
     let temp = PrivateDir::create(temp_root)?;
     let palette = temp.0.join("palette.png");
-    let pattern = frame_pattern(frames_dir, stem);
+    let pattern = sequence(&temp.0, frames_dir, stem).map_err(|source| GifError::Frames {
+        dir: frames_dir.display().to_string(),
+        source,
+    })?;
 
     let run = |pass, args: &[OsString]| {
         let out = Command::new(ffmpeg)
@@ -123,6 +143,24 @@ fn assemble_with(
         ],
     )?;
     Ok(std::fs::metadata(output).map(|m| m.len()).unwrap_or(0))
+}
+
+/// The pattern of a sequence without gaps. ffmpeg stops at the first
+/// missing number, so when a frame was skipped the others are copied to
+/// `temp` and numbered in a row (opends #142).
+fn sequence(temp: &Path, frames_dir: &Path, stem: &str) -> io::Result<OsString> {
+    let mut frames = numbered_frames(frames_dir, stem)?;
+    frames.sort_by(|(a, _), (b, _)| (a.len(), a).cmp(&(b.len(), b)));
+    if (0..)
+        .zip(&frames)
+        .all(|(i, (number, _))| *number == i.to_string())
+    {
+        return Ok(frame_pattern(frames_dir, stem));
+    }
+    for (i, (_, path)) in frames.iter().enumerate() {
+        std::fs::copy(path, temp.join(format!("f-frame-{i}.png")))?;
+    }
+    Ok(frame_pattern(temp, "f"))
 }
 
 /// The `%d` sequence pattern, with any `%` of the path's own escaped.
@@ -290,6 +328,33 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_is_closed_in_number_order() {
+        let dir = scratch("gap");
+        let temp = dir.join("tmp");
+        write_frames(&dir, "a", 12);
+        assert_eq!(
+            sequence(&temp, &dir, "a").unwrap(),
+            frame_pattern(&dir, "a")
+        );
+        assert!(is_empty(&temp));
+        std::fs::remove_file(dir.join("a-frame-1.png")).unwrap();
+        for i in [0, 2, 10, 11] {
+            std::fs::write(dir.join(format!("a-frame-{i}.png")), i.to_string()).unwrap();
+        }
+        assert_eq!(
+            sequence(&temp, &dir, "a").unwrap(),
+            frame_pattern(&temp, "f")
+        );
+        let read = |i: u32| std::fs::read(temp.join(format!("f-frame-{i}.png"))).unwrap();
+        assert_eq!(
+            [read(0), read(1), read(9), read(10)],
+            [&b"0"[..], b"2", b"10", b"11"]
+        );
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 11);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn relative_paths_cannot_look_like_options() {
         assert_eq!(plain_path(Path::new("-out.gif")), Path::new("./-out.gif"));
         assert_eq!(plain_path(Path::new("a:b.gif")), Path::new("./a:b.gif"));
@@ -312,13 +377,19 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         write_frames(&dir, "a%b", 3);
         let out = dir.join("a:b.gif");
-        let size = assemble_with(&ffmpeg, &root.join("tmp"), &dir, "a%b", &out, 8).unwrap();
-        let bytes = std::fs::read(&out).unwrap();
-        assert_eq!(size, bytes.len() as u64);
-        assert!(bytes.starts_with(b"GIF89a"));
-        // One graphic control extension per frame.
-        let frames = bytes.windows(3).filter(|w| w == b"\x21\xf9\x04").count();
-        assert_eq!(frames, 3);
+        let assemble = || {
+            let size = assemble_with(&ffmpeg, &root.join("tmp"), &dir, "a%b", &out, 8).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            assert_eq!(size, bytes.len() as u64);
+            assert!(bytes.starts_with(b"GIF89a"));
+            // One graphic control extension per frame.
+            bytes.windows(3).filter(|w| w == b"\x21\xf9\x04").count()
+        };
+        assert_eq!(assemble(), 3);
+        // A skipped frame does not end the GIF there.
+        write_frames(&dir, "a%b", 4);
+        std::fs::remove_file(dir.join("a%b-frame-1.png")).unwrap();
+        assert_eq!(assemble(), 3);
         assert!(is_empty(&root.join("tmp")));
         std::fs::remove_dir_all(root).unwrap();
     }

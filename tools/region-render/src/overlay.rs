@@ -6,7 +6,8 @@
 //! meanings are in docs/reference/exploration-flow.md §2 and §4.
 
 use crate::{
-    GMAP_KIND, REGION_PIXEL_HEIGHT, REGION_PIXEL_WIDTH, REGION_TILE_WIDTH, TILE_PIXEL_SIZE as TILE,
+    ETAB_KIND, GMAP_KIND, MAP_KIND, REGION_PIXEL_HEIGHT, REGION_PIXEL_WIDTH, REGION_TILE_WIDTH,
+    RMAP_KIND, TILE_PIXEL_SIZE as TILE,
 };
 use gff_edit::{FourCC, Gff};
 use gpl_disasm::{Expression, disassemble, literal_target};
@@ -73,10 +74,14 @@ pub struct TriggerScan {
 }
 
 /// The region number of a region file, which is also the number of its
-/// `MAS ` script.
+/// `MAS ` script. Taken from the map chunk that
+/// [`RegionMap`](crate::RegionMap) draws; `GMAP` and `ETAB` carry the
+/// same number and are asked only without one.
 pub fn region_number(region: &Gff) -> Option<i32> {
-    let of = |kind: FourCC| region.chunks().iter().find(|c| c.kind == kind);
-    of(GMAP_KIND).or_else(|| of(FourCC(*b"ETAB"))).map(|c| c.id)
+    [MAP_KIND, RMAP_KIND, GMAP_KIND, ETAB_KIND]
+        .into_iter()
+        .find_map(|kind| region.chunks().iter().find(|c| c.kind == kind))
+        .map(|c| c.id)
 }
 
 /// Collect the move and door triggers registered by `region`'s `MAS `

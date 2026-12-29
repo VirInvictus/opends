@@ -1690,11 +1690,71 @@ HANDLERS = {
 }
 
 
+GAME_KINDS = ("gflag", "gnum", "gbignum")  # what the game remembers
+# opcodes that write a variable -> which operand it is
+ASSIGNS = {0x16: 1, 0x03: 0, 0x06: 0} | dict.fromkeys(range(0x7A, 0x80), 0)
+
+
+def variables(node: object) -> set[tuple[str, int]]:
+    """Every variable inside an operand."""
+    if isinstance(node, dict):
+        found = {(node["var_kind"], node["id"])} if "var_kind" in node else set()
+        return found.union(*map(variables, node.values()))
+    return set().union(*map(variables, node)) if isinstance(node, list) else set()
+
+
 @dataclass
 class Script:
     """One GPL or MAS chunk: instructions in order, and by offset."""
 
     code: dict[int, dict]
+    # offsets of the tests that the game's flags and numbers decide
+    story: set[int] = field(init=False, default_factory=set)
+
+    def __post_init__(self) -> None:
+        reads: dict[int, set] = {}  # test -> the variables it looks at
+        ends: dict[int, int] = {}  # test -> the end of the code it guards
+        writes: list[tuple[int, tuple, set]] = []  # offset, variable, its sources
+        tested: set = set()
+        compared: list[set] = []
+        for at, ins in self.code.items():
+            op, params = ins["opcode"], ins["params"]
+            if op == 0x18:  # load accum, for the next `gpl if`
+                tested = variables(params)
+            elif op == 0x17:  # compare, for each `gpl ifcompare` up to
+                compared.append(variables(params))
+            elif op == 0x61 and compared:  # its cmpend
+                compared.pop()
+            elif op in (0x3E, 0x27):
+                reads[at] = tested | variables(params)
+                if op == 0x27 and compared:
+                    reads[at] = compared[-1] | variables(params)
+                to = literal(params[-1]) or 0
+                skip = self.code.get(to, ins)
+                past_else = skip["opcode"] == 0x3F and literal(skip["params"][0])
+                ends[at] = past_else or to
+            elif op in ASSIGNS and variable(params[ASSIGNS[op]]):
+                to = variable(params[ASSIGNS[op]])
+                writes.append((at, to, variables(params) - {to}))
+        # A script variable counts too once such a flag is copied into it
+        # or decides whether it is set.
+        decided: set = set()
+        grown = True
+        while grown:
+            self.story = {
+                at
+                for at, seen in reads.items()
+                if seen & decided or any(kind in GAME_KINDS for kind, _ in seen)
+            }
+            more = {
+                to
+                for at, to, sources in writes
+                if sources & decided
+                or any(kind in GAME_KINDS for kind, _ in sources)
+                or any(test < at < ends[test] for test in self.story)
+            }
+            grown = not more <= decided
+            decided |= more
 
     def after_else(self, offset: int) -> int:
         """A false test lands on the `gpl else`; its body starts behind it."""
@@ -1712,6 +1772,7 @@ class Exit:
     registered: str
     handler: str
     dests: tuple[tuple, ...]  # (region, x, y); None where not a fixed number
+    certain: frozenset  # the dests that no test on the way can prevent
 
 
 def read_scripts(disasm: Path, gpldata: Path) -> dict[str, Script]:
@@ -1749,21 +1810,25 @@ def is_party_move(ins: dict) -> bool:
 
 def walk_script(
     scripts: dict[str, Script], chunk: str, offset: int, tracked: set
-) -> tuple[set, set]:
+) -> tuple[set, set, set]:
     """Follow every path from `chunk`@`offset`, through calls and both
     sides of each test. Returns the party moves met, as (chunk, offset,
-    (region, x, y)), and the triggers registered on the way. Numbers
-    loaded into the `tracked` variables are carried along each path."""
+    (region, x, y)), the triggers registered on the way, and which of
+    those destinations and triggers no game flag or number can prevent.
+    Numbers loaded into the `tracked` variables are carried along each
+    path."""
     moves: set = set()
     triggers: set = set()
-    seen = set()
-    todo = [(chunk, offset, (), ())]
+    start = (chunk, offset, (), ())
+    after: dict[tuple, list[tuple]] = {}  # state -> the next ones, if any
+    met: dict[tuple, tuple] = {}  # state -> its destination or trigger
+    todo = [start]
     while todo:
         state = todo.pop()
-        if state in seen:
+        if state in after:
             continue
-        seen.add(state)
-        if len(seen) > 1_000_000:
+        after[state] = []
+        if len(after) > 1_000_000:
             raise ValueError(f"{chunk}@0x{offset:04X}: too many paths")
         name, at, calls, env = state
         script = scripts.get(name)
@@ -1773,7 +1838,8 @@ def walk_script(
         op, params, nxt = ins["opcode"], ins["params"], at + ins["length"]
         if op in (0x15, 0x19):  # local ret, global ret
             if calls:
-                todo.append((*calls[-1], calls[:-1], env))
+                after[state] = [(*calls[-1], calls[:-1], env)]
+                todo += after[state]
             continue
         if op == 0x31:  # exit gpl
             continue
@@ -1783,7 +1849,8 @@ def walk_script(
                 literal(params[0]),
             )
             if (name, nxt) not in calls:  # else: already inside this call
-                todo.append((*to, (*calls, (name, nxt)), env))
+                after[state] = [(*to, (*calls, (name, nxt)), env)]
+                todo += after[state]
                 continue
         targets = [nxt]
         if op in (0x12, 0x3F, 0x64):  # jump, else, wend
@@ -1800,21 +1867,48 @@ def walk_script(
             env = tuple(sorted(known.items()))
         elif is_party_move(ins):
             known = dict(env)
-            dest = (
+            dest = tuple(
                 literal(p) if variable(p) is None else known.get(variable(p))
                 for p in params[1:4]
             )
-            moves.add((name, at, tuple(dest)))
+            moves.add((name, at, dest))
+            met[state] = dest
         elif op in HANDLERS:
             triggers.add((name, at))
-        todo += [(name, t, calls, env) for t in targets if t is not None]
-    return moves, triggers
+            met[state] = (name, at)
+        after[state] = [(name, t, calls, env) for t in targets if t is not None]
+        todo += after[state]
+
+    before: dict[tuple, list[tuple]] = {}
+    for state, following in after.items():
+        for nxt in following:
+            before.setdefault(nxt, []).append(state)
+
+    def certain(thing: tuple) -> bool:
+        """Both sides of a story test have to lead to `thing`. At any other
+        branch, one does: the player can take it."""
+        todo = [state for state, what in met.items() if what == thing]
+        good = set(todo)
+        while todo:
+            for state in before.get(todo.pop(), ()):
+                need = all if state[1] in scripts[state[0]].story else any
+                if state not in good and need(to in good for to in after[state]):
+                    good.add(state)
+                    todo.append(state)
+        return start in good
+
+    return moves, triggers, {thing for thing in set(met.values()) if certain(thing)}
 
 
 def world_graph(scripts: dict[str, Script]) -> tuple[list[Exit], int, int]:
     """Every way out of each region: start at its MAS script and follow
     each trigger it registers, and each one those handlers register.
-    Also returns how many party moves exist and how many were reached."""
+    Also returns how many party moves exist and how many were reached.
+
+    A destination is certain if no flag or number of the game can keep
+    the MAS script from registering the trigger, or the handler from
+    going there. A trigger that only another handler registers needs
+    something to happen first, so its destinations are not certain."""
     party = {
         (name, ins["offset"]): ins
         for name, script in scripts.items()
@@ -1822,11 +1916,16 @@ def world_graph(scripts: dict[str, Script]) -> tuple[list[Exit], int, int]:
         if is_party_move(ins)
     }
     tracked = {variable(p) for i in party.values() for p in i["params"][1:4]} - {None}
-    walked: dict[tuple, tuple[set, set]] = {}
+    walked: dict[tuple, tuple[set, set, set]] = {}
     exits = []
     reached = set()
     for region in sorted(int(n[4:]) for n in scripts if n.startswith("MAS-")):
-        todo = [("on entry", (), f"MAS-{region}@0x0000", f"MAS-{region}", 0)]
+        entry = (f"MAS-{region}", 0)
+        walked[entry] = walk_script(scripts, *entry, tracked)
+        _, triggers, certain = walked[entry]
+        armed = {f"{name}@0x{at:04X}" for name, at in triggers & certain}
+        armed.add(f"MAS-{region}@0x0000")
+        todo = [("on entry", (), f"MAS-{region}@0x0000", *entry)]
         done = set()
         while todo:
             entry = todo.pop()
@@ -1836,13 +1935,14 @@ def world_graph(scripts: dict[str, Script]) -> tuple[list[Exit], int, int]:
             how, where, registered, chunk, offset = entry
             if (chunk, offset) not in walked:
                 walked[chunk, offset] = walk_script(scripts, chunk, offset, tracked)
-            moves, triggers = walked[chunk, offset]
+            moves, triggers, certain = walked[chunk, offset]
             reached |= {m[:2] for m in moves}
             dests = {m[2] for m in moves}
             if any(d[0] != region for d in dests):
                 handler = f"{chunk}@0x{offset:04X}"
                 order = tuple(sorted(dests, key=lambda d: [v or 0 for v in d]))
-                exits.append(Exit(region, how, where, registered, handler, order))
+                sure = frozenset(dests & certain if registered in armed else ())
+                exits.append(Exit(region, how, where, registered, handler, order, sure))
             for name, at in triggers:
                 ins = scripts[name].code[at]
                 label, slot = HANDLERS[ins["opcode"]]
@@ -1854,6 +1954,30 @@ def world_graph(scripts: dict[str, Script]) -> tuple[list[Exit], int, int]:
                 todo.append((label, place, f"{name}@0x{at:04X}", f"GPL-{file}", start))
     exits.sort(key=lambda e: (e.region, e.how != "walk", e.registered, e.handler))
     return exits, len(party), len(reached)
+
+
+def exits_json(exits: list[Exit]) -> str:
+    """The graph for other tools (atlas): one record per way out. A
+    destination is conditional if it can depend on the story."""
+    return json.dumps(
+        [
+            {
+                "region": e.region,
+                "how": e.how,
+                "where": e.where,
+                "side": exit_side(e.where) if e.how == "walk" else None,
+                "registered": e.registered,
+                "handler": e.handler,
+                "destinations": [
+                    {"region": r, "x": x, "y": y, "conditional": d not in e.certain}
+                    for d in e.dests
+                    for r, x, y in [d]
+                ],
+            }
+            for e in exits
+        ],
+        indent=1,
+    )
 
 
 def exit_side(box: tuple) -> str:
@@ -1995,14 +2119,66 @@ def graph_failures() -> list[tuple[str, bool, str]]:
             "MAS-2@0x0000",
             "GPL-80@0x0000",
             ((2, 9, 9), (7, 3, 4)),
+            frozenset({(2, 9, 9), (7, 3, 4)}),
         ),
-        Exit(2, "use", (-5,), "GPL-80@0x0005", "GPL-80@0x000B", ((6, 1, None),)),
+        Exit(
+            2,
+            "use",
+            (-5,),
+            "GPL-80@0x0005",
+            "GPL-80@0x000B",
+            ((6, 1, None),),
+            frozenset(),
+        ),
+    ]
+    # Region 4 walks out three ways: past a question to the player, past a
+    # script variable that a game flag decides, and by a trigger that is only
+    # registered past a test of that flag. MAS 99 always leads to region 4. The
+    # flag is tested once by `gpl if` and once by `gpl ifcompare`.
+    flag = [{"kind": "variable", "var_kind": "gflag", "id": 9}]
+    answer = [{"kind": "ret_val", "inner": {"params": [var(2)]}}]
+    way_out = {
+        "MAS-4": script(
+            (0x6A, num(1), num(2), num(3), num(4), num(0), num(70), num(0)),
+            (0x6A, num(5), num(2), num(3), num(4), num(4), num(70), num(0)),
+            (0x17, flag),
+            (0x27, num(1), num(5)),
+            (0x6A, num(9), num(2), num(3), num(4), num(0), num(70), num(0)),
+            (0x61,),
+            (0x31,),
+        ),
+        "MAS-99": script((0x5E, num(PARTY), num(4), num(1), num(1), num(0)), (0x31,)),
+        "GPL-70": script(
+            (0x18, answer),
+            (0x3E, num(3)),
+            (0x5E, num(PARTY), num(5), num(8), num(9), num(0)),
+            (0x31,),
+            (0x18, flag),
+            (0x3E, num(7)),
+            (0x16, num(1), var(1)),
+            (0x18, var(1)),
+            (0x3E, num(10)),
+            (0x5E, num(PARTY), num(6), num(8), num(9), num(0)),
+            (0x31,),
+        ),
+    }
+    told = [
+        (e["region"], e["how"], e["side"], e["registered"][-6:])
+        + tuple(tuple(d.values()) for d in e["destinations"])
+        for e in json.loads(exits_json(world_graph(way_out)[0]))
+    ]
+    want_told = [
+        (4, "walk", "W", "0x0000", (5, 8, 9, False)),
+        (4, "walk", "N", "0x0001", (6, 8, 9, True)),
+        (4, "walk", "N", "0x0004", (5, 8, 9, True)),
+        (99, "on entry", None, "0x0000", (4, 1, 1, False)),
     ]
     sides = [
         exit_side(b) for b in ((1, 90, 1, 3), (46, 1, 6, 1), (126, 80), (9, 95, 9, 1))
     ]
     return [
         ("world graph", exits == want and found == reached == 3, f"{exits}"),
+        ("conditional exits", told == want_told, f"{told}"),
         ("exit sides", sides == ["W", "N", "E", "S"], f"{sides}"),
     ]
 
@@ -2253,11 +2429,28 @@ def main(argv: list[str] | None = None) -> int:
         "--gpl-disasm",
         help="gpl-disasm binary (default: the newer workspace build, then PATH)",
     )
+    ap.add_argument(
+        "--exits",
+        type=Path,
+        metavar="GPLDATA.GFF",
+        help="print the scripted exits in this DS1 file as JSON, and nothing else",
+    )
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
 
     if args.selftest:
         return selftest()
+    if args.exits:
+        disasm = locate_gpl_disasm(args.gpl_disasm)
+        if disasm is None:
+            print("error: gpl-disasm not found; build it first", file=sys.stderr)
+            return 3
+        try:
+            print(exits_json(world_graph(read_scripts(disasm, args.exits))[0]))
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        return 0
 
     for game, marker in (("ds1", "SEGOBJEX.GFF"), ("ds2", "OBJEX.GFF")):
         needed = args.games / game / marker

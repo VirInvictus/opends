@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
-use image_extract::gif::{assemble_gif, remove_stale_frames};
+use image_extract::gif::{assemble_gif, find_ffmpeg, remove_stale_frames};
 use image_extract::{PALETTE_CHUNK_LEN, Palette};
 use region_render::{PaletteCycle, RegionMap, ds1_region_palette, inline_palette, overlay};
 
@@ -23,8 +24,10 @@ struct Cli {
     /// Explicit palette source from a GFF, formatted as
     /// `<path>:<KIND>:<id>` (e.g. `RESOURCE.GFF:PAL:1000`). KIND
     /// is 3 or 4 chars; 3-char forms are padded with trailing space.
-    /// Takes precedence over inline-palette discovery.
-    #[arg(long = "palette")]
+    /// Takes precedence over inline-palette discovery. At most one of
+    /// `--palette`, `--palette-preset` and `--palette-file` may be
+    /// given.
+    #[arg(long = "palette", group = "palette_source")]
     palette: Option<String>,
     /// Curated DS1 palette presets. Equivalent to `--palette
     /// <RESOURCE.GFF>:<kind>:<id>` with the matching values.
@@ -33,11 +36,10 @@ struct Cli {
     /// uniformly rusty-red Athasian look), `ds1-deep-red`
     /// (CPAL:300, darker variant). Resolves a sibling
     /// RESOURCE.GFF.
-    #[arg(long = "palette-preset", value_parser = ["ds1-pink", "ds1-rust", "ds1-deep-red"])]
+    #[arg(long = "palette-preset", group = "palette_source", value_parser = ["ds1-pink", "ds1-rust", "ds1-deep-red"])]
     palette_preset: Option<String>,
-    /// Explicit palette from a raw 768-byte PAL/CPAL file. Wins
-    /// over `--palette` if both are set.
-    #[arg(long = "palette-file")]
+    /// Explicit palette from a raw 768-byte PAL/CPAL file.
+    #[arg(long = "palette-file", group = "palette_source")]
     palette_file: Option<PathBuf>,
     /// GFF to read `WALL` chunks from for the wall layer. DS1
     /// stores walls in `GPLDATA.GFF` (664 chunks). DS2 has no
@@ -85,9 +87,9 @@ struct Cli {
     /// Animate the entity layer: decode every frame of each
     /// ETAB-referenced BMP and emit a numbered PNG sequence
     /// stepping through the cycles. `-o` becomes a directory;
-    /// each frame writes as `<output>/<output_stem>-frame-
-    /// <N>.png`. Single-frame rendering (the default) is
-    /// unchanged.
+    /// each frame writes as `<output>/<input_stem>-frame-<N>.png`,
+    /// named after the region GFF. Single-frame rendering (the
+    /// default) is unchanged.
     #[arg(long = "animate-entities", conflicts_with = "no_entities")]
     animate_entities: bool,
     /// Animate the VGA colour-cycle palette: emit the frame
@@ -125,8 +127,10 @@ struct Cli {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let gff = Gff::open(&cli.file).with_context(|| format!("opening {}", cli.file.display()))?;
+    let mut files = GffFiles::default();
+    let gff = files.open(&cli.file, "")?;
     let palette = resolve_palette(
+        &mut files,
         &gff,
         cli.file.as_path(),
         cli.palette.as_deref(),
@@ -138,20 +142,18 @@ fn main() -> Result<()> {
         .with_context(|| format!("building RegionMap from {}", cli.file.display()))?;
     if !cli.no_walls
         && let Some(walls_path) =
-            resolve_walls_gff_path(cli.walls_from.as_deref(), cli.file.as_path())
+            resolve_walls_gff_path(cli.walls_from.as_deref(), cli.file.as_path())?
     {
-        let walls_gff = Gff::open(&walls_path)
-            .with_context(|| format!("opening walls source {}", walls_path.display()))?;
+        let walls_gff = files.open(&walls_path, "walls source ")?;
         region
             .with_walls_from(&walls_gff)
             .with_context(|| format!("indexing WALL chunks from {}", walls_path.display()))?;
     }
     if !cli.no_entities
         && let Some(entities_path) =
-            resolve_entities_gff_path(cli.entities_from.as_deref(), cli.file.as_path())
+            resolve_entities_gff_path(cli.entities_from.as_deref(), cli.file.as_path())?
     {
-        let entities_gff = Gff::open(&entities_path)
-            .with_context(|| format!("opening entities source {}", entities_path.display()))?;
+        let entities_gff = files.open(&entities_path, "entities source ")?;
         if cli.animate_entities {
             region
                 .with_animated_entities_from(&entities_gff)
@@ -191,6 +193,9 @@ fn main() -> Result<()> {
         });
         if n_frames == 0 {
             return Err(anyhow!("--frame-count must be at least 1"));
+        }
+        if cli.gif {
+            find_ffmpeg()?;
         }
         // Working palette for the frame sequence: frame 0 is the
         // unrotated (boot) palette; each palette-cycled frame is
@@ -291,13 +296,9 @@ fn main() -> Result<()> {
             overlay::draw_gmap(&mut rgb, gmap);
         }
         if let Some(path) = cli.overlay_triggers.as_deref() {
-            let scripts = Gff::open(path).with_context(|| format!("opening {}", path.display()))?;
-            let number = overlay::region_number(&gff).ok_or_else(|| {
-                anyhow!(
-                    "--overlay-triggers: {} has no GMAP or ETAB chunk to take the region number from",
-                    cli.file.display()
-                )
-            })?;
+            let scripts = files.open(path, "")?;
+            let number = overlay::region_number(&gff)
+                .ok_or_else(|| anyhow!("{} has no map chunk", cli.file.display()))?;
             let scan = overlay::find_triggers(&scripts, number);
             overlay::draw_triggers(&mut rgb, &scan.triggers);
             print_triggers(number, &scan);
@@ -386,37 +387,82 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The GFFs read so far. `GPLDATA.GFF` can serve the palette, the walls
+/// and the triggers of one render, and is parsed once.
+#[derive(Default)]
+struct GffFiles(Vec<(PathBuf, Rc<Gff>)>);
+
+impl GffFiles {
+    /// `what` describes the file in an error, with a trailing space.
+    fn open(&mut self, path: &Path, what: &str) -> Result<Rc<Gff>> {
+        let context = || format!("opening {what}{}", path.display());
+        let real = path.canonicalize().with_context(context)?;
+        if let Some((_, gff)) = self.0.iter().find(|(known, _)| *known == real) {
+            return Ok(Rc::clone(gff));
+        }
+        let gff = Rc::new(Gff::open(path).with_context(context)?);
+        self.0.push((real, Rc::clone(&gff)));
+        Ok(gff)
+    }
+}
+
+/// The file called `name` in DOS next to the region GFF, in whatever
+/// case it has on disk. Two names that differ only by case are refused,
+/// as in `verify-install`: the game would see one of them.
+fn sibling(region_path: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let dir = region_path.parent().unwrap_or(Path::new(""));
+    let listed = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut found = Vec::new();
+    for entry in
+        std::fs::read_dir(listed).with_context(|| format!("listing {}", listed.display()))?
+    {
+        let entry = entry?.file_name();
+        if entry.eq_ignore_ascii_case(name) && dir.join(&entry).is_file() {
+            found.push(entry);
+        }
+    }
+    found.sort();
+    if found.len() > 1 {
+        let names: Vec<_> = found.iter().map(|n| n.to_string_lossy()).collect();
+        return Err(anyhow!(
+            "{} holds {}, which differ only by case; keep the one the game uses \
+             and move the other away",
+            listed.display(),
+            names.join(" and ")
+        ));
+    }
+    Ok(found.pop().map(|name| dir.join(name)))
+}
+
 /// Resolve a palette. Precedence:
-/// 1. `--palette-file <raw>` if set.
-/// 2. `--palette <gff>:<kind>:<id>` if set.
-/// 3. Inline `PAL ` / `CPAL` in the region GFF (DS2 case).
-/// 4. DS1: `PAL ` with the region's number in the sibling
+/// 1. `--palette-preset`, `--palette-file` or `--palette`; clap allows
+///    one of them.
+/// 2. Inline `PAL ` / `CPAL` in the region GFF (DS2 case).
+/// 3. DS1: `PAL ` with the region's number in the sibling
 ///    `GPLDATA.GFF`, as the game does (`docs/reference/dsun-exe-re.md` 3.3).
-/// 5. Sibling `RESOURCE.GFF`: `CPAL:200`, then `PAL :1000`. Neither
+/// 4. Sibling `RESOURCE.GFF`: `CPAL:200`, then `PAL :1000`. Neither
 ///    belongs to a region; for files without a palette of their own.
-/// 6. Error with a discoverability hint.
+/// 5. Error with a discoverability hint.
 fn resolve_palette(
+    files: &mut GffFiles,
     region_gff: &Gff,
     region_path: &Path,
     palette_spec: Option<&str>,
     palette_file: Option<&Path>,
     palette_preset: Option<&str>,
 ) -> Result<Palette> {
-    // 0. --palette-preset (curated DS1 sibling RESOURCE.GFF
-    //    lookups). Wins over --palette / --palette-file by
-    //    intent; modders reach for `--palette-preset ds1-rust`
-    //    as the obvious "make my DS1 region look right" knob.
-    //    A simultaneous explicit `--palette` is honoured below
-    //    only if the preset isn't set.
+    // 1. The explicit sources.
     if let Some(name) = palette_preset {
-        let mut sibling = region_path.to_path_buf();
-        sibling.set_file_name("RESOURCE.GFF");
-        if !sibling.is_file() {
-            return Err(anyhow!(
+        let resource = sibling(region_path, "RESOURCE.GFF")?.ok_or_else(|| {
+            anyhow!(
                 "--palette-preset {name} expects a sibling RESOURCE.GFF next to {}",
                 region_path.display()
-            ));
-        }
+            )
+        })?;
         let (kind, id) = match name {
             "ds1-pink" => (FourCC(*b"PAL "), 1000),
             "ds1-rust" => (FourCC(*b"CPAL"), 200),
@@ -425,14 +471,17 @@ fn resolve_palette(
                 return Err(anyhow!("unknown --palette-preset: {other:?}"));
             }
         };
-        let gff = Gff::open(&sibling)
-            .with_context(|| format!("opening preset source {}", sibling.display()))?;
-        let bytes = gff
-            .read(kind, id)
-            .ok_or_else(|| anyhow!("preset {name}: no {} {} in {}", kind, id, sibling.display()))?;
+        let gff = files.open(&resource, "preset source ")?;
+        let bytes = gff.read(kind, id).ok_or_else(|| {
+            anyhow!(
+                "preset {name}: no {} {} in {}",
+                kind,
+                id,
+                resource.display()
+            )
+        })?;
         return Palette::from_bytes(bytes).map_err(Into::into);
     }
-    // 1. --palette-file
     if let Some(p) = palette_file {
         let bytes =
             std::fs::read(p).with_context(|| format!("reading palette file {}", p.display()))?;
@@ -446,24 +495,20 @@ fn resolve_palette(
         }
         return Palette::from_bytes(&bytes).map_err(Into::into);
     }
-
-    // 2. --palette <gff>:<kind>:<id>
     if let Some(spec) = palette_spec {
-        return load_palette_spec(spec);
+        return load_palette_spec(files, spec);
     }
 
-    // 3. Inline.
+    // 2. Inline.
     if let Some(p) =
         inline_palette(region_gff).context("scanning region GFF for inline PAL/CPAL")?
     {
         return Ok(p);
     }
 
-    // 4. DS1: the sibling GPLDATA.GFF has one palette per region.
-    let gpldata = region_path.with_file_name("GPLDATA.GFF");
-    if gpldata.is_file() {
-        let scripts = Gff::open(&gpldata)
-            .with_context(|| format!("opening palette source {}", gpldata.display()))?;
+    // 3. DS1: the sibling GPLDATA.GFF has one palette per region.
+    if let Some(gpldata) = sibling(region_path, "GPLDATA.GFF")? {
+        let scripts = files.open(&gpldata, "palette source ")?;
         if let Some(p) = ds1_region_palette(region_gff, &scripts)
             .with_context(|| format!("reading the region palette in {}", gpldata.display()))?
         {
@@ -471,18 +516,15 @@ fn resolve_palette(
         }
     }
 
-    // 5. Last resort: sibling RESOURCE.GFF, CPAL:200 and then PAL :1000.
+    // 4. Last resort: sibling RESOURCE.GFF, CPAL:200 and then PAL :1000.
     //    Neither belongs to a region.
-    let mut sibling = region_path.to_path_buf();
-    sibling.set_file_name("RESOURCE.GFF");
-    if sibling.is_file() {
-        let resource_gff = Gff::open(&sibling)
-            .with_context(|| format!("opening fallback palette source {}", sibling.display()))?;
+    if let Some(resource) = sibling(region_path, "RESOURCE.GFF")? {
+        let resource_gff = files.open(&resource, "fallback palette source ")?;
         if let Some(bytes) = resource_gff.read(FourCC(*b"CPAL"), 200) {
             eprintln!(
                 "  palette: fallback to {}:CPAL:200 (no palette \
                  for this region in GPLDATA.GFF)",
-                sibling.display()
+                resource.display()
             );
             return Ok(Palette::from_bytes(bytes)?);
         }
@@ -490,7 +532,7 @@ fn resolve_palette(
             eprintln!(
                 "  palette: fallback to {}:PAL :1000 (CPAL:200 not present \
                  in this install)",
-                sibling.display()
+                resource.display()
             );
             return Ok(Palette::from_bytes(bytes)?);
         }
@@ -504,7 +546,7 @@ fn resolve_palette(
     ))
 }
 
-fn load_palette_spec(spec: &str) -> Result<Palette> {
+fn load_palette_spec(files: &mut GffFiles, spec: &str) -> Result<Palette> {
     let mut parts = spec.rsplitn(3, ':');
     let id_str = parts.next().ok_or_else(|| spec_error(spec))?;
     let kind_str = parts.next().ok_or_else(|| spec_error(spec))?;
@@ -514,8 +556,7 @@ fn load_palette_spec(spec: &str) -> Result<Palette> {
         .with_context(|| format!("parsing palette id in {spec:?}"))?;
     let kind = FourCC::parse_padded(kind_str)?;
     let path = PathBuf::from(path_str);
-    let gff =
-        Gff::open(&path).with_context(|| format!("opening palette GFF {}", path.display()))?;
+    let gff = files.open(&path, "palette GFF ")?;
     let bytes = gff
         .read(kind, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", kind, id, path.display()))?;
@@ -531,16 +572,11 @@ fn spec_error(spec: &str) -> anyhow::Error {
 /// 2. Sibling `GPLDATA.GFF` next to the region GFF (DS1
 ///    convention; 664 WALL chunks live there on GOG 1.10).
 /// 3. None (no walls drawn).
-fn resolve_walls_gff_path(explicit: Option<&Path>, region_path: &Path) -> Option<PathBuf> {
-    if let Some(p) = explicit {
-        return Some(p.to_path_buf());
+fn resolve_walls_gff_path(explicit: Option<&Path>, region_path: &Path) -> Result<Option<PathBuf>> {
+    match explicit {
+        Some(p) => Ok(Some(p.to_path_buf())),
+        None => sibling(region_path, "GPLDATA.GFF"),
     }
-    let mut sibling = region_path.to_path_buf();
-    sibling.set_file_name("GPLDATA.GFF");
-    if sibling.is_file() {
-        return Some(sibling);
-    }
-    None
 }
 
 /// Resolve where to read OJFF + BMP chunks from. Precedence:
@@ -548,18 +584,19 @@ fn resolve_walls_gff_path(explicit: Option<&Path>, region_path: &Path) -> Option
 /// 2. Sibling `SEGOBJEX.GFF` (DS1; 2,775 OJFF + 2,419 BMP).
 /// 3. Sibling `OBJEX.GFF` (DS2; 4,479 OJFF + 3,727 BMP).
 /// 4. None (no entities drawn).
-fn resolve_entities_gff_path(explicit: Option<&Path>, region_path: &Path) -> Option<PathBuf> {
+fn resolve_entities_gff_path(
+    explicit: Option<&Path>,
+    region_path: &Path,
+) -> Result<Option<PathBuf>> {
     if let Some(p) = explicit {
-        return Some(p.to_path_buf());
+        return Ok(Some(p.to_path_buf()));
     }
     for name in ["SEGOBJEX.GFF", "OBJEX.GFF"] {
-        let mut sibling = region_path.to_path_buf();
-        sibling.set_file_name(name);
-        if sibling.is_file() {
-            return Some(sibling);
+        if let Some(path) = sibling(region_path, name)? {
+            return Ok(Some(path));
         }
     }
-    None
+    Ok(None)
 }
 
 fn print_triggers(region: i32, scan: &overlay::TriggerScan) {
@@ -633,5 +670,24 @@ mod annotate {
         let mut writer = encoder.write_header()?;
         writer.write_image_data(pixels)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_parsed_once_however_it_is_named() {
+        let dir = std::env::temp_dir().join(format!("opends-render-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut builder = gff_edit::GffBuilder::new();
+        builder.add_chunk(FourCC(*b"RMAP"), 1, vec![0]);
+        std::fs::write(dir.join("a.gff"), builder.build().unwrap()).unwrap();
+        let mut files = GffFiles::default();
+        let first = files.open(&dir.join("a.gff"), "").unwrap();
+        let second = files.open(&dir.join("sub/../a.gff"), "").unwrap();
+        assert!(Rc::ptr_eq(&first, &second));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

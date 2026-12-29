@@ -465,8 +465,8 @@ pub fn fetch_map(exe: &Path, ovr_map_py: &Path) -> Result<OvrMap, MapError> {
     }
     let out = Command::new("python3")
         .arg(ovr_map_py)
+        .args(["--json", "--"])
         .arg(exe)
-        .arg("--json")
         .output()?;
     if !out.status.success() {
         return Err(MapError::OvrMapFailed {

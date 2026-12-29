@@ -4,6 +4,70 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## atlas v0.2.0 (2026-12-29): Link DS1 maps to their exits
+
+- The DS1 regions page lists the ways out of each region, with links to
+  the maps they lead to. They come from the scripts of the install on
+  show, through a new `extract-catalogue.py --exits`. An exit that a flag
+  or number of the game can block or redirect, or that exists only after
+  something else has happened, is marked as conditional. The idea of
+  linked maps comes from yuan-ti (#120).
+- File names are found in any case, so an install with `dsun.exe` and
+  `resource.gff` gets all its sections. Two files whose names differ only
+  by case are refused, with both names (#116).
+- A missing `--games-dir` gives an error message, not a crash, and paths
+  that start with a dash work (#158).
+- A rebuild deletes the maps of the earlier run, so none stay behind for
+  a region that is gone or fails (#158).
+
+## region-render v0.12.0 (2026-12-29): Refuse conflicting palettes and accept any filename case
+
+- `--palette`, `--palette-file` and `--palette-preset` cannot be combined
+  any more. One of them used to be ignored without a word (#139).
+- `GPLDATA.GFF`, `RESOURCE.GFF`, `SEGOBJEX.GFF` and `OBJEX.GFF` next to
+  the region file are found in any case. Two that differ only by case are
+  refused, with both names (#116).
+- `--overlay-triggers` takes the region number from the map that is
+  drawn, so a region file without `GMAP` and `ETAB` works (#139).
+- `--gif` checks for `ffmpeg` before it draws or writes a frame (#148).
+- A GFF that serves several layers is read once (#156).
+- Library: remove the unused `RegionError::MissingPalette` (#157).
+- The maps of both games are unchanged.
+
+## image-extract v0.7.0 (2026-12-29): Refuse oversized frames and honour the palette kind
+
+- A frame of more than 16,777,216 pixels is refused. A damaged file of a
+  few bytes could ask for 4 GiB of memory. The largest frames in the
+  games are 320x200 (#142).
+- `--palette 1 --palette-kind PAL` uses `PAL 1` or fails. It used to take
+  `CPAL 1` if that came first in the file. Without `--palette-kind`,
+  `PAL` is tried before `CPAL` (#142).
+- `--frames-all --gif` keeps the frames after one that cannot be decoded;
+  the GIF used to end there (#142).
+- `--frames-all` without `-o`, and `--gif` without `ffmpeg`, stop before
+  anything is written (#148).
+- Library: `encode_bitmap_rle_in` returns an error for a frame whose
+  pixel count is wrong, where it crashed, and for more than 65,535 frames
+  (#142). New `MAX_FRAME_PIXELS` and `gif::find_ffmpeg`. Remove the
+  unused `Bitmap::decode_all_frames` and `ImageError::PlnrSplitBits`
+  (#157).
+- The images from both games are unchanged.
+
+## font-extract v0.1.2 (2026-12-29): Keep the original file when a write fails
+
+- `font-pack --write` writes a temporary file and renames it. A write
+  that failed part way used to destroy the GFF (#134).
+- `font-pack` checks the glyph height in `manifest.json` (#134).
+- `font-extract` reads `--rules` and checks `--scale` before it creates
+  the output folder (#148).
+
+## ovr-carve v0.1.3 (2026-12-29): Accept paths that start with a dash
+
+- An executable whose name starts with a dash is passed on to `ovr-map`
+  as a file, not as an option (#140).
+- `--map` and `--ovr-map` cannot be combined; the second was ignored
+  (#140).
+
 ## dialog-extract v0.7.3 (2026-12-29): Follow calls from master scripts
 
 - A `gpl global sub` in a `MAS` script enters a `GPL` script. Such calls

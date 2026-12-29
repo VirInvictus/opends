@@ -64,8 +64,17 @@ pub enum ImageError {
     FrameOutOfBounds { offset: usize },
     #[error("frame {frame} type '{kind}' is not yet supported")]
     UnsupportedFrameType { frame: usize, kind: String },
-    #[error("PLNR bit slice spans byte boundary; libgff doesn't implement this either")]
-    PlnrSplitBits,
+    #[error("a {width}x{height} frame is over the limit of {MAX_FRAME_PIXELS} pixels")]
+    FrameTooLarge { width: u16, height: u16 },
+    #[error("frame {frame} is {width}x{height} but has {indices} palette indices")]
+    FrameSizeMismatch {
+        frame: usize,
+        width: u16,
+        height: u16,
+        indices: usize,
+    },
+    #[error("{0} frames; a bitmap chunk holds at most 65535")]
+    TooManyFrames(usize),
     #[error("ds1 RLE decode error at row offset {row_offset}")]
     Ds1RleError { row_offset: usize },
     #[error("io error: {0}")]
@@ -75,6 +84,11 @@ pub enum ImageError {
 }
 
 pub type Result<T> = std::result::Result<T, ImageError>;
+
+/// Largest frame or strip to build, in pixels. The games' largest
+/// frames are 320x200; without a limit, a ten-byte frame can ask for
+/// 4 GiB (opends #142).
+pub const MAX_FRAME_PIXELS: usize = 1 << 24;
 
 /// One RGB color entry. 8-bit channels after the 6-bit → 8-bit
 /// `INTENSITY_MULTIPLIER` scaling that libgff applies on load.
@@ -279,9 +293,8 @@ impl<'a> Bitmap<'a> {
     }
 
     /// Decode a single frame into palette indices with an explicit
-    /// DS1-RLE row order. Returns `(Frame, used_palette_or_none)`.
-    /// Frames whose type is `PLAN` or otherwise unknown return
-    /// `UnsupportedFrameType`.
+    /// DS1-RLE row order. A frame of more than [`MAX_FRAME_PIXELS`]
+    /// returns `FrameTooLarge`.
     pub fn decode_frame_in(&self, frame_id: usize, row_order: RowOrder) -> Result<Frame> {
         if frame_id >= self.frame_count as usize {
             return Err(ImageError::FrameOutOfRange {
@@ -301,6 +314,9 @@ impl<'a> Bitmap<'a> {
         let width = u16::from_le_bytes([self.bytes[frame_offset], self.bytes[frame_offset + 1]]);
         let height =
             u16::from_le_bytes([self.bytes[frame_offset + 2], self.bytes[frame_offset + 3]]);
+        if width as usize * height as usize > MAX_FRAME_PIXELS {
+            return Err(ImageError::FrameTooLarge { width, height });
+        }
         // Type tag is at frame_offset + 5..+9. Byte at +4 is a
         // flag/unknown that libgff doesn't read into a field;
         // pixel data for DS1_RLE starts at frame_offset + 4 (NOT
@@ -353,18 +369,6 @@ impl<'a> Bitmap<'a> {
             }),
         }
     }
-
-    /// Decode every frame in declared order. Each entry is the
-    /// `Result` from [`Bitmap::decode_frame`] for that frame
-    /// index, so callers see per-frame failures without losing
-    /// the rest of the strip (DS1 `RESOURCE.GFF:ICON/0x7f9`
-    /// frame 2 is the one known malformed frame in the corpus;
-    /// every other frame decodes cleanly).
-    pub fn decode_all_frames(&self) -> Vec<Result<Frame>> {
-        (0..self.frame_count as usize)
-            .map(|i| self.decode_frame(i))
-            .collect()
-    }
 }
 
 /// Composite a sequence of decoded frames into a single
@@ -382,7 +386,7 @@ impl<'a> Bitmap<'a> {
 /// not try to re-encode it.
 ///
 /// Returns `None` if `frames` is empty or if the strip would
-/// exceed `u16::MAX` in either dimension.
+/// exceed `u16::MAX` in either dimension or [`MAX_FRAME_PIXELS`].
 pub fn composite_horizontal_strip(frames: &[Frame]) -> Option<Frame> {
     if frames.is_empty() {
         return None;
@@ -394,6 +398,9 @@ pub fn composite_horizontal_strip(frames: &[Frame]) -> Option<Frame> {
     }
     let strip_w = u16::try_from(total_width).ok()?;
     let strip_h = u16::try_from(max_height).ok()?;
+    if strip_w as usize * strip_h as usize > MAX_FRAME_PIXELS {
+        return None;
+    }
 
     let mut indices = vec![0u8; strip_w as usize * strip_h as usize];
     let mut cursor_x = 0usize;
@@ -731,7 +738,6 @@ fn encode_ds1_rle_row(row_pixels: &[u8]) -> Option<Vec<u8>> {
 fn encode_ds1_rle_frame_in(frame: &Frame, row_order: RowOrder) -> Vec<u8> {
     let w = frame.width as usize;
     let h = frame.height as usize;
-    debug_assert_eq!(frame.indices.len(), w * h);
 
     let mut body = Vec::with_capacity(4 + w * h / 4);
     body.extend_from_slice(&frame.width.to_le_bytes());
@@ -789,7 +795,17 @@ pub fn encode_bitmap_rle_in(frames: &[Frame], row_order: RowOrder) -> Result<Vec
             kind: "empty frame list".to_string(),
         });
     }
+    let frame_count =
+        u16::try_from(frames.len()).map_err(|_| ImageError::TooManyFrames(frames.len()))?;
     for (i, f) in frames.iter().enumerate() {
+        if f.indices.len() != f.width as usize * f.height as usize {
+            return Err(ImageError::FrameSizeMismatch {
+                frame: i,
+                width: f.width,
+                height: f.height,
+                indices: f.indices.len(),
+            });
+        }
         if matches!(f.frame_type, FrameType::Unknown(t) if &t == b"STRP") {
             return Err(ImageError::UnsupportedFrameType {
                 frame: i,
@@ -816,7 +832,6 @@ pub fn encode_bitmap_rle_in(frames: &[Frame], row_order: RowOrder) -> Result<Vec
         }
     }
 
-    let frame_count = frames.len() as u16;
     let header_size = 4 + 2 + 4 * frames.len(); // chunk_size + frame_count + offsets
     let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(frames.len());
     for f in frames {
@@ -1003,6 +1018,11 @@ fn decode_plan(bytes: &[u8], frame_offset: usize, width: u16, height: u16) -> Re
     }
     let dictionary = &bytes[dict_start..dict_start + dict_size];
     let data_start = dict_start + dict_size;
+    if (bytes.len() - data_start) * 8 < w * h * bits_per_symbol {
+        return Err(ImageError::FrameOutOfBounds {
+            offset: frame_offset,
+        });
+    }
 
     let mut chomper = BigEndianBitChomper::new(bytes, data_start);
     let mut out = vec![0u8; w * h];
@@ -1135,6 +1155,78 @@ mod tests {
         assert!(matches!(
             decode_plan(&plan(9, &[0; 512], &[0; 32]), 0, 5, 2),
             Err(ImageError::UnsupportedFrameType { .. })
+        ));
+    }
+
+    /// A chunk with one 65535x65535 frame of the given encoding.
+    fn huge(tail: &[u8]) -> Vec<u8> {
+        let mut chunk = vec![0u8; 4];
+        chunk.extend_from_slice(&1u16.to_le_bytes());
+        chunk.extend_from_slice(&10u32.to_le_bytes());
+        chunk.extend_from_slice(&[0xFF; 4]);
+        chunk.extend_from_slice(tail);
+        chunk
+    }
+
+    /// opends #142.
+    #[test]
+    fn huge_frames_are_refused_before_any_allocation() {
+        for tail in [
+            &b"\0PLAN\0"[..],
+            b"\0PLAN\x01\0\x09",
+            b"\0PLNR\x01\0\x09\0",
+            b"\xFF\0\0\0\0",
+        ] {
+            let chunk = huge(tail);
+            let got = Bitmap::from_bytes(&chunk).unwrap().decode_frame(0);
+            assert!(
+                matches!(
+                    got,
+                    Err(ImageError::FrameTooLarge {
+                        width: 0xFFFF,
+                        height: 0xFFFF
+                    })
+                ),
+                "{tail:?}: {got:?}"
+            );
+        }
+        let tall = Frame {
+            width: 1,
+            height: u16::MAX,
+            frame_type: FrameType::Plan,
+            indices: vec![0; u16::MAX as usize],
+        };
+        let wide = Frame {
+            width: u16::MAX - 1,
+            height: 1,
+            ..tall.clone()
+        };
+        assert!(composite_horizontal_strip(&[tall, wide]).is_none());
+    }
+
+    #[test]
+    fn the_encoder_refuses_what_it_cannot_store() {
+        let frame = |indices| Frame {
+            width: 2,
+            height: 2,
+            frame_type: FrameType::Ds1Rle,
+            indices: vec![1; indices],
+        };
+        for len in [0, 3, 5] {
+            assert!(matches!(
+                encode_bitmap_rle(&[frame(4), frame(len)]),
+                Err(ImageError::FrameSizeMismatch { frame: 1, indices, .. }) if indices == len
+            ));
+        }
+        let most = u16::MAX as usize;
+        let chunk = encode_bitmap_rle(&vec![frame(4); most]).unwrap();
+        assert_eq!(
+            Bitmap::from_bytes(&chunk).unwrap().frame_count as usize,
+            most
+        );
+        assert!(matches!(
+            encode_bitmap_rle(&vec![frame(4); most + 1]),
+            Err(ImageError::TooManyFrames(n)) if n == most + 1
         ));
     }
 

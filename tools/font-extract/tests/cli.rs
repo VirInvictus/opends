@@ -89,5 +89,80 @@ fn scale_is_checked_before_anything_is_drawn() {
 
     let run = extract(&gff, &out, &["--scale", "4294967295"]);
     assert_eq!(run.status.code(), Some(1), "an error, not a panic");
-    assert!(!out.join("preview.png").exists());
+    assert!(!out.exists());
+}
+
+/// opends #148.
+#[test]
+fn bad_rules_stop_before_anything_is_written() {
+    let (root, gff) = setup("font-rules");
+    let out = root.join("out");
+    let bad = root.join("bad.txt");
+    std::fs::write(&bad, "no separator here\n").unwrap();
+    let missing = root.join("missing.txt");
+    for rules in [&missing, &bad] {
+        let rules = rules.to_str().unwrap();
+        let run = extract(&gff, &out, &["--render-text", "hi", "--rules", rules]);
+        assert_eq!(run.status.code(), Some(1), "{rules}");
+        assert!(!out.exists(), "{rules}");
+    }
+    assert!(
+        extract(&gff, &out, &["--render-text", "hi"])
+            .status
+            .success()
+    );
+    assert!(out.join("text.png").is_file() && out.join("preview.png").is_file());
+}
+
+/// opends #134.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_keeps_the_gff() {
+    let (root, gff) = setup("font-write");
+    let out = root.join("out");
+    assert!(extract(&gff, &out, &[]).status.success());
+    let before = std::fs::read(&gff).unwrap();
+    write_png(
+        &out.join("glyphs/glyph-065.png"),
+        9,
+        9,
+        png::ColorType::Grayscale,
+    );
+    let write = |limit: &str| {
+        // A file may not grow past one block; the write then fails.
+        let script = format!("{limit} exec \"$0\" out font.gff --write");
+        Command::new("sh")
+            .current_dir(&root)
+            .args(["-c", &script, env!("CARGO_BIN_EXE_font-pack")])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(
+        write("trap '' XFSZ; ulimit -f 1;").status.code(),
+        Some(1),
+        "the write must fail"
+    );
+    assert_eq!(std::fs::read(&gff).unwrap(), before);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "gff and out");
+
+    assert!(write("").status.success());
+    let after = std::fs::read(&gff).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_ne!(after, before);
+    assert!(pack(&out, &gff).status.success(), "reads back as packed");
+}
+
+#[test]
+fn pack_checks_the_manifest_height() {
+    let (root, gff) = setup("font-height");
+    let out = root.join("out");
+    assert!(extract(&gff, &out, &[]).status.success());
+    let path = out.join("manifest.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let changed = text.replace("\"glyph_height\": 9", "\"glyph_height\": 8");
+    assert_ne!(changed, text);
+    std::fs::write(&path, changed).unwrap();
+    let run = pack(&out, &gff);
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("glyph height of 8"));
 }

@@ -38,7 +38,7 @@ enum Command {
         #[arg(long)]
         map: Option<PathBuf>,
         /// Path to ovr-map.py (default: the repo-tree sibling; $OVR_MAP_PY).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "map")]
         ovr_map: Option<PathBuf>,
         /// MZ load segment the rewritten segment words assume.
         #[arg(long, default_value_t = DEFAULT_LOAD_SEGMENT)]
@@ -55,7 +55,7 @@ enum Command {
         carved: PathBuf,
         #[arg(long)]
         map: Option<PathBuf>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "map")]
         ovr_map: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_LOAD_SEGMENT)]
         load_segment: u16,

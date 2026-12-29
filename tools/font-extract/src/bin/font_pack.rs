@@ -6,7 +6,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use font_extract::{FontGlyph, FontResource, GLYPH_COUNT, GLYPH_HEIGHT, build, parse};
-use gff_edit::{FourCC, Gff};
+use gff_edit::{FourCC, Gff, write_atomic};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,7 +32,6 @@ struct Cli {
 
 #[derive(serde::Deserialize)]
 struct Manifest {
-    #[allow(dead_code)]
     glyph_height: usize,
     glyphs: Vec<GlyphRow>,
 }
@@ -50,6 +49,12 @@ fn main() -> Result<()> {
         .with_context(|| format!("reading {}", cli.dir.join("manifest.json").display()))?;
     let manifest: Manifest =
         serde_json::from_str(&manifest_text).context("parsing manifest.json")?;
+    if manifest.glyph_height != GLYPH_HEIGHT {
+        anyhow::bail!(
+            "manifest gives a glyph height of {}; a FONT chunk needs {GLYPH_HEIGHT}",
+            manifest.glyph_height
+        );
+    }
     if manifest.glyphs.len() != GLYPH_COUNT {
         anyhow::bail!(
             "manifest lists {} glyphs; a FONT chunk needs exactly {GLYPH_COUNT}",
@@ -74,11 +79,6 @@ fn main() -> Result<()> {
         });
     }
 
-    let packed = build(&FontResource {
-        header: read_original_header(&cli.gff, cli.id)?,
-        glyphs,
-    })?;
-
     let gff_bytes = fs::read(&cli.gff).with_context(|| format!("reading {}", cli.gff.display()))?;
     let gff =
         Gff::from_bytes(gff_bytes).with_context(|| format!("parsing {}", cli.gff.display()))?;
@@ -91,8 +91,12 @@ fn main() -> Result<()> {
     // packed output: edits are glyph edits, the header (including
     // the height byte and whatever the opaque fields mean) is
     // carried over from the shipped chunk.
-    let reparsed = parse(&packed)?;
-    if reparsed.header != parse(original)?.header {
+    let header = parse(original)?.header;
+    let packed = build(&FontResource {
+        header: header.clone(),
+        glyphs,
+    })?;
+    if parse(&packed)?.header != header {
         anyhow::bail!("internal error: packed header diverged from the original");
     }
 
@@ -111,7 +115,8 @@ fn main() -> Result<()> {
         let patched = gff
             .replace_chunk(FourCC(*b"FONT"), cli.id, &packed)
             .context("replacing FONT chunk")?;
-        fs::write(&cli.gff, patched).with_context(|| format!("writing {}", cli.gff.display()))?;
+        write_atomic(&cli.gff, &patched)
+            .with_context(|| format!("writing {}", cli.gff.display()))?;
         println!("wrote {} (FONT {} replaced)", cli.gff.display(), cli.id);
     } else if packed == original {
         println!(
@@ -167,15 +172,4 @@ fn decode_png(path: &Path, width: usize) -> Result<Vec<u8>> {
     let info = reader.next_frame(&mut buf).context("png frame")?;
     buf.truncate(info.buffer_size());
     Ok(buf)
-}
-
-/// The shipped header is what pack carries over: read it from the
-/// GFF's current FONT chunk so glyph edits cannot touch it.
-fn read_original_header(gff_path: &Path, id: i32) -> Result<Vec<u8>> {
-    let bytes = fs::read(gff_path).with_context(|| format!("reading {}", gff_path.display()))?;
-    let gff = Gff::from_bytes(bytes).with_context(|| format!("parsing {}", gff_path.display()))?;
-    let chunk = gff
-        .find(FourCC(*b"FONT"), id)
-        .with_context(|| format!("no FONT chunk with id {id} found"))?;
-    Ok(parse(gff.read_chunk(chunk))?.header)
 }

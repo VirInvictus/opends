@@ -79,8 +79,6 @@ pub enum RegionError {
     BadGmapLength { expected: usize, actual: usize },
     #[error("map chunk id {0} is too large to be a region number")]
     RegionNumber(i32),
-    #[error("no inline PAL/CPAL chunk in region GFF; supply one via --palette")]
-    MissingPalette,
     #[error("decoding inline palette: {0}")]
     Palette(#[from] ImageError),
     #[error("png write: {0}")]

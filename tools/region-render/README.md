@@ -61,6 +61,11 @@ region-render .games/ds1/RGN02.GFF -o rgn02.gif \
     --animate-entities --animate-palette --gif
 ```
 
+The files next to the region GFF (`GPLDATA.GFF` for walls and DS1
+palettes, `SEGOBJEX.GFF` or `OBJEX.GFF` for entities, `RESOURCE.GFF`) are
+found in any filename case. If two names differ only by case, the tool
+stops and names both.
+
 The CLI prints a summary on stderr: rendered dimensions, source
 map chunk kind (`RMAP` or `MAP `), how many `RMAP` bytes
 referenced a missing `TILE` id, and how many `TILE` chunks failed
@@ -72,14 +77,14 @@ period in frame ticks.
 
 | Precedence | Source                                              |
 |------------|-----------------------------------------------------|
-| 1          | `--palette-preset <name>` (curated DS1 lookups)     |
-| 2          | `--palette-file <path>` (raw 768 bytes)             |
-| 3          | `--palette <gff>:<KIND>:<id>` (explicit GFF chunk)  |
-| 4          | Inline `PAL ` (lowest id) in the region GFF         |
-| 5          | Inline `CPAL` (lowest id) in the region GFF         |
-| 6          | DS1: `PAL ` with the region's number in the sibling `GPLDATA.GFF` |
-| 7          | Sibling `RESOURCE.GFF:CPAL:200`, then `PAL :1000`   |
-| 8          | Error with a discoverability hint                   |
+| 1          | One of `--palette-preset <name>` (curated DS1 lookups), `--palette-file <path>` (raw 768 bytes) or `--palette <gff>:<KIND>:<id>` |
+| 2          | Inline `PAL ` (lowest id) in the region GFF         |
+| 3          | Inline `CPAL` (lowest id) in the region GFF         |
+| 4          | DS1: `PAL ` with the region's number in the sibling `GPLDATA.GFF` |
+| 5          | Sibling `RESOURCE.GFF:CPAL:200`, then `PAL :1000`   |
+| 6          | Error with a discoverability hint                   |
+
+The three options cannot be combined.
 
 DS2 region GFFs ship an inline `PAL ` (typically id `1`). DS1 region
 GFFs ship none: the game loads the `PAL ` chunk of `GPLDATA.GFF` whose
@@ -156,8 +161,9 @@ Workspace member of the OpenDS toolkit:
 cargo build --release -p region-render
 ```
 
-Run `cargo test --release -p region-render` for unit tests plus
-the corpus smoke test (the latter no-ops if `.games/` is absent).
+Run `cargo test --release -p region-render` for unit tests, command-line
+tests on made-up regions, and the corpus smoke test (the last no-ops if
+`.games/` is absent).
 
 ## Credits
 

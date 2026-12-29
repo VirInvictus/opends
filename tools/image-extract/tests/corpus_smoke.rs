@@ -97,7 +97,6 @@ fn every_bitmap_chunk_decodes_or_reports_cleanly() {
                             image_extract::ImageError::UnsupportedFrameType { kind, .. } => {
                                 format!("UnsupportedFrameType:{kind}")
                             }
-                            image_extract::ImageError::PlnrSplitBits => "PlnrSplitBits".to_string(),
                             image_extract::ImageError::FrameOutOfBounds { .. } => {
                                 "FrameOutOfBounds".to_string()
                             }
