@@ -143,3 +143,94 @@ fn text_dumps_pack_back() {
     assert_eq!(chunk(&out, TEXT, 2), b"Moon\r\n");
     assert_eq!(chunk(&out, GPL, 7), [0x67, 0x31]);
 }
+
+/// Run gff-cat where no file may grow past a kilobyte.
+#[cfg(unix)]
+fn gff_cat_small_files(args: &[&str]) -> Output {
+    Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_gff-cat"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_leaves_the_old_file() {
+    let (dir, gff) = scratch("failed-write");
+    let (dump, big) = (dir.join("dump"), dir.join("big.bin"));
+    fs::create_dir(&dump).unwrap();
+    fs::write(dump.join("TEXT-1.txt"), [b'x'; 5000]).unwrap();
+    fs::write(&big, [0x67; 5000]).unwrap();
+    let before = fs::read(&gff).unwrap();
+    let (gff, big, dump) = (text(&gff), text(&big), text(&dump));
+    let new = dir.join("new.gff");
+    for output in [gff, text(&new)] {
+        for args in [
+            &["replace", gff, "GPL", "7", big, "-o", output][..],
+            &["pack-text", gff, dump, "-o", output],
+        ] {
+            let run = gff_cat_small_files(args);
+            let err = String::from_utf8_lossy(&run.stderr).into_owned();
+            assert!(!run.status.success() && err.contains("writing"), "{err}");
+            assert_eq!(fs::read(gff).unwrap(), before);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "nothing left over");
+        }
+    }
+    ok(&["replace", gff, "GPL", "7", big, "-o", gff]);
+    assert_eq!(chunk(Path::new(gff), GPL, 7), [0x67; 5000]);
+}
+
+#[test]
+fn pack_text_refuses_two_files_for_one_chunk() {
+    for (one, two) in [("TEXT-1.txt", "TEXT-01.txt"), ("GPL-7.txt", "GPL -7.txt")] {
+        let (dir, gff) = scratch("collide");
+        let (dump, out) = (dir.join("dump"), dir.join("out.gff"));
+        fs::create_dir(&dump).unwrap();
+        fs::write(dump.join(one), "a").unwrap();
+        fs::write(dump.join(two), "b").unwrap();
+        let run = gff_cat(&["pack-text", text(&gff), text(&dump), "-o", text(&out)]);
+        let err = String::from_utf8(run.stderr).unwrap();
+        assert!(!run.status.success() && !out.exists());
+        assert!(err.contains(one) && err.contains(two), "{err}");
+    }
+}
+
+#[test]
+fn pack_text_reads_the_gff_also_with_nothing_to_pack() {
+    let (dir, gff) = scratch("empty");
+    let (empty, out) = (dir.join("empty"), dir.join("out.gff"));
+    fs::create_dir(&empty).unwrap();
+    ok(&["pack-text", text(&gff), text(&empty), "-o", text(&out)]);
+    assert_eq!(fs::read(&out).unwrap(), fs::read(&gff).unwrap());
+    fs::remove_file(&out).unwrap();
+    fs::write(&gff, "NOT_A_GFF").unwrap();
+    let pack = ["pack-text", text(&gff), text(&empty), "-o", text(&out)];
+    assert!(!gff_cat(&pack).status.success());
+    assert!(!out.exists());
+}
+
+#[test]
+fn info_counts_what_the_table_holds() {
+    // TEXT/3 is segmented; its type claims 99 chunks, the table has one.
+    let words = |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    let toc = [
+        &words(&[8, 0])[..],
+        &2u16.to_le_bytes(),
+        b"GFFI",
+        &words(&[1, 1, 30, 12]),
+        b"TEXT",
+        &words(&[99 | gff_edit::SEGMENTED_FLAG, 1, 0, 1, 3, 1]),
+    ]
+    .concat();
+    let head = words(&[0x30000, 28, 42, toc.len() as u32, 0, 1]);
+    let file = [b"GFFI", &head[..], b"hi", &words(&[1, 28, 2]), &toc].concat();
+    let (_dir, gff) = scratch("counts");
+    fs::write(&gff, file).unwrap();
+    let info = ok(&["info", text(&gff)]);
+    assert!(
+        info.contains("2 total (1 indexed, 1 resolved segmented)"),
+        "{info}"
+    );
+}

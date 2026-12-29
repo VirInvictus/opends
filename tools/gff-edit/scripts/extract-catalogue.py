@@ -22,12 +22,14 @@ Exit codes: 0 ok, 1 selftest failure, 2 anchor/data failure,
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -2009,7 +2011,7 @@ def graph_failures() -> list[tuple[str, bool, str]]:
 # Selftest (synthetic fixtures; live anchors run inside the extractors)
 
 
-def gff_failures() -> list[str]:
+def gff_failures() -> list[tuple[str, bool, str]]:
     """A damaged container is refused with a ValueError, wherever it is cut."""
     # One plain chunk (NAME:5) and one segmented one (TEXT:3), both "hi".
     table = struct.pack("<III", 1, 28, 2)
@@ -2024,9 +2026,8 @@ def gff_failures() -> list[str]:
         gff = parse_gff_bytes(data)
         return resolve_type(gff, "NAME") + resolve_type(gff, "TEXT")
 
-    failures = []
-    if read(whole) != [(5, b"hi"), (3, b"hi")]:
-        failures.append("GFF: a sound container was misread")
+    chunks = read(whole)
+    failures = [("GFF chunks", chunks == [(5, b"hi"), (3, b"hi")], f"{chunks}")]
     damaged = [whole[:n] for n in range(len(whole))]
     # The segmented chunk's offset, the table's count, and the table index.
     for at, value in (
@@ -2036,17 +2037,70 @@ def gff_failures() -> list[str]:
         (len(whole) - 4, -1),
     ):
         damaged.append(whole[:at] + struct.pack("<i", value) + whole[at + 4 :])
+    accepted = []
     for i, data in enumerate(damaged):
         try:
             read(data)
         except (ValueError, struct.error):
             continue
-        failures.append(f"GFF: damaged container {i} was accepted")
+        accepted.append(i)
+    detail = f"{len(damaged)} damaged containers, accepted: {accepted}"
+    failures.append(("GFF damage", not accepted, detail))
     return failures
 
 
+def main_failures() -> list[tuple[str, bool, str]]:
+    """What `main` writes, and when it refuses, with stand-in extractors."""
+    calls: dict[str, bool] = {}
+
+    def extract(game: str):
+        def run(_games: Path) -> GameData:
+            data = GameData(game)
+            data.checks.append(("made up", calls["anchor"], "stand-in"))
+            return data
+
+        return run
+
+    stand_ins = {
+        "extract_ds1": extract("ds1"),
+        "extract_ds2": extract("ds2"),
+        "extract_world": lambda *_: [],
+        "locate_gpl_disasm": lambda _: None,
+    }
+    real = {name: globals()[name] for name in stand_ins}
+    results = []
+    globals().update(stand_ins)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for game, other, marker in (
+                ("ds1", "ds2", "SEGOBJEX.GFF"),
+                ("ds2", "ds1", "OBJEX.GFF"),
+            ):
+                games = Path(tmp, f"only-{game}")
+                (games / game).mkdir(parents=True)
+                (games / game / marker).touch()
+                out = Path(tmp, f"out-{game}", "new")
+                for anchor, selected, want, written in (
+                    (True, other, 3, False),
+                    (True, "both", 3, False),
+                    (False, game, 2, False),
+                    (True, game, 0, True),
+                ):
+                    calls["anchor"] = anchor
+                    argv = ["--games", str(games), "--out", str(out)]
+                    said = io.StringIO()
+                    with redirect_stdout(said), redirect_stderr(said):
+                        rc = main([*argv, "--game", selected])
+                    ok = rc == want and out.exists() == written
+                    label = f"main {selected}, only {game}, anchor {anchor}"
+                    results.append((label, ok, f"exit {rc}"))
+    finally:
+        globals().update(real)
+    return results
+
+
 def selftest() -> int:
-    failures = gff_failures() + graph_failures()
+    failures = gff_failures() + graph_failures() + main_failures()
 
     combat = bytearray(58)
     struct.pack_into("<h", combat, 0, 50)
@@ -2205,9 +2259,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.selftest:
         return selftest()
 
-    if not (args.games / "ds1" / "SEGOBJEX.GFF").is_file():
-        print(f"error: game data not found under {args.games}", file=sys.stderr)
-        return 3
+    for game, marker in (("ds1", "SEGOBJEX.GFF"), ("ds2", "OBJEX.GFF")):
+        needed = args.games / game / marker
+        if args.game in (game, "both") and not needed.is_file():
+            print(f"error: game data not found: no {needed}", file=sys.stderr)
+            return 3
 
     games: list[GameData] = []
     games_checked: list[GameData] = []
@@ -2260,6 +2316,17 @@ def main(argv: list[str] | None = None) -> int:
         docs["weapon-transfer.md"] = []
         emit_transfer(games[0], games[1], pairs, docs["weapon-transfer.md"])
 
+    failed = False
+    for g in games + games_checked:
+        for label, ok, detail in g.checks:
+            print(f"{'ok' if ok else 'FAIL'}  {g.game} anchor {label}: {detail}")
+            failed = failed or not ok
+    if failed and not args.stdout:
+        print("error: an anchor failed; nothing was written", file=sys.stderr)
+        return 2
+
+    if not args.stdout:
+        args.out.mkdir(parents=True, exist_ok=True)
     for name, lines in docs.items():
         text = "\n".join(lines) + "\n"
         if args.stdout:
@@ -2268,12 +2335,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             (args.out / name).write_text(text)
             print(f"wrote {args.out / name}")
-
-    failed = False
-    for g in games + games_checked:
-        for label, ok, detail in g.checks:
-            print(f"{'ok' if ok else 'FAIL'}  {g.game} anchor {label}: {detail}")
-            failed = failed or not ok
     return 2 if failed else 0
 
 

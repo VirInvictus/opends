@@ -1,15 +1,15 @@
 //! `gpl-text`: fixed-length GPL string editing, one string at a time
 //! or as a JSON table. The editing rules are GPLDocument's
 //! (DarkSunTools, Apache-2.0): same character count implies the same
-//! packed byte count, 7-bit symbols only, and no length changes
-//! (those are gpl-asm detour territory, see
-//! docs/reference/detour-repairs.md).
+//! packed byte count, 7-bit symbols only. `--allow-shorter` also
+//! takes shorter text; longer text is gpl-asm detour territory, see
+//! docs/reference/detour-repairs.md.
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser};
-use gff_edit::{FourCC, Gff};
+use gff_edit::{FourCC, Gff, install_pipe_exit_hook, write_atomic};
 use gpl_text::batch::{self, StringTable, read_chunk, script_kind};
-use gpl_text::{collect_spans, replace_strings, write_atomic};
+use gpl_text::{collect_spans, replace_strings, replace_strings_shorter};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,15 @@ struct ChunkArgs {
     id: i32,
 }
 
+#[derive(Args)]
+struct ShorterArgs {
+    /// Also take text shorter than the original, and skip the freed
+    /// bytes with a jump. For `gpl print string` and `gpl string copy`
+    /// in GPL chunks. Not yet tried in the running game.
+    #[arg(long)]
+    allow_shorter: bool,
+}
+
 #[derive(clap::Subcommand)]
 enum Command {
     /// List every string operand with its packed span.
@@ -40,7 +49,7 @@ enum Command {
         #[command(flatten)]
         chunk: ChunkArgs,
     },
-    /// Validate and apply a same-length replacement for one string.
+    /// Validate and apply a replacement for one string.
     Edit {
         /// GFF file to modify.
         gff: PathBuf,
@@ -53,6 +62,8 @@ enum Command {
         /// count, 7-bit symbols, no 0x03.
         #[arg(long)]
         text: String,
+        #[command(flatten)]
+        shorter: ShorterArgs,
         /// Write the edited file here instead of over the input.
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -86,6 +97,8 @@ enum Command {
         /// Check everything and write nothing.
         #[arg(long)]
         dry_run: bool,
+        #[command(flatten)]
+        shorter: ShorterArgs,
     },
 }
 
@@ -105,6 +118,7 @@ fn warn(warnings: impl IntoIterator<Item = String>) {
 }
 
 fn main() -> Result<()> {
+    install_pipe_exit_hook();
     match Cli::parse().command {
         Command::List { gff, chunk } => {
             let parsed = load(&gff)?;
@@ -129,6 +143,7 @@ fn main() -> Result<()> {
             chunk: ChunkArgs { kind, id },
             index,
             text,
+            shorter: ShorterArgs { allow_shorter },
             output,
         } => {
             let parsed = load(&gff)?;
@@ -136,7 +151,12 @@ fn main() -> Result<()> {
             let chunk = read_chunk(&parsed, four, id)?;
             let (spans, warning) = collect_spans(chunk);
             warn(warning);
-            let patched = replace_strings(chunk, &[(index, &text)])?;
+            let edits = [(index, text.as_str())];
+            let patched = if allow_shorter {
+                replace_strings_shorter(four, chunk, &edits)?
+            } else {
+                replace_strings(chunk, &edits)?
+            };
             let span = &spans[index]; // in range, or the edit failed
             let output = output.unwrap_or(gff);
             save(&output, &parsed.replace_chunk(four, id, &patched)?)?;
@@ -188,13 +208,14 @@ fn main() -> Result<()> {
             strings,
             output,
             dry_run,
+            shorter: ShorterArgs { allow_shorter },
         } => {
             let parsed = load(&gff)?;
             let json = fs::read_to_string(&strings)
                 .with_context(|| format!("reading {}", strings.display()))?;
             let table: StringTable = serde_json::from_str(&json)
                 .with_context(|| format!("parsing {}", strings.display()))?;
-            let (bytes, changed) = batch::import(&parsed, &table)?;
+            let (bytes, changed) = batch::import(&parsed, &table, allow_shorter)?;
             match output {
                 Some(output) if !dry_run => {
                     save(&output, &bytes)?;

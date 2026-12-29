@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
-use gff_edit::{FourCC, Gff};
+use gff_edit::{FourCC, Gff, install_pipe_exit_hook, write_atomic};
 use serde::Serialize;
 
 // Embedded chunk-type catalogue: the port of libgff's FOURCC
@@ -261,22 +261,6 @@ fn main() -> Result<()> {
     }
 }
 
-fn install_pipe_exit_hook() {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let message = info
-            .payload()
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| info.payload().downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        if message.contains("Broken pipe") {
-            std::process::exit(0);
-        }
-        prev(info);
-    }));
-}
-
 #[derive(Serialize)]
 struct InfoJson<'a> {
     size: usize,
@@ -317,12 +301,13 @@ fn cmd_info(file: PathBuf, json: bool) -> Result<()> {
     let total_types = gff.types().len();
     let seg_types = gff.types().iter().filter(|t| t.is_segmented()).count();
     let total_chunks = gff.chunks().len();
-    let segmented_chunks: usize = gff
+    // A segmented type's own count can disagree with its table.
+    let indexed_chunks: usize = gff
         .types()
         .iter()
-        .filter_map(|t| t.is_segmented().then_some(t.chunk_count))
+        .filter_map(|t| (!t.is_segmented()).then_some(t.chunk_count))
         .sum();
-    let indexed_chunks = total_chunks - segmented_chunks;
+    let segmented_chunks = total_chunks - indexed_chunks;
 
     println!(
         "types:          {} total ({} indexed, {} segmented)",
@@ -431,7 +416,7 @@ fn cmd_replace(
     let result = gff
         .replace_chunk(fourcc, id, &new_bytes)
         .with_context(|| format!("replacing '{}' id={} in {}", fourcc, id, file.display()))?;
-    std::fs::write(&output, &result)
+    write_atomic(&output, &result)
         .with_context(|| format!("writing modified GFF to {}", output.display()))?;
     Ok(())
 }
@@ -455,10 +440,9 @@ fn cmd_dump_text(file: PathBuf, output: PathBuf) -> Result<()> {
 }
 
 fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
-    let original = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-    let mut current = original;
+    let gff = Gff::open(&file).with_context(|| format!("opening {}", file.display()))?;
 
-    let mut replacements: Vec<(FourCC, i32, Vec<u8>)> = Vec::new();
+    let mut replacements: Vec<(FourCC, i32, PathBuf, Vec<u8>)> = Vec::new();
     for entry in std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
         let path = entry.path();
@@ -478,7 +462,7 @@ fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
         let kind = FourCC::parse_padded(kind_str)
             .with_context(|| format!("parsing kind from {}", path.display()))?;
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        replacements.push((kind, id, bytes));
+        replacements.push((kind, id, path, bytes));
     }
 
     if replacements.is_empty() {
@@ -486,17 +470,28 @@ fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
     }
 
     // Sort for deterministic output ordering.
-    replacements.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then(a.1.cmp(&b.1)));
-
-    for (kind, id, bytes) in &replacements {
-        let gff = Gff::from_bytes(current.clone())?;
-        current = gff
-            .replace_chunk(*kind, *id, bytes)
-            .with_context(|| format!("replacing '{}' id={}", kind, id))?;
+    replacements.sort_by(|a, b| (a.0.as_bytes(), a.1, &a.2).cmp(&(b.0.as_bytes(), b.1, &b.2)));
+    for pair in replacements.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if (a.0, a.1) == (b.0, b.1) {
+            return Err(anyhow!(
+                "{} and {} both name chunk '{}' id={}",
+                a.2.display(),
+                b.2.display(),
+                a.0,
+                a.1
+            ));
+        }
     }
 
-    std::fs::write(&output, &current)
-        .with_context(|| format!("writing to {}", output.display()))?;
+    let updates: Vec<_> = replacements
+        .iter()
+        .map(|(kind, id, _, bytes)| (*kind, *id, bytes.as_slice()))
+        .collect();
+    let packed = gff
+        .replace_chunks(&updates)
+        .with_context(|| format!("packing {} into {}", dir.display(), file.display()))?;
+    write_atomic(&output, &packed).with_context(|| format!("writing to {}", output.display()))?;
     eprintln!(
         "packed {} text chunks into {}",
         replacements.len(),

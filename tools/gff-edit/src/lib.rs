@@ -43,7 +43,9 @@ use serde::{Serialize, Serializer};
 use thiserror::Error;
 
 mod builder;
+mod write;
 pub use builder::{GffBuilder, builder_from_gff};
+pub use write::{install_pipe_exit_hook, write_atomic};
 
 /// Bit mask for the segmented-list flag stored in the high bit of
 /// a TOC type entry's `chunk_count` field.
@@ -160,51 +162,68 @@ impl Gff {
     /// the chunk's `(location, length)` record, as identified by
     /// [`ChunkRef::meta_offset`].
     ///
-    /// To stage multiple edits, re-parse the returned bytes between
-    /// calls. `replace_chunk` does not consume `self`, so the same
-    /// parsed `Gff` cannot be used to perform a sequence of edits.
+    /// For several edits at once, use [`Gff::replace_chunks`].
     pub fn replace_chunk(
         &self,
         kind: FourCC,
         id: i32,
         new_bytes: &[u8],
     ) -> Result<Vec<u8>, GffError> {
-        let chunk = self
-            .find(kind, id)
-            .ok_or(GffError::ChunkNotFound { kind, id })?;
+        self.replace_chunks(&[(kind, id, new_bytes)])
+    }
 
-        let new_length_u32 =
-            u32::try_from(new_bytes.len()).map_err(|_| GffError::ChunkTooLarge {
-                kind,
-                id,
-                length: new_bytes.len(),
-            })?;
-
+    /// Replace several chunks in one pass, in the order given. The
+    /// result is the same as calling [`Gff::replace_chunk`] and parsing
+    /// its output again for each of them.
+    pub fn replace_chunks(&self, updates: &[(FourCC, i32, &[u8])]) -> Result<Vec<u8>, GffError> {
         let mut out = self.bytes.clone();
+        for (i, &(kind, id, new_bytes)) in updates.iter().enumerate() {
+            let chunk = self
+                .find(kind, id)
+                .ok_or(GffError::ChunkNotFound { kind, id })?;
+            let too_large = |length| GffError::ChunkTooLarge { kind, id, length };
+            let new_length =
+                u32::try_from(new_bytes.len()).map_err(|_| too_large(new_bytes.len()))?;
 
-        let new_location = if new_bytes.len() <= chunk.length as usize {
-            // In-place: overwrite at the chunk's existing location.
-            // Bytes past new_length within the old slot become
-            // unreferenced (matching dsun_music's policy).
-            let start = chunk.location as usize;
-            out[start..start + new_bytes.len()].copy_from_slice(new_bytes);
-            chunk.location
-        } else {
-            // Append: write at end-of-file.
-            let new_loc = u32::try_from(out.len()).map_err(|_| GffError::ChunkTooLarge {
-                kind,
-                id,
-                length: out.len() + new_bytes.len(),
-            })?;
-            out.extend_from_slice(new_bytes);
-            new_loc
-        };
+            // The record in `out`, not `chunk`: an earlier update may
+            // have moved this chunk.
+            let m = chunk.meta_offset as usize;
+            let location = u32_le(&out[m..m + 4]);
+            let length = u32_le(&out[m + 4..m + 8]);
 
-        // Rewrite the chunk's (location, length) record.
-        let m = chunk.meta_offset as usize;
-        out[m..m + 4].copy_from_slice(&new_location.to_le_bytes());
-        out[m + 4..m + 8].copy_from_slice(&new_length_u32.to_le_bytes());
+            let new_location = if new_length <= length {
+                // In-place: overwrite at the chunk's existing location.
+                // Bytes past new_length within the old slot become
+                // unreferenced (matching dsun_music's policy).
+                // Chunks that overlap the table can spoil this record.
+                let start = location as usize;
+                let file_size = out.len();
+                out.get_mut(start..start + new_bytes.len())
+                    .ok_or(GffError::ChunkOutOfBounds {
+                        kind,
+                        id,
+                        location: start,
+                        length: length as usize,
+                        file_size,
+                    })?
+                    .copy_from_slice(new_bytes);
+                location
+            } else {
+                // Append: write at end-of-file.
+                let end =
+                    u32::try_from(out.len()).map_err(|_| too_large(out.len() + new_bytes.len()))?;
+                out.extend_from_slice(new_bytes);
+                end
+            };
+            out[m..m + 4].copy_from_slice(&new_location.to_le_bytes());
+            out[m + 4..m + 8].copy_from_slice(&new_length.to_le_bytes());
 
+            // A GFFI chunk says where the segmented chunks are, so the
+            // rest has to be looked up in the new file.
+            if kind == GFFI_KIND && i + 1 < updates.len() {
+                return Self::from_bytes(out)?.replace_chunks(&updates[i + 1..]);
+            }
+        }
         Ok(out)
     }
 }
@@ -1256,5 +1275,54 @@ mod tests {
         let id = chunk.id;
         let new = gff.replace_chunk(kind, id, &same).expect("replace");
         assert_eq!(new, original);
+    }
+
+    #[test]
+    fn replace_chunks_equals_one_replacement_at_a_time() {
+        let etme = FourCC(*b"ETME");
+        let tile = FourCC(*b"TILE");
+        let table = [
+            2u32.to_le_bytes(),
+            36u32.to_le_bytes(),
+            4u32.to_le_bytes(),
+            32u32.to_le_bytes(),
+            4u32.to_le_bytes(),
+        ]
+        .concat();
+        let cases: [&[(FourCC, i32, &[u8])]; 5] = [
+            &[],
+            &[(etme, 3, b"hi"), (tile, 101, b"TIL1")],
+            // Grow, shrink into the new place, grow again.
+            &[
+                (tile, 100, b"a longer tile"),
+                (etme, 3, b"appended too"),
+                (tile, 100, b"shorter"),
+                (tile, 100, b"longer than ever before"),
+            ],
+            // Swap the two tiles' table entries, then write through it.
+            &[(GFFI_KIND, 0, &table), (tile, 100, b"now1")],
+            // Move the table itself.
+            &[
+                (tile, 101, b"longer"),
+                (GFFI_KIND, 0, &[&table[..], b"\0\0\0\0"].concat()),
+                (tile, 101, b"through the new table"),
+            ],
+        ];
+        for updates in cases {
+            let gff = Gff::from_bytes(full_segmented_gff()).unwrap();
+            let mut one_by_one = full_segmented_gff();
+            for &(kind, id, bytes) in updates {
+                one_by_one = Gff::from_bytes(one_by_one)
+                    .unwrap()
+                    .replace_chunk(kind, id, bytes)
+                    .unwrap();
+            }
+            assert_eq!(gff.replace_chunks(updates).unwrap(), one_by_one);
+        }
+        let gff = Gff::from_bytes(full_segmented_gff()).unwrap();
+        assert!(matches!(
+            gff.replace_chunks(&[(etme, 3, b"ok"), (tile, 7, b"no")]),
+            Err(GffError::ChunkNotFound { id: 7, .. })
+        ));
     }
 }

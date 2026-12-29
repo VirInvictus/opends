@@ -11,8 +11,8 @@ editing rules are a port of TimQuester's DarkSunTools
 [`../../CREDITS.md`](../../CREDITS.md)): same character count
 implies the same packed byte count, only 7-bit symbols are
 representable, and the 0x03 terminator may never appear in text.
-Length changes are refused by design -- a length-changing edit is
-a `gpl-asm` detour job (see
+Shorter text needs `--allow-shorter` ([below](#shorter-text)). Longer
+text is a `gpl-asm` detour job (see
 [`../../docs/reference/detour-repairs.md`](../../docs/reference/detour-repairs.md)),
 not a string edit.
 
@@ -78,6 +78,26 @@ file is written. The file starts with `"schema_version": 1`.
 A write goes to a temporary file first and then replaces the target, so
 an interrupted one leaves the old file whole.
 
+### Shorter text
+
+By default a replacement has exactly as many characters as the original;
+pad it with spaces. With `--allow-shorter`, `edit` and `import` also take
+shorter text. The freed bytes are skipped with a `gpl jump` to the next
+instruction, so nothing else in the script moves.
+
+```sh
+gpl-text edit GPLDATA.GFF --id 141 --index 4 --text "Well fought!" \
+  --allow-shorter -o GPLDATA-new.GFF
+```
+
+- It has not been tried in the running game yet. Keep the original file:
+  a shortened string cannot get its old length back.
+- It works for strings of `gpl print string` and `gpl string copy` in
+  `GPL` chunks. Menu texts, strings inside an expression and `MAS` chunks
+  are refused.
+- The jump needs three bytes. If the new text frees only one or two, the
+  tool says so: pad it to the full length or shorten it further.
+
 ## Tests
 
 ```sh
@@ -86,4 +106,5 @@ cargo test -p gpl-text
 
 They cover the refusals, single and batch edits on a small synthetic
 GFF, and, when the games are in `.games/`, an export and import of
-every shipped string that ends byte-identical.
+every shipped string that ends byte-identical, and shorter text for
+strings all over the shipped scripts.

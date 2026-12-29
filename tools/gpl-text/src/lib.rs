@@ -10,15 +10,18 @@
 //! layer here tracks every string operand's packed span (chunk byte
 //! offset + payload length), validates a replacement against those
 //! rules, and splices the repacked payload in place. Length
-//! changes are refused by design; a length-changing edit is a
-//! gpl-asm job (see `docs/reference/detour-repairs.md`), not a string edit.
+//! changes are refused by default; [`replace_strings_shorter`] opts
+//! in to shorter strings, and a longer one is a gpl-asm job (see
+//! `docs/reference/detour-repairs.md`), not a string edit.
 //!
 //! [`batch`] adds the JSON export/import used for translations.
 
-use gpl_disasm::{StringSubType, darksun_tools_codec, disassemble, parse_string_operand_spans};
+use gff_edit::FourCC;
+use gpl_disasm::{
+    Expression, Instruction, StringSubType, darksun_tools_codec, disassemble,
+    parse_string_operand_spans,
+};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
-use std::path::Path;
 use thiserror::Error;
 
 pub mod batch;
@@ -47,6 +50,16 @@ pub enum TextEditError {
     },
     #[error("string {index} is edited twice")]
     EditedTwice { index: usize },
+    #[error(
+        "string {index}: only {freed} byte(s) would be freed and the jump over them needs {SKIP_LEN}; pad the text with spaces to {expected} characters, or shorten it further"
+    )]
+    TooLittleFreed {
+        index: usize,
+        freed: usize,
+        expected: usize,
+    },
+    #[error("string {index}: cannot be shortened: {reason}")]
+    CannotShorten { index: usize, reason: &'static str },
     #[error("the edited chunk does not read back as intended; nothing was changed")]
     VerifyFailed,
     #[error(
@@ -97,6 +110,14 @@ pub fn validate_replacement(
     span: &StringSpan,
     replacement: &str,
 ) -> Result<Vec<u8>, TextEditError> {
+    validate(span, replacement, false)
+}
+
+fn validate(
+    span: &StringSpan,
+    replacement: &str,
+    allow_shorter: bool,
+) -> Result<Vec<u8>, TextEditError> {
     if span.sub_type == StringSubType::Uncompressed {
         // Refused since 0.1.1 (opends #59): the engine's kind-2 form
         // cannot terminate (it shifts instead of rotating), so the
@@ -122,7 +143,7 @@ pub fn validate_replacement(
     if replacement.contains('\x03') {
         return Err(TextEditError::TerminatorChar { index: span.index });
     }
-    if got != expected {
+    if got > expected || (got < expected && !allow_shorter) {
         return Err(TextEditError::LengthMismatch {
             index: span.index,
             expected,
@@ -131,7 +152,7 @@ pub fn validate_replacement(
         });
     }
     let packed = darksun_tools_codec::pack(replacement).ok_or(TextEditError::VerifyFailed)?;
-    if packed.len() != span.packed_len {
+    if packed.len() > span.packed_len || (got == expected && packed.len() != span.packed_len) {
         return Err(TextEditError::VerifyFailed);
     }
     Ok(packed)
@@ -173,34 +194,168 @@ pub fn replace_strings(chunk: &[u8], edits: &[(usize, &str)]) -> Result<Vec<u8>,
     Ok(out)
 }
 
-/// Write `bytes` to `path` through a temporary file beside it, so an
-/// interrupted write leaves the old file whole. A symlink's target is
-/// replaced, not the link, and the file keeps its permissions.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(name);
-    temp_name.push(format!(".{}.tmp", std::process::id()));
-    let temp = target.with_file_name(temp_name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let result = (|| {
-        file.write_all(bytes)?;
-        if let Ok(meta) = std::fs::metadata(&target) {
-            file.set_permissions(meta.permissions())?;
+/// `gpl print string` and `gpl string copy`. The other instruction
+/// with strings of its own is `gpl menu`, whose shortened form has not
+/// been tried in the game.
+const SHORTENABLE: [u8; 2] = [0x4F, 0x0A];
+const GPL_JUMP: u8 = 0x12;
+const GPL_EXIT: u8 = 0x31;
+/// `gpl jump` and its 15-bit target.
+const SKIP_LEN: usize = 3;
+
+/// Like [`replace_strings`], but a replacement may also be shorter.
+/// What follows the string inside its instruction moves up, and a
+/// `gpl jump` over the freed bytes leads to the next instruction, so
+/// nothing else in the chunk moves. The method is DarkSunTools'
+/// `ApplyStringChangesToBytes` (`DarkSunRE/Models/GPLDocument.cs`,
+/// Apache-2.0). Unlike there, a string that cannot be shortened is an
+/// error and not left alone.
+///
+/// Only GPL chunks qualify, and only strings that are an operand of
+/// their own in a `gpl print string` or `gpl string copy`.
+pub fn replace_strings_shorter(
+    kind: FourCC,
+    chunk: &[u8],
+    edits: &[(usize, &str)],
+) -> Result<Vec<u8>, TextEditError> {
+    let (spans, _) = collect_spans(chunk);
+    let count = spans.len();
+    let before = disassemble(chunk).instructions;
+    let mut texts: BTreeMap<usize, &str> = BTreeMap::new();
+    // Per instruction: its edits as (string index, packed text).
+    let mut work: BTreeMap<usize, Vec<(usize, Vec<u8>)>> = BTreeMap::new();
+    let mut equal = Vec::new();
+    for &(index, text) in edits {
+        let span = spans
+            .get(index)
+            .ok_or(TextEditError::IndexOutOfRange { index, count })?;
+        let packed = validate(span, text, true)?;
+        if texts.insert(index, text).is_some() {
+            return Err(TextEditError::EditedTwice { index });
         }
-        file.sync_all()?;
-        std::fs::rename(&temp, &target)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        if text.len() == span.text.chars().count() {
+            equal.push((index, text));
+            continue;
+        }
+        let refuse = |reason| TextEditError::CannotShorten { index, reason };
+        if kind != FourCC(*b"GPL ") {
+            return Err(refuse("only GPL chunks are supported"));
+        }
+        let at = before.partition_point(|i| i.offset <= span.payload_offset);
+        let at = at.checked_sub(1).ok_or(TextEditError::VerifyFailed)?;
+        let ins = &before[at];
+        if !SHORTENABLE.contains(&ins.opcode) {
+            return Err(refuse(
+                "only strings of `gpl print string` and `gpl string copy` are supported",
+            ));
+        }
+        if !strings_stand_alone(ins) {
+            return Err(refuse("the string is part of an expression"));
+        }
+        if ins.offset + ins.length > 0x7FFF {
+            return Err(refuse("a jump cannot reach this far into a chunk"));
+        }
+        work.entry(at).or_default().push((index, packed));
     }
-    result
+
+    let mut out = replace_strings(chunk, &equal)?;
+    for (&at, strings) in &mut work {
+        let ins = &before[at];
+        let end = ins.offset + ins.length;
+        let mut code = out[ins.offset..end].to_vec();
+        strings.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+        for (index, packed) in strings.iter() {
+            let span = &spans[*index];
+            let start = span.payload_offset - ins.offset;
+            if start + span.packed_len > code.len() {
+                return Err(TextEditError::VerifyFailed);
+            }
+            code.splice(start..start + span.packed_len, packed.iter().copied());
+        }
+        let freed = ins.length - code.len();
+        if freed > 0 {
+            if freed < SKIP_LEN {
+                let index = strings[0].0;
+                return Err(TextEditError::TooLittleFreed {
+                    index,
+                    freed,
+                    expected: spans[index].text.chars().count(),
+                });
+            }
+            code.extend([GPL_JUMP, (end >> 8) as u8, end as u8]);
+            code.resize(ins.length, GPL_EXIT);
+        }
+        out[ins.offset..end].copy_from_slice(&code);
+    }
+    verify_shortened(chunk, &out, &spans, &texts, &before, &work)?;
+    Ok(out)
+}
+
+/// True if no string of the instruction is part of an expression.
+fn strings_stand_alone(ins: &Instruction) -> bool {
+    fn nested(token: &Expression) -> bool {
+        match token {
+            Expression::ImmediateString { .. } => true,
+            Expression::RetVal { inner_params, .. } => inner_params.iter().flatten().any(nested),
+            _ => false,
+        }
+    }
+    ins.params
+        .iter()
+        .all(|p| matches!(p[..], [Expression::ImmediateString { .. }]) || !p.iter().any(nested))
+}
+
+/// Read the result back: the edited instructions differ in their
+/// strings only and are followed by the jump, everything else is where
+/// and what it was.
+fn verify_shortened(
+    chunk: &[u8],
+    out: &[u8],
+    spans: &[StringSpan],
+    texts: &BTreeMap<usize, &str>,
+    before: &[Instruction],
+    work: &BTreeMap<usize, Vec<(usize, Vec<u8>)>>,
+) -> Result<(), TextEditError> {
+    let check = |ok: bool| ok.then_some(()).ok_or(TextEditError::VerifyFailed);
+    let texts_of = |spans: &[StringSpan]| -> Vec<(StringSubType, String)> {
+        spans.iter().map(|s| (s.sub_type, s.text.clone())).collect()
+    };
+    let mut want = texts_of(spans);
+    for (&index, &text) in texts {
+        want[index].1 = text.to_string();
+    }
+    check(out.len() == chunk.len() && texts_of(&collect_spans(out).0) == want)?;
+
+    // With the strings blanked, only the instruction's length may differ.
+    let blank = |ins: &Instruction| {
+        let mut ins = ins.clone();
+        ins.string_run = None;
+        for token in ins.params.iter_mut().flatten() {
+            if let Expression::ImmediateString { value, .. } = token {
+                value.clear();
+            }
+        }
+        ins
+    };
+    let after = disassemble(out).instructions;
+    let mut after = after.iter().peekable();
+    for (at, old) in before.iter().enumerate() {
+        let new = after.next().ok_or(TextEditError::VerifyFailed)?;
+        let end = old.offset + old.length;
+        let mut want = blank(old);
+        want.length = new.length;
+        check(blank(new) == want)?;
+        if new.length == old.length {
+            continue;
+        }
+        check(work.contains_key(&at))?;
+        let skip = after.next().ok_or(TextEditError::VerifyFailed)?;
+        check(skip.opcode == GPL_JUMP && skip.length == SKIP_LEN)?;
+        check(out[skip.offset + 1..skip.offset + 3] == (end as u16).to_be_bytes())?;
+        while after.next_if(|i| i.offset < end).is_some() {}
+        check(after.peek().map_or(out.len(), |i| i.offset) == end)?;
+    }
+    check(after.next().is_none())
 }
 
 #[cfg(test)]
@@ -295,5 +450,117 @@ mod tests {
         let spans = spans(&chunk);
         let err = validate_replacement(&spans[0], "\u{3}i").unwrap_err();
         assert!(matches!(err, TextEditError::TerminatorChar { .. }));
+    }
+
+    const GPL: FourCC = FourCC(*b"GPL ");
+
+    /// `gpl print string TEXT, 7`: a number follows the string.
+    fn before_a_number(text: &str) -> Vec<u8> {
+        let mut chunk = vec![0x4F, 0x92, 0x05];
+        chunk.extend(darksun_tools_codec::pack(text).unwrap());
+        chunk.extend([0x00, 0x07]);
+        chunk
+    }
+
+    #[test]
+    fn a_shorter_string_is_followed_by_a_jump() {
+        for (old, new) in [
+            (synth_chunk("0123456789"), synth_chunk("Hi")),
+            (before_a_number("0123456789"), before_a_number("Hi")),
+        ] {
+            // The new instruction, the jump to where the old one ended,
+            // and filler up to there.
+            let next = [0x67, 0x31];
+            let old_code = old.strip_suffix(&[0x67]).unwrap_or(&old);
+            let end = old_code.len();
+            let chunk = [old_code, &next].concat();
+            let mut want = new.strip_suffix(&[0x67]).unwrap_or(&new).to_vec();
+            want.extend([0x12, 0x00, end as u8]);
+            want.resize(end, 0x31);
+            want.extend(next);
+
+            assert!(matches!(
+                replace_strings(&chunk, &[(0, "Hi")]),
+                Err(TextEditError::LengthMismatch { expected: 10, .. })
+            ));
+            let out = replace_strings_shorter(GPL, &chunk, &[(0, "Hi")]).unwrap();
+            assert_eq!(out, want);
+            assert_eq!(spans(&out)[0].text, "Hi");
+        }
+    }
+
+    #[test]
+    fn two_strings_of_one_instruction_share_the_jump() {
+        // `gpl string copy A, B`, then a print that keeps its length.
+        let copy = |a: &str, b: &str| {
+            let mut chunk = vec![0x0A];
+            for text in [a, b] {
+                chunk.extend([0x92, 0x05]);
+                chunk.extend(darksun_tools_codec::pack(text).unwrap());
+            }
+            chunk
+        };
+        let old = copy("Balkazar", "Magnolia");
+        let chunk = [old.clone(), synth_chunk("Hello")].concat();
+        let edits = [(2, "Howdy"), (1, "Mag"), (0, "Bal")];
+        let out = replace_strings_shorter(GPL, &chunk, &edits).unwrap();
+        let mut want = copy("Bal", "Mag");
+        want.extend([0x12, 0x00, old.len() as u8]);
+        want.resize(old.len(), 0x31);
+        want.extend(synth_chunk("Howdy"));
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn a_string_that_cannot_be_shortened_is_an_error() {
+        let long = synth_chunk("0123456789");
+        let shorten = |kind: &[u8; 4], chunk: &[u8], text: &str| {
+            replace_strings_shorter(FourCC(*kind), chunk, &[(0, text)])
+        };
+        // One character fewer frees one byte.
+        assert!(matches!(
+            shorten(b"GPL ", &long, "012345678"),
+            Err(TextEditError::TooLittleFreed {
+                freed: 1,
+                expected: 10,
+                ..
+            })
+        ));
+        assert!(matches!(
+            shorten(b"GPL ", &long, "0123456789x"),
+            Err(TextEditError::LengthMismatch { .. })
+        ));
+        assert!(matches!(
+            shorten(b"MAS ", &long, "Hi"),
+            Err(TextEditError::CannotShorten { .. })
+        ));
+        assert_eq!(
+            shorten(b"MAS ", &long, "9876543210").unwrap(),
+            synth_chunk("9876543210")
+        );
+        // `gpl menu TITLE` with no choices.
+        let mut menu = vec![0x48, 0x92, 0x05];
+        menu.extend(darksun_tools_codec::pack("0123456789").unwrap());
+        menu.push(0x4A);
+        assert_eq!(spans(&menu)[0].text, "0123456789");
+        assert!(matches!(
+            shorten(b"GPL ", &menu, "Hi"),
+            Err(TextEditError::CannotShorten { .. })
+        ));
+        // The last offset a 15-bit jump reaches, and one past it.
+        let near = [vec![0x67; 0x7FF0], long.clone()].concat();
+        assert!(shorten(b"GPL ", &near[..0x7FFF], "Hi").is_ok());
+        let far = [vec![0x67; 0x7FF1], long].concat();
+        assert!(matches!(
+            shorten(b"GPL ", &far, "Hi"),
+            Err(TextEditError::CannotShorten { .. })
+        ));
+    }
+
+    #[test]
+    fn fewer_characters_in_as_many_bytes_need_no_jump() {
+        // Six and seven characters both pack into seven bytes.
+        let out = replace_strings_shorter(GPL, &synth_chunk("seven77"), &[(0, "sixsix")]);
+        assert_eq!(out.unwrap(), synth_chunk("sixsix"));
     }
 }

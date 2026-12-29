@@ -204,7 +204,7 @@ fn every_shipped_string_survives_a_round_trip() {
         for entry in &mut table.strings {
             entry.replacement = Some(entry.original.clone());
         }
-        let (same, changed) = import(&gff, &table).unwrap();
+        let (same, changed) = import(&gff, &table, false).unwrap();
         assert!(same == bytes && changed == 0, "{game}");
         // Change every packed string with an e, then change it back.
         for entry in &mut table.strings {
@@ -213,13 +213,108 @@ fn every_shipped_string_survives_a_round_trip() {
             }
             entry.replacement = Some(entry.original.replace('e', "3"));
         }
-        let (new, changed) = import(&gff, &table).unwrap();
+        let (new, changed) = import(&gff, &table, false).unwrap();
         assert!(changed > 1000 && new.len() == bytes.len());
         let (mut back, _) = export(&Gff::from_bytes(new.clone()).unwrap(), &chunks).unwrap();
         for (entry, old) in back.strings.iter_mut().zip(&table.strings) {
             entry.replacement = Some(old.original.clone());
         }
-        let (restored, _) = import(&Gff::from_bytes(new).unwrap(), &back).unwrap();
+        let (restored, _) = import(&Gff::from_bytes(new).unwrap(), &back, false).unwrap();
         assert!(restored == bytes, "{game}");
+    }
+}
+
+#[test]
+fn shorter_text_needs_the_flag() {
+    let d = Dir::new("shorter");
+    std::fs::write(
+        d.path("in.gff"),
+        gff(["Hello there", "World"], "Hello there"),
+    )
+    .unwrap();
+    let edit = [
+        "edit", "in.gff", "--id", "5", "--index", "0", "--text", "Hi",
+    ];
+    assert!(d.fails(&edit).contains("exactly 11"));
+    d.ok(&[&edit[..], &["--allow-shorter", "-o", "edited.gff"]].concat());
+
+    d.ok(&["export", "in.gff", "--all", "-o", "s.json"]);
+    let mut table = d.table();
+    table["strings"][0]["replacement"] = json!("Hi");
+    d.set_table(&table);
+    let import = ["import", "in.gff", "s.json", "-o", "out.gff"];
+    assert!(d.fails(&import).contains("exactly 11"));
+    d.ok(&[&import[..], &["--allow-shorter"]].concat());
+    let out = std::fs::read(d.path("out.gff")).unwrap();
+    assert_eq!(out, std::fs::read(d.path("edited.gff")).unwrap());
+    assert_eq!(
+        out.len(),
+        std::fs::metadata(d.path("in.gff")).unwrap().len() as usize
+    );
+
+    table["strings"][2]["replacement"] = json!("Hi");
+    d.set_table(&table);
+    let error = d.fails(&[&import[..], &["--allow-shorter"]].concat());
+    assert!(
+        error.contains("MAS 5") && error.contains("only GPL chunks"),
+        "{error}"
+    );
+}
+
+#[test]
+fn list_ends_quietly_when_the_pipe_closes() {
+    let d = Dir::new("pipe");
+    let mut b = GffBuilder::new();
+    b.add_chunk(FourCC(*b"GPL "), 5, print("Hello").repeat(5000));
+    std::fs::write(d.path("in.gff"), b.build().unwrap()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gpl-text"))
+        .current_dir(&d.0)
+        .args(["list", "in.gff", "--id", "5"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+}
+
+/// Shorten every string that qualifies in the shipped scripts.
+#[test]
+fn shipped_strings_can_be_shortened() {
+    let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.games");
+    for game in ["ds1", "ds2"] {
+        let Ok(gff) = Gff::open(games.join(game).join("GPLDATA.GFF")) else {
+            eprintln!("skipping {game}: no game files");
+            continue;
+        };
+        let (mut done, mut refused) = (0, 0);
+        for chunk in gff.chunks().iter().filter(|c| c.kind.0 == *b"GPL ") {
+            let bytes = gff.read_chunk(chunk);
+            let (spans, _) = gpl_text::collect_spans(bytes);
+            let short: Vec<_> = spans
+                .iter()
+                .filter(|s| s.sub_type == StringSubType::Compressed && s.text.len() > 12)
+                .map(|s| (s.index, s.text.chars().take(5).collect::<String>()))
+                .collect();
+            let shorten = |edits: &[(usize, &str)]| {
+                gpl_text::replace_strings_shorter(chunk.kind, bytes, edits)
+            };
+            let all: Vec<_> = short.iter().map(|(i, t)| (*i, t.as_str())).collect();
+            // All at once where a chunk has no menu, else a few by themselves.
+            if shorten(&all).is_ok() {
+                done += all.len();
+            } else {
+                for edit in all.iter().take(8) {
+                    match shorten(&[*edit]) {
+                        Ok(_) => done += 1,
+                        Err(gpl_text::TextEditError::CannotShorten { .. }) => refused += 1,
+                        Err(e) => panic!("{game} GPL {} {edit:?}: {e}", chunk.id),
+                    }
+                }
+            }
+        }
+        assert!(done > 500 && refused > 100, "{game}: {done} / {refused}");
     }
 }

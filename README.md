@@ -28,7 +28,7 @@ written down. Every utility we build gets published.
   | [`gpl-asm`](tools/gpl-asm/) | GPL reassembler and patch authoring: 600/600 corpus chunks round-trip byte-identical. |
   | [`save-inspect`](tools/save-inspect/) | Save-file inspector and editor: dump, diff, edit PCs and items, write back safely. |
   | [`dialog-extract`](tools/dialog-extract/) | Pull NPC dialog out of GPL chunks as JSON, transcript, or browsable HTML. |
-  | [`gpl-text`](tools/gpl-text/) | Edit fixed-length GPL strings, one at a time or as a JSON table for translation. |
+  | [`gpl-text`](tools/gpl-text/) | Edit GPL strings in place, one at a time or as a JSON table for translation. |
   | [`font-extract`](tools/font-extract/) | Extract and repack FONT bitmap fonts, with a transliteration preview. |
   | [`image-extract`](tools/image-extract/) | Decode bitmap chunks to PNG and pack edited PNGs back (sprite modding). |
   | [`region-render`](tools/region-render/) | Composite a region's tiles, walls, and entities into a map PNG or animated GIF, with optional overlays for blocked cells and script triggers. |

@@ -2,8 +2,33 @@
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::{PoisonError, RwLock};
 use std::{env, fs};
+
+/// Held shared to start a program and exclusively to write one. A child
+/// started by another test inherits every open file until its exec, and
+/// Linux refuses to run a program that is open for writing (ETXTBSY).
+static EXECUTABLES: RwLock<()> = RwLock::new(());
+
+fn write_executable(write: impl FnOnce()) {
+    let _guard = EXECUTABLES.write().unwrap_or_else(PoisonError::into_inner);
+    write();
+}
+
+/// `Command::output`, with the lock held until the program has started.
+fn output(command: &mut Command) -> Output {
+    let child = {
+        let _guard = EXECUTABLES.read().unwrap_or_else(PoisonError::into_inner);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    child.wait_with_output().unwrap()
+}
 
 struct Workspace(PathBuf);
 
@@ -30,7 +55,9 @@ impl Workspace {
         fs::write(root.join("Cargo.lock"), "").unwrap();
         fs::write(root.join("fixture.gff"), "").unwrap();
         fs::write(tools.join("VERSION"), "0.0.0\n").unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_opends"), debug.join("opends")).unwrap();
+        write_executable(|| {
+            fs::copy(env!("CARGO_BIN_EXE_opends"), debug.join("opends")).unwrap();
+        });
         fs::copy(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -42,7 +69,8 @@ impl Workspace {
         let bin_dir = root.join("target").join(profile);
         fs::create_dir_all(&bin_dir).unwrap();
         let disasm = bin_dir.join("gpl-disasm");
-        fs::write(
+        write_executable(|| {
+            fs::write(
             &disasm,
             r#"#!/usr/bin/env python3
 import json
@@ -55,28 +83,31 @@ for i, value in enumerate(("[Magnolia", "Magnolia.", "Field", "magnolia", r"back
 "#,
         )
         .unwrap();
+        });
         fs::set_permissions(disasm, fs::Permissions::from_mode(0o755)).unwrap();
         workspace
     }
 
     fn opends(&self, args: &[&str]) -> Output {
-        Command::new(self.0.join("target/debug/opends"))
-            .current_dir(&self.0)
-            .env("PATH", self.0.join("bin"))
-            .args(args)
-            .output()
-            .unwrap()
+        output(
+            Command::new(self.0.join("target/debug/opends"))
+                .current_dir(&self.0)
+                .env("PATH", self.0.join("bin"))
+                .args(args),
+        )
     }
 
     /// A stand-in tool that prints its own path and arguments.
     fn echo_tool(&self, dir: &str, name: &str) {
         let path = self.0.join(dir).join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            &path,
-            "#!/usr/bin/env python3\nimport sys\nprint(*sys.argv, sep='|')\n",
-        )
-        .unwrap();
+        write_executable(|| {
+            fs::write(
+                &path,
+                "#!/usr/bin/env python3\nimport sys\nprint(*sys.argv, sep='|')\n",
+            )
+            .unwrap();
+        });
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -194,17 +225,17 @@ fn tools_beside_opends_win_over_the_other_build() {
     let workspace = Workspace::new("both");
     workspace.echo_tool("target/debug", "gff-cat");
     workspace.echo_tool("target/release", "gff-cat");
-    fs::copy(
-        workspace.0.join("target/debug/opends"),
-        workspace.0.join("target/release/opends"),
-    )
-    .unwrap();
+    write_executable(|| {
+        fs::copy(
+            workspace.0.join("target/debug/opends"),
+            workspace.0.join("target/release/opends"),
+        )
+        .unwrap();
+    });
     for profile in ["debug", "release"] {
-        let output = Command::new(workspace.0.join("target").join(profile).join("opends"))
-            .args(["extract", "x.gff"])
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8(output.stdout).unwrap();
+        let opends = workspace.0.join("target").join(profile).join("opends");
+        let result = output(Command::new(opends).args(["extract", "x.gff"]));
+        let stdout = String::from_utf8(result.stdout).unwrap();
         let want = workspace.0.join("target").join(profile).join("gff-cat");
         assert_eq!(stdout.split('|').next().unwrap(), want.to_string_lossy());
     }

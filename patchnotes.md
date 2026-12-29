@@ -4,6 +4,39 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## gpl-text v0.3.0 (2026-12-29): Allow shorter strings on request
+
+- `edit` and `import` have a new `--allow-shorter` option. The bytes a
+  shorter text frees are skipped with a jump, so nothing else in the
+  script moves. Without the option, text must still have the original's
+  length (#153).
+- It covers `gpl print string` and `gpl string copy` in `GPL` chunks.
+  Menu texts, strings inside an expression and `MAS` chunks are refused.
+  The method is DarkSunTools'. It has not been tried in the running game.
+- `import` replaces all scripts in one pass, not one at a time (#155).
+- A read-only GFF is no longer replaced, and a leftover temporary file no
+  longer blocks a write (#155).
+- `list` ends quietly when its output is cut off, as with `| head`
+  (#156).
+- Library: `write_atomic` moved to `gff-edit`, and `batch::import` takes
+  an `allow_shorter` argument.
+
+## gff-edit v0.8.0 (2026-12-29): Write files safely and replace chunks in one pass
+
+- `gff-cat replace` and `pack-text` write a temporary file first, then
+  put it in place. A failed write used to leave a cut-off GFF, also when
+  the output was the input file (#119).
+- `pack-text` refuses two files for the same chunk, such as `TEXT-1.txt`
+  and `TEXT-01.txt`; one of them used to win by chance. It also refuses
+  an input that is not a GFF when there is nothing to pack (#144).
+- `info` no longer crashes on a damaged file whose chunk count is wrong
+  (#144).
+- `extract-catalogue.py` checks its results before it writes: a failed
+  check now leaves the old catalogues alone. `--game ds2` works without
+  DS1, and `--out` may name a new folder (#146).
+- Library: add `Gff::replace_chunks`, `write_atomic` and
+  `install_pipe_exit_hook` (#155).
+
 ## darkfix-ds1 v0.2.0-beta.8 (2026-12-28): Withdraw two beta fixes
 
 Arkana Mechanika cross-checked the reported script bugs against the

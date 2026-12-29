@@ -3,7 +3,7 @@
 //! The workflow (export to JSON, translate, import) follows
 //! `TimQuester/DarkSunTools`; the format here is OpenDS's own.
 
-use crate::{StringSpan, TextEditError, collect_spans, replace_strings};
+use crate::{StringSpan, TextEditError, collect_spans, replace_strings, replace_strings_shorter};
 use gff_edit::{FourCC, Gff, GffError};
 use gpl_disasm::StringSubType;
 use serde::{Deserialize, Serialize};
@@ -115,9 +115,14 @@ pub fn export(gff: &Gff, chunks: &[(FourCC, i32)]) -> Result<(StringTable, Vec<S
 
 /// Apply a table's replacements to `gff`, all or none. Every entry has
 /// to describe a string this file has, also one without a replacement,
-/// so a table from another version of the game is refused. Returns the
-/// new file and how many strings changed.
-pub fn import(gff: &Gff, table: &StringTable) -> Result<(Vec<u8>, usize), BatchError> {
+/// so a table from another version of the game is refused. With
+/// `allow_shorter`, [`replace_strings_shorter`] does the editing.
+/// Returns the new file and how many strings changed.
+pub fn import(
+    gff: &Gff,
+    table: &StringTable,
+    allow_shorter: bool,
+) -> Result<(Vec<u8>, usize), BatchError> {
     if table.schema_version != SCHEMA_VERSION {
         return Err(BatchError::SchemaVersion(table.schema_version));
     }
@@ -126,7 +131,7 @@ pub fn import(gff: &Gff, table: &StringTable) -> Result<(Vec<u8>, usize), BatchE
         let four = script_kind(&entry.kind)?;
         by_chunk.entry((four.0, entry.id)).or_default().push(entry);
     }
-    let mut patched: Option<Gff> = None;
+    let mut patched: Vec<(FourCC, i32, Vec<u8>)> = Vec::new();
     let mut changed = 0;
     for ((four, id), entries) in by_chunk {
         let four = FourCC(four);
@@ -153,17 +158,21 @@ pub fn import(gff: &Gff, table: &StringTable) -> Result<(Vec<u8>, usize), BatchE
             continue;
         }
         changed += edits.len();
-        let new_chunk = replace_strings(chunk, &edits).map_err(|source| BatchError::Edit {
+        let new_chunk = if allow_shorter {
+            replace_strings_shorter(four, chunk, &edits)
+        } else {
+            replace_strings(chunk, &edits)
+        }
+        .map_err(|source| BatchError::Edit {
             kind: entries[0].kind.clone(),
             id,
             source,
         })?;
-        let bytes = patched
-            .as_ref()
-            .unwrap_or(gff)
-            .replace_chunk(four, id, &new_chunk)?;
-        patched = Some(Gff::from_bytes(bytes)?);
+        patched.push((four, id, new_chunk));
     }
-    let bytes = patched.as_ref().unwrap_or(gff).bytes().to_vec();
-    Ok((bytes, changed))
+    let updates: Vec<_> = patched
+        .iter()
+        .map(|(kind, id, bytes)| (*kind, *id, bytes.as_slice()))
+        .collect();
+    Ok((gff.replace_chunks(&updates)?, changed))
 }
