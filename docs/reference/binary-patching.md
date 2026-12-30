@@ -39,7 +39,7 @@ whole transaction. Ghidra is a manual install, and it needs
 **JDK 21** while Fedora 44 ships only 25 and 26. The working setup
 on this machine, plus the three import traps specific to a
 Borland-overlaid real-mode target, is documented in
-[`dsun-exe-re.md`](dsun-exe-re.md) §7 and summarised in the repo
+[`re-tooling.md`](re-tooling.md) and summarised in the repo
 `AGENTS.md` under "Host RE tooling".
 
 ## 3. Process for one binary fix
@@ -115,7 +115,7 @@ for larger fixes and is not adopted (see `build-environment.md` 2).
 Three checks:
 
 1. **Hash of the patched binary** matches the post-patch hash
-   recorded in the manifest.
+   recorded in the fix's writeup.
 2. **Disassembly** of the patched binary in r2 reads sensibly
    (no garbled instructions).
 3. **In-game**: the bug repro fires the bug on unpatched, does
@@ -126,14 +126,13 @@ Three checks:
 The format disproof (no DOS/4GW; Borland/TLINK VROOM overlaid
 16-bit real mode) and the full evidence chain are in
 [`dsun-exe-re.md`](dsun-exe-re.md) §1. Practical consequence for
-patching: all code is 16-bit; `ndisasm -b 16` or `pwn disasm
-arch='i386', bits=16` is mandatory: a 32-bit decode produces
+patching: all code is 16-bit, so use `ndisasm -b 16`: a 32-bit decode produces
 convincing garbage without erroring.
 
 ## 5. Risks
 
 - **Wrong-version binary**. A patch built against DS2 1.10 will
-  not apply cleanly to DS2 1.0 or 1.02. The manifest's source
+  not apply cleanly to DS2 1.0 or 1.01. The manifest's source
   hash check is the line of defense.
 - **Compounding patches**. Two fixes that touch nearby bytes can
   conflict. The applier checks each `expect` independently: if

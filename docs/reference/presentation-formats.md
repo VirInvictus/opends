@@ -85,8 +85,8 @@ Per-kind facts: BMP world sprites 2,543 DS1 / 3,974 DS2; TILE
 16x16 tiles 6,370 / 3,043; WALL 664 DS1-only; ICON 292 / 400
 (1-4 frames, mostly 16x16, plus some 300x10 bars); PORT
 portraits 112 x 32x32 (DS1, RLE) vs 178 x 72x72 (DS2, PLNR);
-CBMP 136 DS2-only (creature colour-map anims). The one
-undecoded image family: BMA cinematic frames (section 4).
+CBMP 136 DS2-only (creature colour-map anims). BMA cinematic frames
+have their own codec ([`cinematics-ds1.md`](cinematics-ds1.md)).
 
 ## 2. UI resources
 
@@ -162,11 +162,10 @@ pre-decode inventory, its open item resolved.)
   320x200 stills, palettes, cinematic music (GSEQ 26..29). BMA
   structure pinned: each chunk is a chain of standard bitmap
   containers (1..92 frames of 320x200); frame bodies are a
-  byte-opcode stream (keyframes + ~5-byte deltas) whose codec
-  is the ONE undecoded piece of the image family, with ACF's
-  script opcodes beside it (no public decoder exists; the
-  engine path is the `CINE.GFF`/`BMA `/`ACF ` FOURCC use in
-  DSUN.EXE).
+  byte-opcode stream (keyframes + ~5-byte deltas). The codec and
+  the ACF script opcodes are decoded in
+  [`cinematics-ds1.md`](cinematics-ds1.md), which also corrects
+  the counts above.
 - **DS2**: five external files verified as standard Autodesk
   FLI (magic 0xAF11, 320x200x8, ~10 fps, 284-1,398 frames,
   19.5 MB total), engine-driven from `%c:\CINE\%u.FLI`; the

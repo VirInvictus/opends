@@ -12,7 +12,7 @@ OpenDS is a community toolkit for SSI's Dark Sun CRPGs (Shattered Lands 1993, Wa
 
 Read [`spec.md`](spec.md) before changing semantics, and [`roadmap.md`](roadmap.md) for current phase status. The Godot spike is historical, and a replacement engine is out of scope. Preserve the spike and its evidence; do not treat its old handoffs or checklists as current tasks. See spec.md §12.
 
-**Tools come before patches.** Do not propose patch-authoring work (Phase 6 onward in roadmap.md) until the toolkit phases are mature. Anything that makes the digging easier wins.
+**Tools come before patches.** The toolkit phases are done and patch work (phases 7 to 10 in roadmap.md) is open, but anything that makes the digging easier still wins.
 
 ## Repository layout
 
@@ -36,7 +36,7 @@ The full suite passes in debug mode. (The old "known-flaky debug_assert_eq in gp
 
 Many Rust tools have **corpus tests** that walk every shipped GFF in `.games/ds1/` and `.games/ds2/` and assert a round-trip / parse / decode invariant (e.g. `gff-edit/tests/corpus_roundtrip.rs`). These need the games extracted under `.games/` (see below); without them the corpus tests skip.
 
-House convention for real-file fixtures: when a verification needs actual user files (books, media, anything from the live library), copy them into an in-repo `testing_facility/` scratch directory and remove it when the work lands; never point a test or smoke check at live user data (codified 2026-12-17).
+Never point a test or smoke check at live user data or write into `.games/`. Copy what it needs into `scratch/` (gitignored) and remove the copy when the work lands. `testing_facility/` holds the GOG installers and `.testing_facility/` the QA rig; neither is scratch space.
 
 Python tools run directly:
 
@@ -63,13 +63,14 @@ DOSBox runs that launch the actual game must use **overlay mounts** so writes ne
 
 ## Reference checkouts
 
-Five upstream RE projects are cloned into dot-prefixed directories (gitignored) for cross-reference. They are read-only research material, not modifiable:
+Six upstream RE projects are cloned into dot-prefixed directories (gitignored) for cross-reference. They are read-only research material, not modifiable:
 
 - **`.dsun_music/`**: John Glassmyer's tools. Source of the GFF *writer* policy (in-place if it fits, append otherwise), the GFFI segmented-chunk cross-reference layout, and the PLAN frame decoder.
 - **`.dsoageofheroes/`**: paulofthewest's organization. `libgff` is the deepest public GFF/GPL reverse-engineering; the 129-entry opcode catalogue, GPL_* constants, and 7-bit packed inline string decoder all come from here. `soloscuro-archive` is the closest public partial GPL VM.
 - **`.dso-online/`**: greg-kennedy's DSO research mirror (AGPL-3.0, research-only, do not vendor). Its `tools/symbols.txt` has 3,530 function records and 3,527 distinct function names. It is the primary source for `tools/gpl-disasm/syms/functions.toml`. The three DS1 catalogue names and their address evidence are documented in [DSO symbols](docs/reference/dso-symbols.md).
 - **`.darksun-recompiled/`**: daaki85's static recompilation of both games to C. The MIT license covers upstream's own code, tools, and docs. Players generate game material from their own GOG copies. Third-party components retain their licenses. Use the read-only checkout and [upstream status](https://github.com/daaki85/darksun-recompiled/blob/816ab9ffe326a0c75200b32e883581c2eefe1c20/docs/STATUS.md) for runtime comparisons. The [upstream project reference](docs/reference/upstream-projects.md) records the verified revision, and the [November 23 cross-read](docs/reports/daaki85-crossread-2026-11-23.md) records the earlier snapshot.
 - **`.darksun-obsidian-edition/`**: daaki85's GPL-3.0 DS1 mod; the primary source of the 2026-11-17 findings relay ([`docs/reference/known-bugs.md`](docs/reference/known-bugs.md) §3.7) and the dice-log oracle. Same cross-read record as above.
+- **`.darksunrus/`**: artnavsegda's MIT continuation of yuan-ti: the Godot 4 engine, a Russian translation pipeline and a region map viewer. The [December 19 mining record](docs/reports/darksunrus-mining-2026-12-19.md) lists what we took from it.
 
 When porting logic from any of these, cite the upstream file/function in a code comment AND add a row to `CREDITS.md`. We follow attribute-everything as policy.
 
@@ -87,7 +88,7 @@ Installed on Brandon's machine 2026-08-08. **None of this is a repo dependency**
 | `pwntools` | uv tool, Python 3.13 | ⚠ Its 16-bit assembly path is broken for this target (`Invalid arch/bits combination: i386/16`); patch-byte authoring goes through system nasm via `tools/exe-patch --asm` (see `docs/reference/re-tooling.md`). |
 | **REA** (`rea`, morluto/rea 6.8.0) | `~/.local/lib/node-v24.22.2-linux-x64/bin/rea` (private Node; system Node is below its floor) | Agent-driven Ghidra decompilation (`rea decompile --file-offset ...`, MCP registered in ZCode). Runs on `tools/ovr-carve` output; see `scratch/rea-bridge/` history and the patchnotes. The ZCode MCP lane times out on DSUN.EXE's ~90 s first import (30 s tool cap), so heavy decompiles go through the CLI. |
 
-**Four things to know before pointing Ghidra at these binaries.** Full detail in [`docs/reference/dsun-exe-re.md`](docs/reference/dsun-exe-re.md) §7.
+**Four things to know before pointing Ghidra at these binaries.** Full detail in [`docs/reference/re-tooling.md`](docs/reference/re-tooling.md).
 
 1. ⚠ **Do not install an LE/LX loader extension.** The top search result for "Ghidra + DOS game" is `ghidra-lx-loader`, for the linear-executable format DOS/4GW emits. `dsun-exe-re.md` §1 disproved that format for these binaries on 2026-08-08. It cannot load them, and having it installed only re-suggests the wrong model.
 2. **The MZ loader already selects `x86:LE:16:Real Mode`** (verified headless against 12.1.2), so an MZ import needs no manual language choice. ⚠ It *is* needed for a raw-binary import, and getting the width wrong does not error, it produces convincing nonsense (same class of bug as the `CS_MODE_32` line that sat in the §6 reproduce recipe until 2026-08-08).
@@ -111,7 +112,7 @@ The Rust tools form a stack; later tools consume earlier ones via the workspace:
 - `gff-edit` is the foundation; every GFF read/write goes through it.
 - `gpl-disasm` reads GPL/MAS chunks via `gff-edit` and emits JSON or annotated text. Its `--json` output is the contract that `gpl-asm`, `dialog-extract`, and `opcode-fuzz` consume.
 - `gpl-asm` round-trips `gpl-disasm` output back to bytecode. 600/600 corpus chunks are byte-identical; preserve that invariant.
-- `image-extract` decodes bitmap chunks; `region-render` composites tiles + walls + entity sprites and (as of v0.6.0) animates entities via `image-extract`'s multi-frame decoder; as of v0.8.0 it also animates the VGA colour-cycle palette (`--animate-palette`, the decoded DS1 boot ranges), and as of v0.9.0 overlays ETAB index numbers (`--annotate`).
+- `image-extract` decodes bitmap chunks; `region-render` composites tiles + walls + entity sprites and (as of v0.6.0) animates entities via `image-extract`'s multi-frame decoder; as of v0.8.0 it also animates the VGA colour-cycle palette (`--animate-palette`, the decoded DS1 boot ranges), as of v0.9.0 it overlays ETAB index numbers (`--annotate`), and as of v0.10.0 blocked cells and script triggers (`--overlay-gmap`, `--overlay-triggers`).
 - `dialog-extract` and `opcode-fuzz` consume `gpl-disasm --json`. `save-inspect` reads GFFs itself, in Python.
 - `exe-patch` resolves `ovr:`/symbol addresses by consuming `ovr-map --json` (subprocess, the same contract pattern); it never parses the FBOV chain itself, so the descriptor walk keeps one implementation.
 

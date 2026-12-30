@@ -233,7 +233,9 @@ Each fix:
    survives renumbering.
 4. Is **on by default** if it is a clear bug.
 5. Is **off by default** if it is balance-affecting (XP exploits,
-   item duplication, etc.). User can enable with `--enable`.
+   item duplication, etc.), if it is an option rather than a fix, or
+   while it is a beta fix waiting for runtime QA. User can enable
+   with `--enable`.
 6. Has a regression test: the bug is reproducible on a clean install,
    and the bug is gone on a patched install.
 
@@ -385,6 +387,12 @@ opends/
 ├── roadmap.md
 ├── patchnotes.md
 ├── CREDITS.md              # per-feature upstream attribution
+├── AGENTS.md               # guidance for coding agents
+├── CONTRIBUTING.md
+├── Cargo.toml              # the Rust workspace
+├── justfile                # the same gates CI runs
+├── ruff.toml               # the pinned Python linter
+├── .github/                # CI, release workflow, issue templates
 ├── LICENSE
 ├── logo.svg
 ├── .gitignore              # .games/, scratch/
@@ -411,6 +419,7 @@ opends/
 │   ├── gpl-disasm/         # GPL bytecode disassembler
 │   ├── gff-edit/           # GFF chunk editor (Rust)
 │   └── ...                 # one folder per tool
+├── port-spike/             # the closed Godot spike (section 12)
 └── .games/     (gitignored) # GOG installers + unpacked
                              # game files (.games/ds1, ds2)
 ```
@@ -501,8 +510,7 @@ this prematurely. One repo until friction proves we need two.
 
 ## 14. Open questions
 
-- Do we want one umbrella repo (current plan) or two repos
-  (`darkfix-ds1`, `darkfix-ds2`)? Current: umbrella with subfolders.
+- ~~One repo or two~~ RESOLVED: one umbrella repo with subfolders.
 - ~~License~~ RESOLVED 2026-09-15 (Brandon): the patches are
   MIT, same as the tooling; each `dsN-patch/` carries a LICENSE
   and `build-release.sh` stages it into the player zip. (The

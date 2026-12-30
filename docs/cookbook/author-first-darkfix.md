@@ -85,7 +85,7 @@ disassembly's offset annotations are byte-accurate).
 Binary surface: `ovr-map --disasm <seg>` names entry points; a
 site report in `docs/reference/dsun-exe-re.md` (or the fix writeup) is
 mandatory before authoring. `ovr-map --syms` catalogue names and
-string-xref anchors (via `scripts/xref-string.py`) are the
+string-xref anchors (via `tools/ovr-map/scripts/xref-string.py`) are the
 evidence chain.
 
 *Worked example (fix.ds1.deadtriggers):* site location was
@@ -164,14 +164,15 @@ In `dsN-patch/`:
   `SOURCE_SHA256`, and `REPAIRS` or `EDITS`).
 - `manifest.toml`: add the fix under `[[fixes]]` with a one-line
   `summary` for players and its default on/off state (on for clear
-  bugs, off for balance-affecting ones).
+  bugs; off for balance changes, options, and beta fixes waiting for
+  runtime QA).
 - The manifest's `[target.files]` must hash every file the fix
   touches.
 
 ## 8. Release it
 
 - Bump `dsN-patch/VERSION`, add the `patchnotes.md` entry
-  (newest first), tick the roadmap boxes.
+  (newest first), tick the roadmap box if the fix has one.
 - Tag `darkfix-<game>-vX.Y.Z` at the release commit (message =
   the patchnotes entry, verbatim).
 - The player README install section in `dsN-patch/README.md`

@@ -118,5 +118,5 @@ touches an install. The player-facing applier
 (`ds1-patch/scripts/apply.py`) reads absolute offsets and fingerprints
 from the `EDITS` or `REPAIRS` list in each `fixes/*.py`, which is
 exactly what a validated script resolves to. Its `manifest.toml` only
-names the fixes and the hashes they apply to. `--json` emits the resolved offsets so packaging can
-be mechanical when Phase 6 needs it.
+names the fixes and the hashes they apply to. `--json` emits the
+resolved offsets for other tools.

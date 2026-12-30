@@ -5,6 +5,12 @@ mystery item and looking at it in-game. Builds
 `tools/save-inspect/syms/items.toml` one row at a time. No RE
 needed.
 
+Look the id up first: the generated item catalogues
+([DS1](../catalogues/item-catalogue-ds1.md),
+[DS2](../catalogues/item-catalogue-ds2.md)) name every item in the
+games' object databases. An inventory shows the id negated, so `-746` is
+row 746. Use this walkthrough to check a name in the game.
+
 **Time per item**: 30 seconds in the toolkit + however long
 DOSBox takes you to alt-tab and check the inventory.
 **Risk**: low. Edits land in `quantity=0` slots only; backups
@@ -108,7 +114,7 @@ Add the row:
 ```toml
 [[item]]
 id    = -746
-name  = "Iron Sword"  # or whatever you actually saw
+name  = "Arrow"  # what the inventory screen shows
 notes = "DS2; found in Anathea's slot 0 default loadout"
 ```
 
@@ -121,7 +127,7 @@ PC 1 'Anathea' (CHAR 30) inventory (27 item(s)):
 
   Slot     ID  Qty  Chg SlotKind   Name (from syms/items.toml)
   --------------------------------------------------------------
-     0   -746   20    0 ARM        Iron Sword
+     0   -746   20    0 ARM        Arrow
 ```
 
 The catalogue takes effect immediately.
@@ -151,23 +157,14 @@ potions, scroll types) get tagged. The long tail (rare quest
 items, unique magical items) gets tagged opportunistically as
 you encounter unknown ids in `list-items`.
 
-## Why this beats RE'ing the binary
+## Why check in the game
 
-The alternative is dumping the engine's item table from
-`DSUN.EXE` via radare2 / Ghidra and pairing each entry's name
-string with its id. That works but: it requires deep
-disassembly skill, the item table's structure is undocumented,
-and a lot of items have names assembled from multiple strings
-("Iron" + "Sword" via two pointers in different tables).
-
-The empirical bootstrap is shallower work: anyone who can
-play the game can run it: and the catalogue gets validated
-against the player-visible truth in one step. The two
-approaches converge to the same `items.toml` either way.
+The catalogues read the names from the game files. This walkthrough
+checks them against what the player sees.
 
 ## Related cookbook entries
 
 - [`edit-pc-hp.md`](edit-pc-hp.md) for editing PC stats /
   HP / XP.
-- (planned) `add-inventory-slot.md` once `give-item` lands and
-  the chunk-growth path is RE'd.
+- `save-inspect give-item` adds a slot when a PC has no empty one; it
+  has no walkthrough yet.

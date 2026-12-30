@@ -8,7 +8,8 @@ every chunk kind the corpus carries is documented in
 docs/reference/file-formats.md and registered here, and the
 documented-but-never-shipped remainder is closed by the census in
 file-formats.md 1 (none of the 21 ever shipped in DS1/DS2
-material). The report below is the output of 2026-10-06.
+material). The report below is the output of 2026-10-06; a run on
+2026-12-30 with gff-edit 0.8.0 gave the same result.
 
 # GFF format coverage report (machine-generated, `format-coverage.py`)
 #

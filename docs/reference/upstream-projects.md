@@ -305,8 +305,8 @@ the rest of the repo:
   belongs in a port.
 - **Cross-check nuggets already folded in**: the 0x02
   uncompressed-string shape note (their "2-bit rotation, 0xC0
-  terminator" independently corroborates our 2026-09-19 decode,
-  [`gpl-vm.md`](gpl-vm.md)), and the FONT/name-pool facts behind
+  terminator" matched our 2026-09-19 decode; both were corrected on
+  2026-12-19, see [`gpl-vm.md`](gpl-vm.md)), and the FONT/name-pool facts behind
   [`file-formats.md`](file-formats.md) §FONT/§NAME.
 
 2026-11-23: upstream moved into the animation lane Tim flagged in

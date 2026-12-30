@@ -113,7 +113,7 @@ snippet.
 ```json
 {
   "tool": "dialog-extract",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "source": "/path/to/GPLDATA.GFF",
   "method": "gpl-disasm --json consumer",
   "text_source": "/path/to/RESOURCE.GFF",

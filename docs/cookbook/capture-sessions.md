@@ -11,9 +11,9 @@ harness, so the installs are never writable (overlay mounts; see
 Goal: convert `save-inspect`'s speculation rows into per-id
 semantics, one in-game action at a time. The big two are decoded
 structurally already (SAVE/1 = the 320-slot actor record array,
-DS1 32-byte / DS2 37-byte records; SAVE/7 = the 1050x8 visible-
-object array; `docs/reference/engine-quirks.md` entry 12), so card-A pairs
-now fill in the per-field map inside an actor record: position,
+DS1 32-byte / DS2 37-byte records; the visible-object array is
+SAVE/7 in DS2 and SAVE/8 in DS1, where SAVE/7 is the item pool;
+`docs/reference/engine-quirks.md` entry 12), so card-A pairs now fill in the per-field map inside an actor record: position,
 facing, sprite, HP. Then SAVE/2-4 and /7-9, the u16 scalar family
 at 10..17, and the 51-byte SAVE/18 boolean array.
 
@@ -81,8 +81,9 @@ into `ds2-patch/fixes/fix.ds2.mines-elevator.md`.
 ## Card C: the Phase 7-10 ladder
 
 - Phase 7 (the fix): needs Card B's capture first; then the
-  fix itself is GPL-layer (add the missing tport to GPL-287's
-  handler), reproducible via `repro --diff` (FIX CONFIRMED =
+  fix itself. Its layer (script or EXE) depends on what the capture
+  shows; engine-quirks entry 6 has both candidates. It is reproducible
+  via `repro --diff` (FIX CONFIRMED =
   baseline FAIL, patched PASS), and verified over a full
   playthrough.
 - Phase 8/9 (the sweeps): each bug in `known-bugs.md` needs the

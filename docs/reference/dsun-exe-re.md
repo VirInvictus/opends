@@ -2,8 +2,9 @@
 
 The Dark Sun engine lives in `DSUN.EXE`. Both DS1 (*Shattered
 Lands*, 611 KB) and DS2 (*Wake of the Ravager*, 634 KB) ship one
-under that name; they descend from the same Watcom C/C++ codebase
-but were compiled separately. This page is the maintainer's index
+under that name; they descend from the same C codebase
+but were compiled separately (Borland C++; the Watcom names in our
+notes come from the later DSO build). This page is the maintainer's index
 into the engine binary: where to look, what's known, and what
 each finding unlocks for the rest of the toolkit. If you're new
 to the engine, read [`research.md`](research.md) first; this page
@@ -90,7 +91,7 @@ read offline.
 int load_resource(uint32_t fourcc, int id, void far *out_buf);
 ```
 
-Calling convention (cdecl, Watcom): args pushed right-to-left,
+Calling convention (cdecl): args pushed right-to-left,
 caller cleans up. The setup pattern at every call site is the
 same six instructions:
 
@@ -333,14 +334,11 @@ DS1's engine, for some region-derived id `si`, attempts:
    continue to step 2.
 2. `load_resource('CPAL', si, &cpal_buf)`.
 
-CMAT is the **colour remap table** (libgff has no documented
-consumer; sizes in `RESOURCE.GFF` are 41,368 and 21,643 bytes,
-consistent with bulk remap data, not a 768-byte palette). CPAL
-is the **custom palette** (full 768-byte PAL replacement). The
-fall-through behaviour means the engine prefers a CMAT *delta*
-over a CPAL *replacement* when both could apply: each region
-either uses a tweak of the base palette (CMAT) or a full custom
-palette (CPAL), not both.
+CMAT is a **full-screen still image**, not a colour table: a bitmap
+container with one BMA-coded frame. CPAL is that still's 768-byte
+palette. Decoded 2026-10-06; see the CMAT and CPAL sections of
+[`file-formats.md`](file-formats.md). The old reading of this page,
+a "colour remap" preferred over a palette replacement, was wrong.
 
 `RESOURCE.GFF` ships two of each:
 
@@ -349,12 +347,8 @@ palette (CPAL), not both.
 | `CMAT` | 200, 300 | 41,368 / 21,643 |
 | `CPAL` | 200, 300 | 768 / 768 |
 
-So `si` resolves to one of `{200, 300}` at this call site,
-meaning the engine recognises **two palette families** keyed on
-some region property. Likely candidates: outdoor/desert vs.
-interior/dungeon; biome; or daytime/nighttime variant. The
-mapping of region number to family id is in the calling routine
-(not yet decoded).
+So `si` resolves to one of `{200, 300}` at this call site: two stills,
+each with its own palette. What they show is open.
 
 ### DS2 dropped CMAT entirely
 
@@ -393,7 +387,7 @@ in a 32-bit code segment.
 ### 4.2 The DS1 palette-helper cluster at `0x1168c..0x116f3`
 
 Four adjacent 16-bit far-call routines back-to-back. Per-entry
-prologue is the standard Watcom shape (`55 8b ec ... cb`). These
+prologue is the standard shape (`55 8b ec ... cb`). These
 are the lowest-level VGA primitives:
 
 | File offset | Signature | What it does |
@@ -698,7 +692,7 @@ subsection but not a working `--animate` flag, so
 `region-render` stayed at v0.5.0 at the time. Superseded
 2026-09-10: v0.8.0 shipped `--animate-palette` (the decoded DS1
 boot colour-cycle ranges, driven by this subsection's findings);
-the tool is at 0.9.0.
+later versions are in its README.
 
 #### 4.5.6 Registration found: `StartCycle` / `StopCycle` (2026-09-06)
 
@@ -786,11 +780,9 @@ order of value to the toolkit:
    exists to find. The better prize replaced it: the save/region
    module is string-anchored instead (see §3.3's breadcrumbs and
    the `syms/ds1.toml` anchors; survey §9.1).
-2. **The CMAT format**. With two known instances at 41,368 and
-   21,643 bytes, the per-entry layout should be derivable from
-   how the engine consumes the buffer. The success path after
-   `or ax, ax; jne` (at `0x56ae5 + 0x7b = 0x56b60`) is the
-   consumer's code window.
+2. **RESOLVED 2026-10-06: the CMAT format.** A bitmap container with
+   one BMA-coded frame ([`file-formats.md`](file-formats.md), the CMAT
+   section).
 3. **RESOLVED 2026-09-06: the animated palette cycle
    routine.** Found, decoded, and its registration API with
    it: the pump at DS1 `0x287fc` / DS2 `0x2cfdc`, the
@@ -799,8 +791,9 @@ order of value to the toolkit:
    `0x288a4` reference in this item is `0x28894`, corrected
    in §4.3). The earlier `0x23067` identification stays
    retracted (§4.4).
-4. **DS2's palette source**. With CMAT/CPAL gone, DS2 must select
-   a region palette some other way. Cross-check the four DS2
+4. **DS2's palette source**. DS2 region files carry their own `PAL `
+   chunk, which `region-render` uses. Still open is which code loads
+   it: cross-check the four DS2
    `'PAL '` push sites (`0x2b770`, `0x68ab5`, `0x71f94`,
    `0x8db24`) against the DSO symbol table to identify the
    region-render path vs. the menu/title path.
@@ -819,8 +812,9 @@ All of section 2 / 3 was extracted with Python against the raw
 file bytes. Radare2 can't auto-load the Borland/TLINK overlay
 (§1; the old text here said "DOS/4GW DPMI overlay", same
 mistake), so byte-pattern search was the working tool. The
-minimal recipe below still stands, but see §7 for the tooling
-that now supersedes hex-search for anything overlay-aware.
+minimal recipe below still stands, but see
+[`re-tooling.md`](re-tooling.md) for the tooling that now supersedes
+hex-search for anything overlay-aware.
 
 ```python
 import re
@@ -850,8 +844,8 @@ enough that hand-decoding catches it.
 - [`dso-symbols.md`](dso-symbols.md) is the DSO function-name
   cross-reference; pair findings on this page with candidate
   names from there.
-- [`file-formats.md`](file-formats.md) documents the `CPAL`
-  chunk layout. CMAT is the open piece called out in section 4.
+- [`file-formats.md`](file-formats.md) documents the `CMAT` and `CPAL`
+  chunk layouts.
 - [`research.md`](research.md) is the per-game GFF survey that
   established the CMAT/CPAL chunk inventory referenced above.
 - [`upstream-projects.md`](upstream-projects.md) links to the

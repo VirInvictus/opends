@@ -181,7 +181,8 @@ single-frame PNG. The marker references the ETAB order that
 listing tools use; entity *names* stay out until the OBJEX name
 chain is decoded (no NAME chunks exist in SEGOBJEX; the engine's
 name tables are undecoded). Composes with the single-frame PNG
-path only; `--gif` / `--animate-*` conflict.
+path only; it conflicts with `--gif`, `--animate-*` and
+`--no-entities`.
 
 ## `--overlay-gmap` and `--overlay-triggers`
 

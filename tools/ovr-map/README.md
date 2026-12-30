@@ -169,7 +169,7 @@ it runnable from this checkout, is in `docs/reference/re-tooling.md`.
 ### Helper scripts (`scripts/`)
 
 - `propose-exe-symbols.py`: the naming-campaign worklist
-  generator (see the roadmap's 5.6.1): `--census` resolves every
+  generator: `--census` resolves every
   overlay far-call to exact `seg:off` resident targets with
   `55 8B EC` evidence marks, `--strings` finds source-file string
   anchors beside the DSO prefix census, and `--anchors` renders
@@ -198,8 +198,8 @@ Maps a small synthetic EXE end to end, then asserts the structural
 invariants against `.games/ds1` and `.games/ds2`. That second part
 skips cleanly when they are absent, matching the corpus-test pattern
 of the Rust tools. It lives in the tool rather than a separate suite
-because the Python tools here are single-file and the repo has no Python
-test harness (CI gates them with ruff plus `compileall`).
+because the Python tools here are single-file. CI runs every tool's
+`--selftest`, next to ruff and `compileall`.
 
 Checked: FBOV present at the image end, at least one non-empty segment,
 no descriptor range past EOF, no segment starting before the overlay

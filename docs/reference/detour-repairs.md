@@ -13,16 +13,18 @@ repair must pass before it ships.
 
 ## 1. The problem it solves
 
-Every darkfix shipped so far is a same-length edit: the replace
-bytes are exactly the expect bytes' size, so no address moves and
-no chunk grows. The 2026-10-07 DS1 sweep triage kept hitting fixes
+Every darkfix before 0.2.0-beta.1 was a same-length edit: the replace
+bytes were exactly the expect bytes' size, so no address moved and
+no chunk grew. The 2026-10-07 DS1 sweep triage kept hitting fixes
 that need inserted instructions and parking them as
 FIX-CANDIDATE (needs chunk growth):
 
 - 3.2(1b) Battlefield rescued slave stops following: re-issue the
-  follow order after a zone transition.
+  follow order after a zone transition (shipped in 0.2.0-beta.4,
+  withdrawn in beta.8: the script it extends never runs).
 - 3.2(2) Alhena never appears: neutralize the GF123 early exit for
-  the post-war case (if-depth rebalancing).
+  the post-war case (shipped in 0.2.0-beta.4,
+  `fix.ds1.alhena-campfire`).
 - 3.2(4) Rebel Mindhome re-ask: a wider test with `gflag[695]` in
   the GPL-204 router (shipped as a detour in 0.2.0-beta.9,
   `fix.ds1.mindhome-reask`).
@@ -156,10 +158,10 @@ is [`../reports/gate-review-yuan-ti-2026-11-13.md`](../reports/gate-review-yuan-
 3. Assemble check: 250/250 chunks reassemble byte-identical
    through `gpl-asm` with validation on (patched chunks to the
    expected patched bytes, untouched chunks to originals).
-4. Runtime QA: pending (Brandon's DOSBox sessions; the checklist
-   is exchange-yuan-ti-2026-11-13.md §4).
-5. Credit: the v0.1.4 release carries the names; per-fix credit
-   rides each shipping release.
+4. Runtime QA: pending (issue #18; the checklist is the
+   [QA packet](../qa/qa-packet-ds1-script-repairs-beta.md)). The fixes
+   ship off by default until it passes.
+5. Credit: every release that ships one names its source.
 
 ## 6. Implementation status
 
@@ -187,18 +189,12 @@ and the 15-bit reach guard are tested in parse.rs). The first
 source-authored detour fix to use it is the Legcrusher dialog
 guard set (issue #20).
 
-## 7. What this unblocks
+## 7. What it unblocked
 
-- **Re-opened triage rows** (ours to author once the applier
-  supports detours): 3.2(1b), 3.2(2), and the re-ask half of
-  3.2(4).
-- **yuan-ti implementations to review** under the same gate:
-  3.2(1a) (Calvin's range-widening design vs our persistent-flag
-  candidate; balance-class, off by default either way), 3.2(1c)
-  (his three messenger detours at our named sites), 3.2(4)'s bonus
-  half (his XP-award gate).
-- **The 17 yuan-ti discoveries** ([`known-bugs.md`](known-bugs.md)
-  §3.6): reviewed, then authored as our fixes with credit, at the
-  cadence the runtime QA sessions allow. The dialog-inventing class
-  (Legcrusher guards) ships only with the deliberate
-  no-invented-behavior exception recorded there.
+- Our own parked triage rows: 3.2(2) and the re-ask half of 3.2(4) ship
+  as `fix.ds1.alhena-campfire` and `fix.ds1.mindhome-reask`. 3.2(1b),
+  the battlefield slave, was withdrawn and waits for a runtime check.
+- The yuan-ti repairs: 3.2(1a), 3.2(1c), the bonus half of 3.2(4) and
+  Calvin's own 17 discoveries ([`known-bugs.md`](known-bugs.md) §3.6)
+  ship as fixes 003 to 009. The Legcrusher guards add new dialog lines,
+  a deliberate exception to our rule against invented behavior.

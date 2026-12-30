@@ -53,7 +53,7 @@ surfaces and try again.
 Workflow detail in [`gpl-bytecode.md`](gpl-bytecode.md).
 Quick version:
 
-1. `gpl-disasm .games/dsN/GPLDATA.GFF > scratch/<bug-id>/dump.gpl.s`
+1. `gpl-disasm .games/dsN/GPLDATA.GFF --all -o scratch/<bug-id>/`
 2. Locate the chunk responsible (search for dialog strings,
    item names, NPC names: they tend to be embedded in or
    adjacent to the relevant chunk).
@@ -202,10 +202,6 @@ This is the catch-net for "fix A interacts badly with fix B."
 4. Commit. Suggested message:
    `dsN: fix.dsN.<short-id>: one-line summary`.
 
-(Per house rule, see `AGENTS.md` under "Git habits": informative
-commit messages shown before committing; the standing push grant
-covers verified work, force-pushes stay approval-gated.)
-
 ## 7. Ship
 
 When the next minor version is ready:
@@ -229,10 +225,11 @@ When the next minor version is ready:
    release's full patchnotes entry, not a summary): extract the
    entry verbatim into a file, then
    `git tag -a darkfix-dsN-vMAJOR.MINOR.PATCH --cleanup=verbatim -F <file> <release-commit>`.
-5. Push. Create a GitHub release and attach the zip. From the
-   next darkfix tag onward the `release zip` workflow does this
-   automatically on the tag push (and on a manual dispatch with a
-   tag input, for a release that already exists). A version with a
+5. Push the tag. The `release zip` workflow builds the zip, creates the
+   GitHub release and attaches it. GitHub sometimes drops the event:
+   check `gh run list --workflow release.yml`, and if no run appears
+   within a few minutes, start it with
+   `gh workflow run release.yml -f tag=<tag>`. A version with a
    prerelease part, such as `0.2.0-beta.8`, becomes a GitHub
    prerelease; if a release already exists and is marked the other way
    round, the workflow stops and says how to correct it.

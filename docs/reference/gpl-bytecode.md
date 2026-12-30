@@ -13,7 +13,7 @@ event triggers, item-use callbacks, and most of what makes the
 game "the game" are expressed in compiled GPL bytecode.
 
 For darkfix, GPL is the **primary editing surface**. The bulk of
-the SSI 1.02 fix list and the bulk of the surviving bugs are
+the SSI 1.1 fix list and the bulk of the surviving bugs are
 GPL-script bugs: flag/state bugs, missing branches, off-by-one
 guards. Fix one GPL bug → fix one quest. Fix every GPL bug → fix
 the game.
@@ -27,7 +27,7 @@ In the GFF container (see [`file-formats.md`](file-formats.md)):
 | `GPL ` | Compiled GPL bytecode                     |
 | `MAS ` | Compiled GPL master script                |
 | `GPLI` | GPL entry-point dispatch index: (global_entry_no, byte_offset, chunk_id) per record |
-| `GPLX` | GPL index file                            |
+| `GPLX` | Object field map: which record and offset each script field reads ([`gplx-field-map.md`](gplx-field-map.md)) |
 
 Both DS1 and DS2 ship a single `GPLDATA.GFF` containing all of
 these: DS1's is 1.4 MB, DS2's is 2.2 MB. The per-region
@@ -48,10 +48,12 @@ table.
 - **Bytecode**: compact byte-stream with embedded jump targets;
   not register-based as far as anyone has documented.
 - **Function-shaped**: master scripts (`MAS `) call into other
-  GPL chunks by ID; an index chunk (`GPLX`) maps names → IDs.
+  GPL chunks by ID and byte offset.
 - **The interpreter is in `DSUN.EXE`**: there is no separate VM
-  binary. The dispatch loop is somewhere inside the executable;
-  identifying it is part of the work.
+  binary. Its dispatch loop and handlers are read for both games:
+  [`gpl-vm.md`](gpl-vm.md) and the
+  [DS1](dispatch-table-ds1.md) and [DS2](dispatch-table-ds2.md)
+  dispatch tables.
 
 The most useful prior art:
 
@@ -98,9 +100,8 @@ keystone tool that everything else in this corner relies on.
 
 - A GFF file. We use the `gff-edit` library to find `GPL ` /
   `MAS ` chunks by `(kind, id)` and borrow their bytes.
-- Optional in later versions: a symbol file (`syms.toml`)
-  mapping known function ids to names, bootstrapped from
-  greg-kennedy's DSO debug symbols.
+- The symbol catalogues in `tools/gpl-disasm/syms/` (opcodes,
+  functions, variables, locals, requests).
 
 ### The `gpl request` opcode (0x22)
 
@@ -325,20 +326,18 @@ We grow the catalogue by:
 
 ## 6. Authoring a GPL fix
 
-End-to-end, once `gpl-disasm` exists:
+End-to-end:
 
 1. Reproduce the bug in DOSBox (saved-game library helps).
-2. Run `gpl-disasm .games/dsN/GPLDATA.GFF > /tmp/dump.gpl.s`.
+2. Run `gpl-disasm .games/dsN/GPLDATA.GFF --all -o scratch/dump/`.
 3. Locate the chunk responsible: usually by the dialog
    text the buggy NPC speaks (search for the string in the
    disassembly).
 4. Identify the bug (missing branch, wrong flag, etc.).
 5. Compute the byte-level edit required to fix it.
-6. Patch via the per-fix script (Python; opens the GFF, finds
-   the chunk by `(kind, id)`, edits bytes at offset N, writes
-   back. Today the script shells out to `gff-cat replace` from
-   `gff-edit` v0.3.0+; a Python binding to `gff_edit` is
-   future work).
+6. Declare the edit in a fix script as `REPAIRS` (or `EDITS`), which
+   `apply.py` reads and applies
+   ([`fix-format.md`](fix-format.md)).
 7. Verify: re-extract, re-run `gpl-disasm`, confirm the
    disassembly reads correctly. Run the bug repro; bug should
    not fire.
@@ -367,8 +366,6 @@ old place jumps to it. The applier does this for `REPAIRS`, and
 - **Some bugs may be unfixable in GPL alone.** The combat AI
   randomly-crashing-in-combat bug is likely a `DSUN.EXE` bug, not
   a GPL bug. We document, we move on.
-- **Some GPL chunks may be truly opaque** until we know more
-  opcodes. Those bugs wait for the disassembler to mature.
 - **WotC IP risk.** Disassembly of code is generally treated as
   fair use for interoperability under most jurisdictions, but we
   publish disassembly carefully. The patches themselves only ship

@@ -3,7 +3,7 @@
 A compiled overview of what is publicly known about the Dark Sun engine.
 Source for the high-level facts: open web reverse-engineering work
 (libgff, soloscuro, dsun_music, DarkSunOnline), Wikipedia, the Crimson
-Sands Gamasutra postmortem, and the SSI 1.02 README distributed with the
+Sands Gamasutra postmortem, and the SSI 1.1 README distributed with the
 GOG copy of *Wake of the Ravager*.
 
 This document is the elevator-pitch version: read it first, then
@@ -46,10 +46,10 @@ What it **is**:
 
 ## 2. Implementation guess
 
-*(Written before we opened the binary. Direct EXE work confirmed
-the Watcom C/C++ lineage but **disproved the extender theory**: the
-games are Borland/TLINK (VROOM) overlaid 16-bit real-mode programs,
-not DOS/4GW DPMI 32-bit. Corrected 2026-08-08; see
+*(Written before we opened the binary. Direct EXE work **disproved
+the extender theory**: the games are Borland C++ programs with
+Borland/TLINK (VROOM) overlays in 16-bit real mode, not DOS/4GW DPMI
+32-bit. Only the later DSO build carries Watcom names. Corrected 2026-08-08; see
 [`dsun-exe-re.md`](dsun-exe-re.md) §1. Kept here as the
 public-evidence trail.)*
 
@@ -131,12 +131,12 @@ and the darkfix patch-base rationale), see
   as a virtual CD by DOSBox.
 - `MUSIC/Track02.ogg` ... `Track41.ogg`: 40 redbook audio tracks
   re-encoded by GOG. The original CD shipped these as redbook audio;
-  there is no MIDI music for DS2 (per the SSI 1.02 README:
+  there is no MIDI music for DS2 (per the SSI 1.1 README:
   "Since there is no MIDI music (just off the CD)…").
 - `PATCH.EXE`, `PATCH.RTP`: RTPatch binary patcher leftovers.
 - `CHARTRAN.EXE`: character transfer tool from DS1 saves to DS2.
 - `SVIEW.EXE`: slideshow / FLI viewer utility.
-- `README.TXT`: official 1.02 patchnotes (preserved in
+- `README.TXT`: official 1.1 patchnotes (preserved in
   [`known-bugs.md`](known-bugs.md)).
 
 ### GFF magic
@@ -148,15 +148,11 @@ and (per other sources) DSO.
 
 ## 5. The OpenDS opportunity
 
-WotR shipped buggy in 1994; SSI's 1.02 and 1.10 patches reduced
-but did not eliminate the problems. **No public unofficial
-community patch has ever existed for either Dark Sun game.** GOG
-ships the 1.10 binary inside DOSBox. The state of the art for
-"play Wake of the Ravager today" is identical to the state of
-the art in 1995 modulo DOSBox conveniences.
+WotR shipped buggy in 1994; SSI's 1.10 patch reduced but did not
+eliminate the problems, and GOG ships that 1.10 binary inside DOSBox.
+When OpenDS started, neither game had a public community patch.
 
-Reimplementations have been attempted: and have failed: for
-two decades:
+Earlier projects, and how they ended:
 
 | Year       | Project                     | Outcome                                  |
 |------------|-----------------------------|------------------------------------------|
@@ -168,26 +164,24 @@ two decades:
 | 2020s      | `soloscuro-oldgo`           | Archived                                 |
 | 2010s      | Beamdog Infinity Engine port| Inactive                                 |
 
-The blocker each time is the GPL bytecode VM: no public spec,
+The blocker each time was the GPL bytecode VM: no public spec,
 extensive game logic in it, hard to verify against the original
-engine.
+engine. Newer projects have come further, among them yuan-ti and
+darksun-recompiled; see [`upstream-projects.md`](upstream-projects.md).
 
 OpenDS reframes the problem. Instead of "build the whole engine
-in one push" (a strategy with a 0-for-7 record), we ship the
+in one push", we ship the
 **toolkit and patches** that accumulate engine knowledge as
 standalone deliverables:
 
-- **darkfix patches** are the first community patches ever
-  shipped for either game.
+- **darkfix patches** fix the original games in place.
 - **Tools** (GPL disassembler, GFF editor, install verifier,
   region viewer) are independently useful and reusable.
 - **Documentation** is the artifact every prior attempt failed
   to leave behind: meaning every new contributor has had to
   redo the same RE work from scratch.
 
-The eventual full reimplementation lives in the project's name
-as an aspiration. We commit to building the toolkit that makes
-it possible. We do not commit to shipping it ourselves. See
+A replacement engine is out of scope. See
 [`../../spec.md`](../../spec.md) §12 and §13.
 
 ## 6. Sources

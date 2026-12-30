@@ -8,7 +8,7 @@ ships as `darkfix-ds2` releases; the rest of OpenDS provides the
 tools used to author them.
 
 This is the headline patch: *Wake of the Ravager* shipped with
-game-breaking bugs that even SSI's 1.02 and 1.10 patches did not
+game-breaking bugs that even SSI's 1.10 patch did not
 fully resolve.
 
 Status: v0.3.0 ships `fix.ds2.deadtriggers`

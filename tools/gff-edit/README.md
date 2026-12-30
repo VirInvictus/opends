@@ -52,9 +52,6 @@ let gff_bytes: Vec<u8> = b.build()?;
 std::fs::write("synth.gff", gff_bytes)?;
 ```
 
-API surface lands incrementally; see
-[`../../roadmap.md`](../../roadmap.md) Phase 1.
-
 ## CLI: `gff-cat`
 
 ```sh

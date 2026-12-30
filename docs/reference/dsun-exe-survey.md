@@ -51,12 +51,14 @@ inline so every number is reproducible.
    `BVOC`, `GREQ` and more, per game (section 5). Most are
    already catalogued in `file-formats.md`; the census adds
    which ones the engine actually requests (`BMP` by an order
-   of magnitude) and surfaces three the docs do not mention
-   (`RGTP`, `PREF`, `GREQ`).
+   of magnitude) and surfaced three the docs did not mention at
+   the time (`RGTP`, `PREF`, `GREQ`; the last two are documented
+   now).
 6. **Source-file breadcrumbs survive in the string table.**
    `'Bad iCtrl in gpldisk.c'` names the save/region module's
-   source file; `'Failed Uncompress in Loadgamefromdisk'`
-   proves saves are stored compressed; a tight cluster of
+   source file (`'Failed Uncompress in Loadgamefromdisk'` names the
+   loader, but saves are not compressed: see
+   [`file-formats.md`](file-formats.md)); a tight cluster of
    region-change failure strings (`'Fatal error: Region
    change, Invalid save'`, `'Failed to move to region #%Fs'`)
    anchors the exact subsystem Phase 7 needs (section 7).
@@ -207,7 +209,7 @@ with file offsets:
 | Game | Offset | String | What it proves |
 |---|---|---|---|
 | DS1 | `0x49d3d` | `Bad iCtrl in gpldisk.c` | the save/region module is `gpldisk.c` |
-| DS1 | `0x49d94` | `Failed Uncompress in Loadgamefromdisk` | saves are stored compressed |
+| DS1 | `0x49d94` | `Failed Uncompress in Loadgamefromdisk` | names the loader (an allocation failure, not compression) |
 | DS1 | `0x49d56` | `gpldisk out of memory` | |
 | DS1 | `0x49e43` | `Fatal error: Region change, Invalid save` | region-change module anchor |
 | DS1 | `0x49e71` | ` Failed to move to region #%Fs ` | ditto; region ids are formatted strings |
@@ -294,25 +296,25 @@ chunk names).
 | `CACT` | 9 | 9 | |
 | `RDFF` | 8 | 11 | record data; documented (per-game schemas) |
 | `ETAB` | 6 | 3 | entry table (known) |
-| `RGTP` | 5 | 5 | not in file-formats.md |
+| `RGTP` | 5 | 5 | in no shipped file |
 | `OJFF` | 4 | 5 | known |
 | `PAL ` | 4 | 4 | known |
 | `MENU` | 4 | 4 | known |
 | `CHAR` | 3 | 4 | known |
 | `GPLI` | 4 | 4 | GPL-related |
-| `NAME`/`IT1R`/`SPST`/`PSST`/`PSIN`/`STXT`/`PREF` | 3-4 each | 2-3 each | spell/psionics/text families; `PREF` not in file-formats.md |
+| `NAME`/`IT1R`/`SPST`/`PSST`/`PSIN`/`STXT`/`PREF` | 3-4 each | 2-3 each | spell/psionics/text families |
 | `SCMD`/`GMAP`/`WIND`/`ADV ` | 2 | 2 | known + window/adv |
 | `TEXT` | - | 5 | known |
 | `FNFO`/`BVOC` | - | 3-4 | known |
-| `GREQ`/`DATA` | - | 3 / 2 | `GREQ` not in file-formats.md |
+| `GREQ`/`DATA` | - | 3 / 2 | known |
 | `CMAT`/`CPAL` | 1 / 1 | 0 | matches 3.4 of dsun-exe-re.md |
 
 The vocabulary itself mostly corroborates `file-formats.md`;
 what the census adds is weighting (`BMP` is loaded an order of
 magnitude more than anything else, the GUI families next) and
-three types the format doc lacks: `RGTP`, `PREF`, `GREQ`
-(small counts; possibly non-FOURCC immediates, verify per
-site before documenting). All of the confirmed types live in
+three types the format doc lacked: `PREF` and `GREQ`, documented
+since, and `RGTP` (possibly not a FOURCC at all; no shipped file has
+one). All of the confirmed types live in
 `RESOURCE.GFF`-family containers we can already read
 chunk-agnostically with `gff-cat list`.
 
@@ -445,8 +447,8 @@ Against `dsun-exe-re.md` 5 ("What we still don't know"):
    prize: the *save/region module* itself is now string-anchored
    (section 3.3 of this page), which is the path to
    `GplChangeRegion`'s DS1 counterpart.
-2. **CMAT format.** No new data; CMAT/CPAL remain the 1/1
-   pushes of the family-200/300 arms.
+2. **CMAT format.** Decoded since (2026-10-06): a BMA-coded still
+   ([`file-formats.md`](file-formats.md)).
 3. **Animated palette cycle.** Bounded further: overlay code
    writes the DAC in exactly one DS2 site and zero DS1 sites,
    so the cycle routine (if it exists as separate code) is in
@@ -456,9 +458,9 @@ Against `dsun-exe-re.md` 5 ("What we still don't know"):
 4. **DS2 palette source.** The `PAL ` push sites are now
    segment-mappable in one pass (`ovr-map --verify` per push
    site); not yet done, listed as next work.
-5. **DS2 `load_resource` segment.** Resolved as far as it can
-   be statically: file `0x692b` (`header_size 0x5200` +
-   `0x128*16 + 0x4ab`), all callers resident-side.
+5. **DS2 `load_resource` segment.** File `0x2e69b`
+   ([`overlay-formats.md`](overlay-formats.md) 7). The `0x692b` this
+   page first gave was a misreading of the segment word.
 
 ## 10. What is still dark, and next steps
 

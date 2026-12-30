@@ -96,11 +96,11 @@ cannot be combined with `--repair`.
 
 ```sh
 python3 verify-install.py --game ds1 --summary
-# ds1: 217/218 files match the manifest (1 modified). Run
-# verify-install.py --game ds1 for the full list.
+# Your Dark Sun: Shattered Lands install matches the canonical GOG hash manifest. ...
+#   (57 files matched, no mismatches, no missing files.)
 ```
 
-`--summary` prints one plain-English status line instead of the
+`--summary` prints a short plain-English status instead of the
 full table: for the common "is my install OK?" check, including
 a next-step pointer when it is not.
 

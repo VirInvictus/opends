@@ -15,7 +15,7 @@
 #
 #        [[item]]
 #        id    = -746
-#        name  = "Iron Sword"
+#        name  = "Arrow"
 #        notes = "DS2 found in Anathea's inventory slot 0"
 #
 #   4. Re-run `list-items`; the name column populates.

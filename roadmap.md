@@ -25,14 +25,15 @@ authoring fixes is plumbing, not archaeology.
 Each phase ships a deliverable that is useful on its own,
 independent of whether later phases happen.
 
-## Where we are (snapshot 2026-12-29)
+## Where we are (snapshot 2026-12-30)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
 The patch program is live: darkfix-ds1 0.2.0-beta.10 carries nine
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
 candidates; beta.8 withdrew two disproofs, trustee-rounds and
 slave-follow) gated by
-runtime QA (#18); darkfix-ds2 0.3.0 carries the dead-trigger
+runtime QA (#18), plus one option, `fix.ds1.stage-gate`;
+darkfix-ds2 0.3.0 carries the dead-trigger
 round. The community lane is fully adopted (yuan-ti catalog
 complete; DarkSunTools Apache-2.0 with three ports shipped:
 string codec, FONT codec, GPLDocument editing layer). The 2026
@@ -44,6 +45,8 @@ Open work: the backlog below, phases 7 to 10 (they need the game
 running), and the issue queue:
 
 - needs the game running: #18 (the QA that gates 0.2.0 final);
+- bugs from the late-December review: #160 to #171;
+- enhancements and proposals: #172 to #178;
 - community threads: #13, #14, #49, #66.
 
 ## Phases 0-5.7 (shipped, condensed)
@@ -109,7 +112,7 @@ nothing in the patch program waits on binary knowledge anymore.
 **Goal**: fix the most famous DS2 bug, the one that broke the
 late game in 1994 and has never been fixed.
 
-**Ships**: the next `darkfix-ds2` release (0.1.0-0.2.0 already
+**Ships**: the next `darkfix-ds2` release (0.1.0 to 0.3.0 already
 shipped the dead-trigger round).
 
 - [ ] DS2 active-party edit surface, verified end-to-end:
@@ -252,7 +255,7 @@ gates, but spend new effort on the toolkit and the evidence behind it:
   source, verification status, and a reproducible check when possible.
 
 ## Backlog (deferred items with triggers)
-  *(RATIFIED 2026-09-12 (Brandon): the 2026-09-10 disposition drafts stand as drafted: six keep-deferred with their triggers, the repro save-curation folds into the shipped bug pick, opcode-fuzz reframes to JSON recipes, and extract.sh stays deferred (its deletion declined).)*
+  *(RATIFIED 2026-09-12 (Brandon): the 2026-09-10 disposition drafts stand as drafted: six keep-deferred with their triggers, the repro save-curation folds into the shipped bug pick, opcode-fuzz reframes to recipes (JSON then; plain `.asm` since 2026-12-30), and extract.sh stays deferred (its deletion declined).)*
 
 Everything still open from the shipped phases, each with the
 condition that promotes it into scheduled work. Nothing here is
@@ -349,16 +352,17 @@ abandoned; nothing here is scheduled.
       unresolved dialog actually misleads someone.
 - [x] **`gpl-asm` parameterised macros and `@include`.**
       SHIPPED in gpl-asm 0.7.0; include paths fixed in 0.10.3.
-- [ ] **`opcode-fuzz` first opcode-semantics discovery (JSON
-      recipes).** The harness runs a swapped chunk through DOSBox
+- [ ] **`opcode-fuzz` first opcode-semantics discovery
+      (recipes).** The harness runs a swapped chunk through DOSBox
       and diffs `DARKRUN.GFF`; what remains is the loop that
       walks candidate opcodes and the discovery work itself.
       (Ratified 2026-09-12: reframed from "discover a
       previously-unknown opcode", whose original shape died when
       the 15 unknown dispatch slots were proven unimplemented,
-      so only semantics discovery can meet it; the recipe-format
-      call is made, JSON recipes matching the `gpl-disasm
-      --json` contract the other tools speak; the work
+      so only semantics discovery can meet it; recipes
+      are plain `.asm` files (Brandon, 2026-12-30, replacing the
+      earlier JSON choice), which needs raw-byte lines in
+      gpl-asm; #176 proposes a related one-shot command; the work
       schedules with the DOSBox session calendar. Keep this box
       alive until a semantics discovery lands or the box is
       explicitly closed.)

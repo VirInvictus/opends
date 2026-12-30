@@ -2,19 +2,21 @@
 
 A catalog of the engine bugs we are committing to fix. Three sources:
 
-1. **SSI's official 1.02 README** for *Wake of the Ravager*, preserved
-   verbatim in section 1 below: that's twenty bugs SSI fixed between
-   the 1.0 release and the 1.02 patch. We must not regress these.
+1. **SSI's official 1.1 README** for *Wake of the Ravager*, preserved
+   verbatim in section 1 below: twenty bugs SSI fixed after the 1.0
+   release. We must not regress these. (Older notes call it the "1.02"
+   list; no 1.02 patch is known, see section 4.)
 2. **The 1.10 → present** residual bugs documented on Wikipedia, VOGONS,
    GOG forums, the DOSBox compatibility list, and the Steam community
    threads.
-3. **Bugs we discover during reimplementation.** Add as we go.
+3. **Bugs found by reading the game**, by us and by others in the
+   community.
 
-## 1. SSI's official 1.02 fix list (Wake of the Ravager)
+## 1. SSI's official 1.1 fix list (Wake of the Ravager)
 
 Reproduced from `.games/ds2/README.TXT` shipped in the GOG installer.
 The README is dated 1994-12-14 and accompanies the 1.10 build. Each
-item below was a 1.02-era fix; they are all expected to remain fixed
+item below was fixed by then; they are all expected to remain fixed
 in OpenDS:
 
 1. The game should no longer lock up when resting in the Pyramid.
@@ -184,9 +186,9 @@ noted; sources are cited, and the "surface" column is the repo's
 guess (GPL script/data vs `DSUN.EXE`), not a finding. PHASE 9
 TRIAGE (2026-10-07): every entry below now carries a verdict
 (FIXED / fix-candidate / engine-side / no static site) with
-evidence in docs/reports/ds1-sweep-triage-2026-10-07.md; the three
-shipped repairs ride darkfix-ds1's `fix.ds1.script-repairs`
-(0.1.2, default-on from 0.1.3; see the triage doc).
+evidence in docs/reports/ds1-sweep-triage-2026-10-07.md. Two repairs
+ship on by default in `fix.ds1.script-repairs`; the final-battle edit is
+now a separate option, `fix.ds1.stage-gate`, off by default.
 
 ### 3.1. The final battle fails to trigger (the headline family)
 
@@ -437,8 +439,8 @@ The checklist that makes the distance from "bug list" to
 (any addressable anchor), is it **named** (a catalogue row or DSO
 transfer), and do we have a **root cause**? Evidence chains live in
 `tools/ovr-map/syms/<game>.toml` and the dispatch tables
-(`dispatch-table-ds1.md` / `dispatch-table-ds2.md`). Updated as the
-5.6.1 naming campaign advances; a bug is Phase-6/7-ready when all
+(`dispatch-table-ds1.md` / `dispatch-table-ds2.md`). Updated as
+names are found; a bug is Phase-6/7-ready when all
 three columns are yes plus a written site report.
 
 | Bug (§) | Game | Site located | Site named | Root cause | Evidence so far |
@@ -462,15 +464,15 @@ traced handler-to-implementation in two hops.
 Calvin Rodo's engine ([upstream-projects.md](upstream-projects.md)
 §4) repairs 29 shipped-script bugs in `GplRepairs.cs`. Seven are our
 published darkfix-ds1 fixes ported byte-for-byte; five implement
-three of our own unshipped triage candidates (triage rows 3.2(1a),
+three of our own triage candidates (triage rows 3.2(1a),
 (1c), and the bonus half of (4)); seventeen are Calvin's own
 discoveries, absent from this catalog until now. All 23 distinct
 fingerprints verified clean against `.games/ds1/GPLDATA.GFF` (GOG
-1.10) on 2026-11-13. **None of these are adopted fixes yet**: each
-needs the semantic review + runtime QA gate in
-[detour-repairs.md](detour-repairs.md) before any becomes a
-darkfix-ds1 fix. Recorded here as catalog rows with credit; sources
-below are yuan-ti's `engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
+1.10) on 2026-11-13. **Rows 1 to 7 ship in darkfix-ds1** (fixes 003 to
+009), off by default until the runtime QA in
+[issue #18](https://github.com/VirInvictus/opends/issues/18) passes; row
+8 is disproven. Sources below are yuan-ti's
+`engine/src/DarkSun.Game/Scripting/GplRepairs.cs`.
 
 1. **Halfling greeting/insult race test (Elven Caravan, region 26;
    listed as "Slave Pens" before the world-dump cross-check;
@@ -1137,13 +1139,15 @@ entries are counted 0-based.
    have equal z in both records, and 8 zero-ETAB-z placements
    with a nonzero object z had been missed). region-render
    follows the game's build phase since 0.11.0.
-9. **Region exits** (their item 9): offer accepted. Their count:
+9. **Region exits** (their item 9): offer accepted; delivered and
+   checked, see row 12. Their count:
    52 conditional exits (45 boxes, 7 tiles) from 39 handlers,
    every one a party teleport with its destination region -- the
    cross-check for the darksunrus graph adoption candidate
    (darksunrus mining §2); table of trigger ids, regions, boxes
    and destination tiles requested.
-10. **Arkana row verdicts** (their item 4): offer accepted, byte
+10. **Arkana row verdicts** (their item 4): answered, see row 11.
+    Offer accepted, byte
     verdicts by file offset for several §3.8 rows, plus a
     placement differing from the claim for "kept-bug entries 16 to
     18". Our two candidate counts of Arkana's page: global order
@@ -1393,15 +1397,17 @@ floppy 1.10 install currently exists** (every archived disk
 patch rejects the one public floppy 1.0 dump).
 
 GOG ships the 1.10 binary inside DOSBox, with the 1.1 patch
-README preserved as `README.TXT`. There is **no public
-unofficial community patch** for either game.
+README preserved as `README.TXT`. The community patches are ours
+(darkfix) and, for DS1, daaki85's Obsidian Edition, which also changes
+rules and content.
 
 ## 5. Patch policy in darkfix
 
 Each fix:
 
 1. Ships with a stable identifier (e.g. `fix.ds2.mines-elevator`).
-2. Is **on by default** if it is a clear bug.
+2. Is **on by default** if it is a clear bug. Beta fixes ship off until
+   their runtime QA.
 3. Is toggleable in the patch's `manifest.toml` for purists.
 4. Is documented here with the original report and the fix rationale.
 
@@ -1415,7 +1421,7 @@ script repairs to ship disabled.)
 
 ## 6. Sources
 
-- `.games/ds2/README.TXT`: SSI's verbatim 1.02 patchnotes.
+- `.games/ds2/README.TXT`: SSI's verbatim 1.1 patchnotes.
 - Wikipedia: https://en.wikipedia.org/wiki/Dark_Sun:_Wake_of_the_Ravager
 - VOGONS thread: https://www.vogons.org/viewtopic.php?t=10893
 - DOSBox compat list: https://www.dosbox.com/comp_list.php?showID=148&letter=D

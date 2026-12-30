@@ -28,6 +28,9 @@ Saves are kept between runs in a session. `--session <name>` picks one
 id too. Sessions live under
 `${XDG_STATE_HOME:-~/.local/state}/opends-repro/`.
 
+`--bugs-dir`, `--configs-dir` and `--games-dir` point the harness at
+other fixture, DOSBox config and game folders.
+
 ```sh
 python3 repro.py ds1-smoke --play --session main
 python3 repro.py ds1-smoke --reset-session main
@@ -188,7 +191,7 @@ sentinel and log artifacts).
 
 ## Requirements
 
-- Fedora 44 (or any Wayland / X Linux) with `dosbox-staging`
+- Fedora (or any Wayland / X Linux) with `dosbox-staging`
   installed and reachable as `dosbox` on `$PATH`. On Fedora
   the binary is `/usr/bin/dosbox` from the `dosbox-staging`
   package.

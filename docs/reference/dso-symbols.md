@@ -125,7 +125,7 @@ the names we most want to verify map onto DS2's binary:
 | `GplUpdatePsionics`  | Psionic state update; relevant to save-inspect v0.2.0.     |
 
 These are *candidates*; each requires verification against DS2's
-binary before being committed to a `syms.toml` symbol file. No
+binary before it goes into a symbol file. No
 mapping ships without verification.
 
 ## The Decode* handler block (dispatch-order study, 2026-09-04)
@@ -240,13 +240,13 @@ names, with addresses cross-checked in `mdark.bin`.
    - **Call-graph shape**: how many callers, how many callees.
      The DSO symbol implies a shape; the DS2 candidate should
      match closely.
-   - **Byte-pattern fingerprint**: the same source code
-     compiled with the same Watcom version produces similar
-     prologue/epilogue patterns.
+   - **Constants and strings**: shared literals and string
+     references. Do not expect matching prologue bytes: DSO was
+     built with Watcom, the games with Borland C++.
 4. Record the verified address (DS2 file offset) here, plus a
    one-line justification.
-5. When we have ~20 verified rows, emit a `tools/gpl-disasm/syms.toml`
-   for the disassembler to consume (v0.4.0+).
+5. Add the row to `tools/ovr-map/syms/<game>.toml`, the
+   machine-readable copy.
 
 ## Risks
 
@@ -264,8 +264,8 @@ names, with addresses cross-checked in `mdark.bin`.
 
 - [`docs/reference/upstream-projects.md`](upstream-projects.md) §3 covers
   the DarkSunOnline project in context.
-- [`docs/reference/gpl-bytecode.md`](gpl-bytecode.md) §5 says v0.4.0+
-  is where this catalogue lands inside `gpl-disasm`.
+- `gpl-disasm` has its own catalogues for script content, in
+  `tools/gpl-disasm/syms/`.
 - The DSO repo's
   [Client Disassembly wiki page](https://github.com/greg-kennedy/DarkSunOnline/wiki/Client-Disassembly)
   is the upstream's documentation of how the symbol file was
