@@ -403,7 +403,7 @@ The meaningful comparison is **CD 1.0 (`e73f79c3...`) vs GOG
 1.10 (`ce02ee1f...`)**: by `install-variants.md` §3, applying
 SSI's official `WAKECD11` RTPatch to the CD 1.0 tree reproduces
 the GOG tree byte-identically, so this diff is *exactly* the
-official 1.02-to-1.10 fix delta (plus any packaging rebuild SSI
+official 1.0-to-1.10 fix delta (plus any packaging rebuild SSI
 did). Measured, per overlay segment paired by index:
 
 | Metric | Value |

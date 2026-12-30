@@ -125,7 +125,9 @@ alongside `CRACK.COM`).
 
 SSI's own documentation (the mirrored `wake35.html` update page)
 says `WAKE3110.EXE` updates the 3.5" disk version from 1.0 or
-1.01 with no 1.02 intermediate. The best hypotheses for the
+1.01 with no 1.02 intermediate. (The README in the 1.10 patch titles
+its fix list "VERSION 1.02 GAME FIXES", so SSI used the number, but no
+1.02 patch has surfaced.) The best hypotheses for the
 refusals: the archived dump is the 5.25" pressing and the
 surviving patches target the 3.5" build, or an unarchived 1.01
 revision is the expected base. Either way: **no combination of

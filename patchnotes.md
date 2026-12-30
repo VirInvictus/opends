@@ -4,6 +4,114 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Documentation audit (2026-12-30): What we had wrong, and what is right
+
+We checked our documentation against the game files, our tools and our own
+later findings. Some of it was wrong, in places for months. If you have
+used our documents as a source, please check this list. "Since" is the day
+we first published the statement.
+
+The full text of every change:
+https://github.com/VirInvictus/opends/compare/f691652...documentation-audit-2026-12-30
+
+### Wrong facts about the games
+
+- **`CMAT` chunks (DS1)** are full-screen still images, each with its own
+  `CPAL` palette. `dsun-exe-re.md` called them a colour remap table and
+  built a theory of "two palette families" on that. Since 2026-05-16;
+  `file-formats.md` has been right since 2026-10-06.
+- **Save files are not compressed.** `dsun-exe-survey.md` said an error
+  text in the program proved they were. Since 2026-08-28.
+- **`GPLX` is the object field map**: it says where each field that a
+  script reads is stored. `gpl-bytecode.md` called it an index from names
+  to ids. Since 2026-05-03.
+- **The games were built with Borland C++.** Several pages said Watcom.
+  Those names come from the later Dark Sun Online client, so do not
+  expect its machine code to match the games byte for byte. Since
+  2026-05-14.
+- **DS2's `load_resource` is at file offset `0x2e69b`.** The survey still
+  gave `0x692b`. Since 2026-08-28.
+- **`SAVE/7` differs between the games.** It is the visible-object array in
+  DS2 and the item pool in DS1, where the visible objects are in `SAVE/8`.
+  `capture-sessions.md` gave the DS2 meaning for both. Since 2026-09-06.
+- **DS2 item 746 is an Arrow**, not an "Iron Sword". The name was an
+  invented example in `bootstrap-items.md` that read like a fact. Since
+  2026-05-18.
+- **Uncompressed strings (type 0x02)**: `CREDITS.md` and
+  `upstream-projects.md` still described the bit rotation that `gpl-vm.md`
+  corrected on 2026-12-19. The engine shifts, and no shipped script uses
+  this type.
+- **DS1's animated cutscene frames (`BMA`) are decoded.**
+  `presentation-formats.md` called them undecoded; `cinematics-ds1.md` has
+  had the format since 2026-09-19.
+- **SSI's 1.02 fix list.** Its README for version 1.1 titles the list
+  "VERSION 1.02 GAME FIXES". We wrote that the README names only 1.0 and
+  1.01, and a test guide called the 1.02 label a mistake. Both were wrong.
+  No separate 1.02 patch has been found. Earlier today this audit itself
+  relabeled the list "1.1"; that is undone.
+
+### Wrong statements about our work and others'
+
+- We called darkfix the first community patch for either game. daaki85's
+  Obsidian Edition also patches DS1, and we no longer make the claim.
+- `research.md` counted seven failed engine projects and left out newer
+  ones, such as yuan-ti and darksun-recompiled.
+- `known-bugs.md` said none of Calvin Rodo's script findings were adopted.
+  Rows 1 to 7 are in darkfix-ds1, off by default until they are tested in
+  the game; row 8 is disproven.
+- `CREDITS.md` counted eight community fixes in darkfix-ds1. There are
+  seven: the Trustee fix was withdrawn in beta.8. A broken table there also
+  hid three credit rows, which show again.
+- `detour-repairs.md` listed shipped and withdrawn fixes as future work.
+- Two pages said the DS2 mines elevator needs only a script fix. The cause
+  is still open, and it may be in the program itself.
+
+### Instructions that did not work
+
+- darkfix-ds1 beta.2 to beta.9 needed our `gff-cat` tool, and the player
+  guide said Python was enough. Beta.10 needs only Python.
+- The `gpl-disasm` command in two guides stopped with an error. It needs
+  `--all -o <folder>`, or `--kind` and `--id`.
+- The `opcode-fuzz` guide named a `gpl-asm validate` command that does not
+  exist (it is `--validate-only`), and promised that a swapped script runs
+  at boot. Nothing guarantees that. Its candidate counts are now 144 (DS1)
+  and 206 (DS2), not 129 and 196.
+- The DS1 test packet asked for a halfling in the party. DS1's character
+  creation does not offer the race.
+- `binary-patching.md` recommended a pwntools command that cannot handle
+  16-bit code.
+
+### New, moved and removed
+
+- **New**: `docs/cookbook/patch-gpl-bytecode.md`, a walkthrough for
+  changing one number in a game script.
+- **Moved**: sections 3.7 to 3.11 of `known-bugs.md`, on how the original
+  engine misbehaves, are now `docs/reference/engine-findings.md`. The text
+  and numbers are the same.
+- **Added**: the packages a developer needs, how betas are numbered, and
+  options missing from the `opcode-fuzz`, `repro` and `verify-install`
+  guides.
+- **Updated**: `dialog-extract` finds 46,053 strings, 32 of them
+  unresolved. Its README still showed 45,417, from version 0.2.0.
+- **Removed**: finished roadmap items and old release history. Both remain
+  in git.
+- **Rules**: `spec.md` now says that options, and beta fixes waiting for a
+  test in the game, ship off by default. That was already the practice.
+  `opcode-fuzz` recipes will be plain `.asm` files, not JSON.
+
+### What we did not check
+
+- Nothing here was tested in the running games. The corrections come from
+  the game files, the program code and our tools.
+- Dated reports in `docs/reports/` and older entries in these notes keep
+  their original text, mistakes included. Trust `docs/reference/` where
+  they differ.
+- `opcode-fuzz boot-chunks --help` still claims that the engine must start
+  the listed scripts itself. We will correct it in the tool's next release.
+
+Found another mistake? Please open an issue:
+https://github.com/VirInvictus/opends/issues
+
 ## darkfix-ds1 v0.2.0-beta.10 (2026-12-30): Works with only Python
 
 - **If beta.2 to beta.9 stopped with "gff-cat not found on PATH", use this

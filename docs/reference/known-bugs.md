@@ -10,18 +10,20 @@ Three sources:
 
 1. **SSI's official 1.1 README** for *Wake of the Ravager*, preserved
    verbatim in section 1 below: twenty bugs SSI fixed after the 1.0
-   release. We must not regress these. (Older notes call it the "1.02"
-   list; no 1.02 patch is known, see section 4.)
+   release. We must not regress these. SSI titled the list "VERSION 1.02
+   GAME FIXES", but no separate 1.02 patch is known (section 4).
 2. **The 1.10 → present** residual bugs documented on Wikipedia, VOGONS,
    GOG forums, the DOSBox compatibility list, and the Steam community
    threads.
 3. **Bugs found by reading the game**, by us and by others in the
    community.
 
-## 1. SSI's official 1.1 fix list (Wake of the Ravager)
+## 1. SSI's official 1.02 fix list (Wake of the Ravager)
 
 Reproduced from `.games/ds2/README.TXT` shipped in the GOG installer.
-The README is dated 1994-12-14 and accompanies the 1.10 build. Each
+The README is dated 1994-12-14 and accompanies the 1.10 build. It is
+headed "Version 1.1"; the list in it is headed "VERSION 1.02 GAME
+FIXES(bugs)". Each
 item below was fixed by then; they are all expected to remain fixed
 in OpenDS:
 
@@ -589,8 +591,10 @@ byte by byte. darkfix fixes none of them today.
 
 An earlier revision of this table listed a DS2 "1.02"; no such
 patch surfaced in the 2026-06-10 sweep of Patches Scrolls, the
-Internet Archive, and SSI's mirrored update pages, and SSI's own
-1.1 README names only 1.0 and 1.01. See
+Internet Archive, and SSI's mirrored update pages. SSI did use the
+number: the 1.1 README warns about saves from 1.0 and 1.01, and titles
+its fix list "VERSION 1.02 GAME FIXES". Whether 1.02 was ever released
+on its own is open. See
 [`install-variants.md`](install-variants.md) for the full
 lineage evidence, including proof that GOG's DS2 tree is exactly
 retail CD 1.0 plus `WAKEC110`, and that **no public path to a

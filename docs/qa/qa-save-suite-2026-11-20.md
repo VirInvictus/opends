@@ -36,8 +36,8 @@ whole Darkhold sequence is sound.
 
 The fix list SSI documented in the README.TXT shipped with 1.10
 (known-bugs.md section 1) is the baseline; known-bugs.md section 4
-records that no separate DS2 1.02 artifact ever surfaced, so this is
-the pre-1.10 accumulated fix list, historically mislabeled "1.02". The
+records that no separate DS2 1.02 artifact ever surfaced. SSI's own title
+for the list is "VERSION 1.02 GAME FIXES". The
 1.10 build should retain every one of these fixes. One save each.
 
 | Save | Route anchor | 1.1 README item | Evidence to record |

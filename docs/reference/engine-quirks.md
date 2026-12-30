@@ -182,9 +182,9 @@ the look handler's status print, so the precise band is
 GF[647] and drives the tport" is DEAD (entry 7 below: the EXE
 never reads individual GF flags). Live: the intra-region tport
 path itself hanging, or the link living in the rebuilt 1.02-era
-EXE segments we cannot yet compare function-by-function. Working
-consequence: the fix is GPL-layer (add the missing tport to
-GPL-287's handler); no EXE patching needed.
+EXE segments we cannot yet compare function-by-function. If B is
+right and a missing tport is the cause, the fix is GPL-layer (add
+it to GPL-287's handler) and needs no EXE patch.
 
 **The freeze window**: `gpl_disk_change_region` (DS2 ovr18+0x1132)
 runs phase 1 (0x5b0:0xc0) -> one-shot sweep -> validators -> save

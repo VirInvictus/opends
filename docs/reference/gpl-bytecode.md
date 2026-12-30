@@ -13,7 +13,7 @@ event triggers, item-use callbacks, and most of what makes the
 game "the game" are expressed in compiled GPL bytecode.
 
 For darkfix, GPL is the **primary editing surface**. The bulk of
-the SSI 1.1 fix list and the bulk of the surviving bugs are
+the SSI 1.02 fix list and the bulk of the surviving bugs are
 GPL-script bugs: flag/state bugs, missing branches, off-by-one
 guards. Fix one GPL bug → fix one quest. Fix every GPL bug → fix
 the game.

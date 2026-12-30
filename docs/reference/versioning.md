@@ -96,7 +96,9 @@ semantic difference between 0.x.y and 1.0.0:
 ## What does NOT get a version
 
 - The umbrella repo root. Nothing ships from `opends/` directly.
-- Documentation under `docs/`. Tracked by git, not versioned.
+- Documentation under `docs/`. Tracked by git, not versioned. A large
+  correction gets a dated tag and a GitHub release
+  (`<topic>-YYYY-MM-DD`), so readers can see what changed.
 - Source-hash manifests under `docs/source-hashes/`. The
   manifest's `[meta].schema_version` covers format evolution;
   the manifest's content is identified by the install it
