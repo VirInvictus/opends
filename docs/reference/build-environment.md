@@ -1,7 +1,7 @@
 # Build Environment
 
 Fedora-first dev setup for authoring darkfix patches. Other
-distros and OSes work too; commands below are Fedora 44.
+distros and OSes work too; commands below are for Fedora.
 
 ## 1. System packages
 
@@ -11,9 +11,21 @@ sudo dnf install \
     unrar p7zip p7zip-plugins \
     radare2 hexedit \
     python3 python3-pip \
-    git \
+    git just nasm \
+    ffmpeg ydotool \
     flac vorbis-tools
 ```
+
+- `nasm` assembles and checks patch bytes (`tools/exe-patch`).
+- `just` runs the same checks as CI: `just gate`, or `just rust` and
+  `just python`.
+- `ffmpeg` writes GIFs and records test runs; `ydotool` presses keys in
+  them. Both are optional, and `tools/repro/README.md` has the `ydotool`
+  setup.
+
+The Rust tools need a current stable Rust (edition 2024) with `rustfmt`
+and `clippy`, for example from [rustup](https://rustup.rs/). `cargo build`
+from the repository root builds them all.
 
 Ghidra is NOT installed from Fedora packages here: the pinned
 12.1.2 build lives in `~/.local/share/ghidra_12.1.2_PUBLIC` with a

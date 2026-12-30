@@ -116,6 +116,10 @@ python3 verify-install.py --game ds1 --capture \
     -o ../../docs/source-hashes/ds1-gog-1.10.toml
 ```
 
+`--source` and `--engine-version` set the labels in the file (defaults:
+`GOG` and `1.10`). To check an install against a manifest of your own,
+pass it with `--manifest <file>`.
+
 The `[runtime_state]` block in the emitted file is a stub.
 Hand-edit it to list the patterns covering files that exist in
 a deployed install but are user-mutable (saves, configs, GOG

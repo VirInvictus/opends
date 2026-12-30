@@ -488,7 +488,7 @@ means changing every place that uses it.
 | Triggers | 200 | 2 |
 
 What happens to the 201st trigger is in
-[known bugs §3.11](known-bugs.md). The places, with offset and bytes, are
+[engine findings §3.11](engine-findings.md). The places, with offset and bytes, are
 Preserver Engine's
 [limits table](https://github.com/preserverengine/preserver-facts); all
 223 rows match our file.

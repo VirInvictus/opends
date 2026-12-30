@@ -137,6 +137,7 @@ repairs.
 | [`binary-patching.md`](reference/binary-patching.md) | The `DSUN.EXE` binary-patch path. |
 | [`detour-repairs.md`](reference/detour-repairs.md) | Design note for length-changing script repairs (the mechanism yuan-ti uses; contract and adoption gate, both halves shipped: the applier's REPAIRS path and gpl-asm 0.10.0's assemble_movable). |
 | [`known-bugs.md`](reference/known-bugs.md) | The bug catalog and the bug-site census. |
+| [`engine-findings.md`](reference/engine-findings.md) | How the original engine misbehaves, checked byte by byte (from the community relays). |
 | [`install-variants.md`](reference/install-variants.md) | Release lineages and the patch-base rationale. |
 
 ### Project and tooling
@@ -210,7 +211,7 @@ evergreen docs; the dates are in the filenames.
 
 ## cookbook/: tested walkthroughs
 
-Start at [`cookbook/README.md`](cookbook/README.md); five complete
+Start at [`cookbook/README.md`](cookbook/README.md); six complete
 entries from authoring a first darkfix to editing party PCs.
 
 ## The repo root

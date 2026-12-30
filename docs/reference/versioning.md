@@ -69,6 +69,15 @@ another.
 - **PATCH**: backward-compatible fixes. For tools, bugfixes
   with no interface change. For patches, fixes-to-fixes.
 
+## Betas
+
+A release that needs testing first gets a SemVer prerelease part:
+`0.2.0-beta.1`, `0.2.0-beta.2` and so on. The betas lead up to the plain
+version (`0.2.0`), and the number goes up with every beta, whatever
+changed. `VERSION` holds the whole string, and the tag follows it
+(`darkfix-ds1-v0.2.0-beta.10`). The release workflow publishes such a tag
+as a GitHub prerelease, so it is never shown as the latest release.
+
 ## Pre-1.0
 
 All items start at `0.1.0`; `0.0.x` is reserved for pre-release

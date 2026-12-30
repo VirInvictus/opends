@@ -124,39 +124,21 @@ edits, GFF chunk replacement, backup, journal) and the umbrella
 applier `ds1-patch/scripts/apply.py` (verify, backup, apply,
 `--reapply`, `--unapply`).
 
-GPL repairs may change the length (detours): each repair
-is addressed chunk-relative (`kind`, `chunk_id`, `offset`),
-carries the same fingerprint discipline (`expect` checked on the
-pristine chunk before any write), and a `replace` longer than
-`expect` becomes a detour: the applier appends
-`[EXIT_GPL][replace][JUMP back]` after the chunk end, overwrites
-the expect range with a JUMP to it (EXIT_GPL fill for any
-remainder), and rebases the 15-bit big-endian label words listed
-in `relocate`. Mechanism and gate: `detour-repairs.md`; the
-adoption review that confirmed the encodings:
-`../reports/gate-review-yuan-ti-2026-11-13.md`. Composition: the applier
-composes EDITS and REPAIRS fixes on one file (EDITS apply in file
-space first; repaired chunks are then extracted from the composed
-bytes, so an absolute site inside a repaired chunk is already in
-place when the repair's fingerprints are checked, and the chunk
-replacement carries both). `relocate` follows yuan-ti's
-convention (index of the label word's first byte inside
-`replace`). The selftest's detour block exercises the math, the
-chunk replacement on synthetic GFFs, and the mixed EDITS+REPAIRS
-composition with verify and unapply. The shipped GPLDATA.GFF fixes are all chunk-relative
-REPAIRS now (001/002 migrated 2026-11-17, issue #22; the merged
-patched hash is unchanged, pinned by the selftest's real-install
-cycle), so the file no longer carries any absolute-offset fix.
-The residual rule for the standalone `apply_gpl_repairs` path (a
-fix module calling it directly, outside the applier's compose
-flow) keeps one clause: it must not share its target file with a
-future absolute-offset fix applied afterwards, because a grown
-chunk moves file bytes.
+Script repairs (`REPAIRS`) address bytes inside a chunk and may be longer
+than what they replace. The applier then appends the new code after the
+end of the chunk and puts a jump at the old place (a detour). How that
+works, what `relocate` means and what a repair must prove is in
+[`detour-repairs.md`](detour-repairs.md).
+
+Fixes of both kinds can share a file. `EDITS` go in first, by file
+offset; repaired chunks are then taken from the result. A module that
+calls `apply_gpl_repairs` directly, outside the applier, must not share
+its file with a later `EDITS` fix: a chunk that grew moves the bytes
+after it.
 
 The applier reads and writes GFF files itself, with a Python port of
 `gff-edit`'s reader and replacement policy, so a player needs only
-Python. From 0.2.0-beta.2 to beta.9 it called `gff-cat` instead, which
-no zip contained. A change to the policy in `gff-edit` must be made in
+Python. A change to the policy in `gff-edit` must be made in
 `darkfix/patcher.py` too.
 
 ## 5. Test the fix

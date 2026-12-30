@@ -363,7 +363,7 @@ rows with `DSUN.EXE` addresses, the acid-check rules, and the
 dice-log test oracle) reached us through yuan-ti's
 `.github/instructions/ref_notes_from_obsidian.md` before we knew
 the primary source. Ours verified the catalog into
-[`known-bugs.md`](known-bugs.md) §3.7 (the Trustee stall shipped
+[`engine-findings.md`](engine-findings.md) §3.7 (the Trustee stall shipped
 as `fix.ds1.trustee-rounds` after our own trace; withdrawn in
 darkfix-ds1 0.2.0-beta.8 on 2026-12-28 when Arkana Mechanika's
 cross-check disproved the stall, see known-bugs 3.6 row 8), credited the

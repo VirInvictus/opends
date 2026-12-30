@@ -534,7 +534,7 @@ that number is what the script then tests.
 - **Quick-spell permission asked for icon offset + power instead
   of the power** (sub_5FFBC, two sites; their fix names
   sub_6088F). OE overlap (recent-spells panel arithmetic).
-- Verify-first display set (OE word, listed in known-bugs 3.9):
+- Verify-first display set (OE word, listed in engine-findings 3.9):
   VC DAM material omission, DAM vs Haste/Slow, scroll
   off-screen, archer pointer text, stray charges byte, CHOOSE
   grid centring, shop glow, the EXP: space (reconcile with

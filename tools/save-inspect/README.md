@@ -110,6 +110,8 @@ such a chunk, replace `raw_hex` with the full new bytes.
 python3 save-inspect.py /path/to/CHARSAVE.GFF --pretty | head -40
 ```
 
+`python3 scripts/save-inspect-selftest.py` runs the tool's own checks.
+
 ## Implementation note
 
 `save-inspect` parses GFF directly in Python rather than shelling

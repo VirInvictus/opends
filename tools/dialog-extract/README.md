@@ -119,14 +119,14 @@ snippet.
   "text_source": "/path/to/RESOURCE.GFF",
   "text_chunk_count": 60,
   "chunk_count": 215,
-  "string_count": 17560,
-  "unresolved_count": 471,
+  "string_count": 17699,
+  "unresolved_count": 25,
   "chunks": [
     {
       "chunk": "GPL-1",
       "kind": "GPL ",
       "id": 1,
-      "aligned": false,
+      "aligned": true,
       "string_count": 109,
       "strings": [
         {
@@ -135,7 +135,7 @@ snippet.
           "opcode_name": "gpl print string",
           "source": "inline",
           "sub_type": "compressed",
-          "value": "Free! Finally free! I will destroy you all!..."
+          "value": "Free! Finally free! I will destroy you all! Ha ha ha! "
         },
         {
           "offset": 138,
@@ -146,13 +146,12 @@ snippet.
           "value": "Dag"
         },
         {
-          "offset": 841,
+          "offset": 143,
           "opcode": 79,
           "opcode_name": "gpl print string",
-          "source": "text:lstring",
-          "text_id": 32774,
-          "value": null,
-          "unresolved": true
+          "source": "text:gstring",
+          "text_id": 3,
+          "value": "Halton"
         }
       ]
     }
@@ -160,21 +159,21 @@ snippet.
 }
 ```
 
-## Empirical results
+Shortened: each chunk also has a `dialog_tree`, and the top level has
+`lstr_stats`. A string the tool cannot resolve has `"value": null`,
+`"unresolved": true` and `possible_writers`, the places that may set it.
 
-Running against the GOG 1.10 release:
+## Results
 
-| Game | v0.1.0 strings | v0.2.0 strings | Notable wins |
-|------|----------------|----------------|--------------|
-| DS1  | 13,938         | 17,560         | +3,468 gstring refs ("Garn", "Dag", "Halton", etc.) |
-| DS2  | 22,431         | 27,857         | +5,755 gstring refs |
-| Combined | 36,369     | **45,417**     | NPC names now surface, no false positives |
+Version 0.7.3 on the GOG 1.10 files, with `--text-source`:
 
-The v0.1.0 inline count was higher (~14k DS1, ~22k DS2) than
-v0.2.0's because the heuristic counted misaligned-byte matches
-that decoded as garbage; v0.2.0's instruction-aware path
-eliminates those, while picking up far more legitimate strings
-via text-id resolution.
+| Game | Strings | Unresolved | Chunks |
+|------|--------:|-----------:|-------:|
+| DS1  |  17,699 |         25 |    215 |
+| DS2  |  28,354 |          7 |    316 |
+| Both |  46,053 |         32 |    531 |
+
+Every chunk decodes completely (`aligned`).
 
 ## Implementation note
 
@@ -189,17 +188,9 @@ in Python.
 
 ## Limitations and deferred
 
-- **LSTRING resolution for caller-populated slots**: 32 reads
-  across the DS1+DS2 corpus (mostly LSTR[0] in DS1 chunks 8,
-  166, 174 and DS2 chunks 165, 299, 331) have no upstream write
-  inside their own chunk. They're populated by a caller before
-  the chunk is invoked, and the v0.4.0 inter-chunk walker passes
-  the caller's `lstr_state` into the callee at the call site,
-  so they're resolved when the chunk is *reached via the
-  expansion*. They show as `unresolved: true` only when extracted
-  through a chunk's declared/discovered entry points without a
-  caller context. Cross-chunk LSTR liveness analysis is a
-  candidate for v0.5.0.
+- **32 unresolved strings** (25 in DS1, 7 in DS2). The game sets
+  these texts while a script runs, most of them computed, so the file
+  does not say which one appears. Each lists its `possible_writers`.
 - **gpl-disasm best-effort handling**: when the disassembler
   marks an instruction `best_effort` (RetVal, Complex, etc.),
   its params may be incomplete. The extractor reports the chunk
@@ -209,9 +200,8 @@ in Python.
 - **Resolved speaker attribution**: v0.3.0+ surfaces engine
   context (which NPC was last set as "other" / "thing") but does
   NOT claim who's speaking. Resolving "X says Y" needs a richer
-  engine state model. Candidate for v0.5.0+.
+  engine state model.
 - **Cross-GFF call resolution**: a `gpl global sub` whose
   `file_id` references a chunk not present in the input GFF
   (e.g. calls between separate `*.GFF` files) emits
-  `unresolved: "callee_not_loaded"`. Multi-GFF input is a
-  candidate for v0.5.0+ if the curation backlog asks for it.
+  `unresolved: "callee_not_loaded"`. The tool reads one GFF at a time.

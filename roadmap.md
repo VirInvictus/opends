@@ -261,23 +261,6 @@ Everything still open from the shipped phases, each with the
 condition that promotes it into scheduled work. Nothing here is
 abandoned; nothing here is scheduled.
 
-- [x] **Cut the per-tool git tags, or drop the requirement.**
-      `docs/reference/versioning.md` says each release ships a
-      `<tool>-vX.Y.Z` tag; `git tag` returns nothing, so no
-      release has ever complied. Two honest resolutions:
-      backfill tags against the commits that bumped each
-      `VERSION` (a one-off script walking `git log -- VERSION`
-      makes this mechanical), or amend `docs/reference/versioning.md` to
-      name `VERSION` + `patchnotes.md` as the whole release
-      record and drop tags. Open since the 2026-07-23
-      reconciliation sweep. **Decide before the first darkfix
-      release**, so patches do not inherit the ambiguity.
-      (Decided 2026-09-04: tags are cut, forward-only. First
-      two: `ovr-map-v0.3.0` and `save-inspect-v0.9.5` at their
-      release commits. Backfilling the 14 tools' older
-      releases stays open as an optional one-off; the
-      audit's tag-policy ruling is satisfied by forward-only
-      tagging.)
 - [ ] **`gff-edit` segmented-type build.** Builder covers
       indexed GFFs only; the secondary-table + `GFFI`
       cross-reference dance is unwritten. Promote when a
@@ -287,71 +270,11 @@ abandoned; nothing here is scheduled.
       placed just before the trigger, indexed by bug ID.
       Ongoing alongside every fix; promote to a focused push
       when Phase 6 picks its first bug (it needs one).
-- [x] **`image-extract` animated sprite export (GIF / APNG).**
-      The still half shipped in v0.3.0 (`--frames-all`,
-      `--spritesheet`). Needs an encoder decision first: no
-      in-tree GIF/APNG writer, and a new dep needs sign-off
-      per spec §7a. Note `region-render` v0.7.0 already
-      shells to ffmpeg for `--gif`; the same trick applies
-      here and probably settles the question.
-      (Shipped 2026-09-06 in v0.5.0: the decision went to the
-      ffmpeg shell-out, exactly as the box predicted. `--gif`
-      (with `--frames-all`) bundles the frame PNGs into
-      `<KIND>-<ID>.gif` via the same two-pass palettegen/
-      paletteuse pipeline as `region-render --gif`; no new
-      crates. APNG stays deferred; ffmpeg's `-f apng` muxer is
-      the named route. Regression test: a real two-pass encode
-      asserting the GIF signature, skipped when ffmpeg is
-      absent like the corpus tests are when .games/ is.)
-- [x] **`region-render` animated palette colours.** VGA
-      colour cycling; blocked on EXE RE of the cycle-table
-      layout. Phase 5.6 is the unblocker; candidates
-      (`VGAColorCycle`, `gCycleColor`) are already named in
-      the DSO symbol table.
-      > FULLY UNBLOCKED 2026-09-06 (dsun-exe-re.md 4.5.6):
-      > the registration source is found and it is boot-time:
-      > StartCycle(slot, first, count, delay) at DS1 0x28707 /
-      > DS2 0x2cee7, called exactly four times at init with
-      > (0, 1, 5, 2), (1, 6, 5, 2), (2, 11, 5, 2),
-      > (3, 240, 9, 2). DS1 colour cycling is four fixed
-      > global ranges, active from boot; there is no
-      > per-region cycle configuration. region-render can now
-      > implement the mechanism plus these four ranges for a
-      > game-accurate animated palette.
-      > (Ticked 2026-09-06: both named-consumer conditions
-      > above are met; the VGA work shipped as ovr-map 0.3.2 /
-      > 0.3.3 syms rows + dsun-exe-re 4.5.5-4.5.6.)
-      > (IMPLEMENTATION SHIPPED 2026-09-10, region-render
-      > 0.8.0: `--animate-palette` renders one frame per pump
-      > pass with the decoded 16x8 record semantics
-      > (`PaletteCycle`, rotate-toward-higher-indices, delay
-      > counters), defaulting to DS1's four boot-time ranges;
-      > composes with `--animate-entities` and `--gif`.
-      > DS2's init site stays open, so DS2 approximates with
-      > the DS1 set, documented in the README. Proven on
-      > RGN02: frames 0/1 pixel-identical (delay 2), 236,783
-      > pixels shift at the frame-2 first rotation. Rider:
-      > the README palette-precedence table, stale since the
-      > v0.5.0 preset flag and CPAL:200-first fallback, is
-      > repaired in the same release.)
-- [x] **`region-render --annotate`.** ETAB index numbers on
-      rendered maps (not names: entities have no static name join). SHIPPED in region-render 0.9.0 (2026-11-17)
-      after the embedded-font blocker fell away; the box was
-      left unticked against the ledger below until the
-      2026-11-22 docs sweep caught it.
-- [x] **`region-render --overlay-gmap` / `--overlay-triggers`.**
-      Blocked cells and script triggers on the rendered map (#103).
-      SHIPPED in region-render 0.10.0 (2026-12-26).
-- [x] **`gpl-text export` / `import`.** Every string as JSON for
-      translation, imported all or none (#101). SHIPPED in
-      gpl-text 0.2.0 (2026-12-26).
 - [ ] **`dialog-extract` path-aware caller picking.** For the
       32 LSTR reads resolved via `possible_writers` arrays:
       CFG-distance ordering or symbolic trace instead of the
       current narrowing. Queued since v0.5.0; promote when an
       unresolved dialog actually misleads someone.
-- [x] **`gpl-asm` parameterised macros and `@include`.**
-      SHIPPED in gpl-asm 0.7.0; include paths fixed in 0.10.3.
 - [ ] **`opcode-fuzz` first opcode-semantics discovery
       (recipes).** The harness runs a swapped chunk through DOSBox
       and diffs `DARKRUN.GFF`; what remains is the loop that
@@ -377,21 +300,15 @@ abandoned; nothing here is scheduled.
       Deferred; `innoextract` is one command and
       `verify-install --repair` already shells out. Reinstate
       only if a contributor needs it.
-- [x] **Python test harness decision.** The repo has none;
-      Python tools gate on ruff + `compileall` in CI and ship
-      `--selftest` flags (`ovr-map`). Options: keep the flag
-      idiom, or standardise on stdlib `unittest` discovery in
-      CI. Decide the next time a third Python tool grows a
-      selftest.
-      (Decided 2026-09-06, trigger met: keep the flag idiom.
-      Six tools carry selftests (ovr-map, exe-patch, repro,
-      apply.py, global-state-sweep, dead-trigger-sweep); the
-      tests are heterogeneous (synthetic fixtures, refusal
-      paths, skip-when-absent corpus parts), which a unittest
-      discovery layer would wrap without adding coverage. CI
-      now RUNS all six selftests in the python job, so the
-      flags actually gate instead of living on the dev
-      machine.)
+
+Settled, with the details in `patchnotes.md` and this file's git history:
+
+- Tags: cut for every release since 2026-09-04, none backfilled.
+- Python tests: every tool has a selftest, and CI runs them all.
+- Shipped: GIF export (`image-extract` 0.5.0), palette cycling
+  (`region-render` 0.8.0), `--annotate` (0.9.0), `--overlay-gmap` and
+  `--overlay-triggers` (0.10.0), `gpl-text export` / `import` (0.2.0),
+  `gpl-asm` macros and `@include` (0.7.0). APNG export stays unplanned.
 
 ## Campaign ledger (condensed 2026-11-17)
 

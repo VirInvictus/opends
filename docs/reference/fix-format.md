@@ -2,11 +2,7 @@
 
 The one specification of a darkfix patch artifact: what a fix
 consists of, what the applier actually runs, and which authoring
-formats feed it. This document absorbs the earlier competing
-sketches (`binary-patching.md` §3.4's TOML applier, which never had
-an implementation, and the `gff-tool` routing in
-[`patch-workflow.md`](patch-workflow.md) §4.2, which predates the
-toolkit).
+formats feed it.
 
 ## Two layers
 
@@ -136,14 +132,3 @@ reason = "retarget the immediate after the label"
 - `at_offset` (chunk-relative absolute) is the non-symbolic form;
   exactly one of `at` / `at_offset` per edit.
 - `--dry-run` previews; `bytes_old` mismatch refuses the edit.
-
-## Superseded formats
-
-- `binary-patching.md` §3.4's TOML (`[[patch]]` with
-  `offset`/`expect`/`replace` and a per-file `target_sha256`)
-  described an applier that was never written; its *semantics*
-  (fingerprint-gated in-place edits) are preserved exactly in the
-  fix-script `EDITS` above. That section now points here.
-- [`patch-workflow.md`](patch-workflow.md) §4.2 points here; its older prose about routing GPL fixes through
-  `gff-tool` (the dsun_music Java tool) is historical: GPL fixes
-  use `gff-edit` + `gpl-asm`, per spec §7a.

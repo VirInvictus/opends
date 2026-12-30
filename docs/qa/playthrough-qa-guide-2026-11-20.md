@@ -228,7 +228,7 @@ BLINDNESS OR DEAFNESS (95); L4 FREE ACTION (118), PROTECTION FROM EVIL
 10' RADIUS (122), CURE SERIOUS WOUNDS (113); L5 RAISE DEAD (136), CURE
 CRITICAL WOUNDS (128).
 
-Spell behavior warnings that shape these picks (known-bugs §3.7):
+Spell behavior warnings that shape these picks (engine-findings §3.7):
 Mirror Image eats ANY spell landing on a mirrored character (1-75 lost,
 burns an image); the preserver's DISPEL MAGIC (27) sets the no-spells
 bit on everything in radius, party included (the priest's Dispel, 99,

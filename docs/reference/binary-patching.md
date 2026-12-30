@@ -97,8 +97,7 @@ The patch artifact format is specified once, in
 [`fix-format.md`](fix-format.md): a darkfix fix script
 (`fixes/NNN-<short-id>.py`) whose `EDITS` carry
 `{"offset", "expect", "replace"}`: the fingerprint-gated,
-in-place-only byte edit this section used to sketch as a TOML
-applier that was never built. Author EXE edits against
+in-place-only byte edit. Author EXE edits against
 `ndisasm -b 16` output and `ovr-map`'s addressing; author GPL
 edits with `gpl-asm --patch` and paste the resolved offsets into
 the fix script.
@@ -142,10 +141,3 @@ convincing garbage without erroring.
 - **WotC IP**. Binary patches are derivative works. Each ships
   only the *byte deltas*, never the full executable. The
   player provides their own legitimate copy.
-
-## 6. Worked example (placeholder)
-
-A worked example will go here once the first DS2 binary fix
-ships. Until then, see
-[`patch-workflow.md`](patch-workflow.md) for the end-to-end
-authoring process.

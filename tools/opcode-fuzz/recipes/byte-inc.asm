@@ -1,12 +1,6 @@
-; ILLUSTRATIVE ONLY — opcode-fuzz v0.3.0 does NOT consume this
-; file. gpl-asm v0.7.0 parses the full text-listing format
-; (per-line `<offset>  <byte>  <mnemonic>  <params>`); the
-; short-form mnemonics below need either a preprocessor in
-; opcode-fuzz or a gpl-asm extension before they can encode.
-; See recipes/README.md for the format-decision status.
-;
-; This file documents the *intent* of the byte-inc recipe so
-; whichever short-form path lands first has a target shape.
+; SKETCH ONLY: gpl-asm cannot assemble this file. It needs short lines
+; and raw bytes (db), which gpl-asm does not read yet, and an ending that
+; shows in the world state. See README.md in this folder.
 ;
 ; opcode-fuzz recipe: increment a sentinel GBYTE
 ;
@@ -23,7 +17,7 @@
 ; to the target opcode (the prologue and epilogue touch only
 ; SENTINEL_GBYTE; everything else is pristine).
 ;
-; Parameters (opcode-fuzz fuzz prepends these):
+; Parameters:
 ;
 ;   %define TARGET_OPCODE_HEX 0x05
 ;   %define SENTINEL_GBYTE_ID 100
