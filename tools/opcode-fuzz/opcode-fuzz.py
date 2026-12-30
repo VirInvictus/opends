@@ -8,8 +8,8 @@ a GFF survives extract -> disasm -> reasm -> replace
 byte-identical.
 
 `run` boots the game under DOSBox with a swapped chunk;
-`boot-chunks` enumerates the boot-executed chunks (the discovery
-half). What remains of the Phase 5 vision (DOSBox debugger IPC,
+`boot-chunks` lists the chunks no other script calls (candidates to
+swap). What remains of the Phase 5 vision (DOSBox debugger IPC,
 per-tick state capture, the recipe-driven discovery loop) is
 deferred, gated on the DOSBox session calendar per the roadmap's
 ratified reframe.
@@ -691,14 +691,13 @@ def cmd_roundtrip(args: argparse.Namespace) -> int:
 
 
 def cmd_boot_chunks(args: argparse.Namespace) -> int:
-    """Identify GPL chunks the engine invokes "from the outside."
+    """List the GPL chunks that no other script calls.
 
-    A chunk is a boot-chunk candidate iff nothing else in the GFF
-    calls it via `gpl global sub` (0x14). Those chunks are pure
-    entry points: the engine's main loop must dispatch them
-    directly (since no other chunk does). Whenever the fuzz
-    harness needs a chunk to swap out, a boot-chunk is the
-    safest target because the engine guarantees it'll fire.
+    A chunk is a candidate iff nothing else in the GFF calls it via
+    `gpl global sub` (0x14). Something other than a script call has
+    to start it: the engine, or a trigger. That makes it a good
+    chunk to swap, but it does not promise that the chunk runs at
+    boot, or at all.
 
     Drives `gpl-disasm --global-cfg --json` against the input
     GFF, parses the resulting CFG, and reports the inbound-edge
@@ -1070,11 +1069,9 @@ def main(argv: list[str] | None = None) -> int:
             "session dir is reused across invocations (resumable) "
             "so in-game state accumulates; the harness snapshots "
             "c-overlay/DARKRUN.GFF before and after and emits a "
-            "byte-level diff at the end of the run. The full "
-            "opcode-discovery loop needs input automation (queued "
-            "for `repro` v0.3.x) plus knowledge of which chunks "
-            "the engine invokes on boot; v0.2.0 ships the run + "
-            "observe scaffolding the discovery loop sits on."
+            "byte-level diff at the end of the run. Script "
+            "variables are not in that file, so the edited chunk "
+            "has to change something in the world to show up."
         ),
     )
     p_run.add_argument("work_dir", type=Path, help="work directory from `extract`")
@@ -1105,13 +1102,14 @@ def main(argv: list[str] | None = None) -> int:
 
     p_boot = sub.add_parser(
         "boot-chunks",
-        help="Identify GPL chunks the engine invokes directly (no inbound gpl global sub calls).",
+        help="List the GPL chunks no other script calls (no inbound gpl global sub calls).",
         description=(
             "Drives `gpl-disasm --global-cfg --json` against the "
             "input GFF and reports per-chunk inbound-edge counts. "
-            "Chunks with zero inbound edges are pure entry points: "
-            "the engine's main loop must dispatch them directly, "
-            "so they're the safest swap target for fuzz runs."
+            "Something other than a script call has to start a "
+            "chunk with zero inbound edges: the engine, or a "
+            "trigger. That makes it a good candidate to swap, but "
+            "does not promise that it runs at boot, or at all."
         ),
     )
     p_boot.add_argument("gff", type=Path, help="GFF to analyse (typically GPLDATA.GFF)")

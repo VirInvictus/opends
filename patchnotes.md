@@ -4,6 +4,18 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## opcode-fuzz v0.3.3 (2026-12-30): Correct the help texts
+
+- `boot-chunks --help` no longer claims that the engine must start the
+  listed chunks itself. They are the chunks no other script calls: the
+  engine or a trigger starts them, and nothing promises that they run at
+  boot.
+- `run --help` no longer says that input automation is still to come. It
+  now says what a run can show: script variables are not in the compared
+  file, so a test chunk has to change something in the world.
+
+Only the texts changed. The commands and their JSON output work as before.
+
 ## Documentation audit (2026-12-30): What we had wrong, and what is right
 
 We checked our documentation against the game files, our tools and our own
