@@ -343,7 +343,7 @@ Tool-by-tool assignment:
 | `atlas` (static-HTML site)            | Python                                            |
 | `ovr-map` (overlay mapper)            | Python                                            |
 | `ovr-carve` (analysis MZ flattener)   | Rust                                              |
-| `opcode-fuzz`                         | Python (drives DOSBox debugger over IPC)          |
+| `opcode-fuzz`                         | Python (runs the game through `repro`)            |
 | Per-fix patch scripts                 | Python                                            |
 | `apply.py` (applier)                  | Python                                            |
 | `exe-patch` (EXE patch authoring)     | Python                                            |

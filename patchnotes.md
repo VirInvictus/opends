@@ -4,6 +4,13 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## Documentation (2026-12-30): opcode-fuzz does not drive the debugger
+
+- `spec.md`, `AGENTS.md` and `docs/reference/re-tooling.md` said that
+  `opcode-fuzz` controls the DOSBox debugger. It never did: it starts the
+  game through `repro` and compares the world state before and after.
+  Today's documentation audit missed this.
+
 ## opcode-fuzz v0.3.3 (2026-12-30): Correct the help texts
 
 - `boot-chunks --help` no longer claims that the engine must start the

@@ -183,5 +183,5 @@ has the full notes); candidates for our lanes, not adopted yet:
 `pwndbg` is installed on this machine for CTF work. It is a gdb
 plugin for live Linux ELF processes and does nothing for this
 project: the binaries run under DOSBox, and the debugger for that
-is DOSBox's own, already driven over IPC by `opcode-fuzz` (Phase
-5). Recorded here so it is not mistaken for opends tooling.
+is DOSBox's own, used by hand (none of our tools drives it).
+Recorded here so it is not mistaken for opends tooling.
