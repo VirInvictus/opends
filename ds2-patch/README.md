@@ -9,8 +9,7 @@ tools used to author them.
 
 This is the headline patch: *Wake of the Ravager* shipped with
 game-breaking bugs that even SSI's 1.02 and 1.10 patches did not
-fully resolve. There has never been a public unofficial patch.
-This will be the first.
+fully resolve.
 
 Status: v0.3.0 ships `fix.ds2.deadtriggers`
 (37 dead-trigger registrations repointed to their objects' working
@@ -20,15 +19,10 @@ The headline target remains **the mines elevator freeze**
 ([`../docs/reference/known-bugs.md`](../docs/reference/known-bugs.md) section 2.1);
 see [`../roadmap.md`](../roadmap.md).
 
-The applier machinery is proven on the DS1 side
-([`../ds1-patch/`](../ds1-patch/): the distribution format and
-no-op round-trip landed in v0.0.1, and v0.1.0 shipped the first
-real fix, `fix.ds1.deadtriggers`, 2026-09-11). `scripts/` is a
-byte-identical copy of the DS1 applier: each patch tree and zip
-stays self-contained, everything specific to a game comes from its
-`manifest.toml`, and CI fails if the two copies differ
-(2026-12-26, after the DS2 copy fell behind and silently ignored
-`REPAIRS` fixes).
+`scripts/` is a byte-identical copy of the
+[DS1 applier](../ds1-patch/): each patch tree and zip stays
+self-contained, everything specific to a game comes from its
+`manifest.toml`, and CI fails if the two copies differ.
 
 ## Layout
 
@@ -41,6 +35,7 @@ stays self-contained, everything specific to a game comes from its
 - `fixes/`: one markdown writeup + one applier script per fix.
   Each fix has a stable identifier (`fix.ds2.<short-name>`).
 - `scripts/apply.py`: the umbrella applier.
+- `scripts/darkfix/`: the engine the applier and fix scripts share.
 
 ## Player install
 
@@ -54,8 +49,9 @@ verifies your install hash, backs up touched files to
 `darkfix-backup/`, applies the enabled fixes, and journals;
 `--unapply` reverts, `--reapply` upgrades a patched game to this
 release in one step, `--dry-run` previews, `--status` says what each
-fix does, and `--enable` / `--disable` pick fixes for one run. GOG 1.10 is the only supported base by
-policy; a non-canonical install gets a hard refusal
+fix does, and `--enable` / `--disable` pick fixes for one run. GOG 1.10
+is the only supported base by policy; a non-canonical install gets a
+hard refusal
 ([`../docs/reference/install-variants.md`](../docs/reference/install-variants.md)
 section 7).
 

@@ -49,9 +49,6 @@ enabled = true
 # one gets new behavior without opting in. Turn one on with
 # `apply.py --enable <fix-id>` and follow
 # docs/qa/qa-packet-ds1-script-repairs-beta.md.
-# The Legcrusher dialog guards are not in this beta: they are
-# runtime-assembled upstream and need our gpl-asm movable
-# assembly mode first (see the beta release notes).
 
 [[fixes]]
 id = "fix.ds1.halfling-race"

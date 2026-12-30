@@ -80,7 +80,7 @@ Contract:
   script and jumps to it, and `relocate` lists the jump targets to
   adjust. See [`detour-repairs.md`](detour-repairs.md). A script whose
   chunk may also be changed by another fix should use `REPAIRS`, not
-  file offsets. They need `gff-cat` at apply time.
+  file offsets.
 - Enabled fixes may share a file, but not bytes. `tools/build-release.sh`
   runs the same checks (`check_package` in `apply.py`) on every fix,
   disabled ones too.

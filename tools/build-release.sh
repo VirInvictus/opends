@@ -205,20 +205,14 @@ python3 -m compileall -q "$stage"
 # Gate 3: the staged applier passes its own apply/verify/unapply
 # selftest (synthetic cycle everywhere; the real-install cycles ride
 # along when .games/ is present on the build machine). The stage is
-# outside the repo, so it has to be told where the games and a built
-# gff-cat are.
+# outside the repo, so it has to be told where the games are. PATH is
+# empty because a player has only Python: beta.2 to beta.9 of
+# darkfix-ds1 needed gff-cat, and it was on the build machine.
 if [ -z "${DARKFIX_GAMES_DIR:-}" ] && [ -d "$root/.games" ]; then
     export DARKFIX_GAMES_DIR="$root/.games"
 fi
-if [ -z "${DARKFIX_GFF_CAT:-}" ]; then
-    for built in "$root"/target/release/gff-cat "$root"/target/debug/gff-cat; do
-        if [ -x "$built" ]; then
-            export DARKFIX_GFF_CAT="$built"
-            break
-        fi
-    done
-fi
-python3 "$stage/apply.py" --selftest
+python="$(python3 -c 'import sys; print(sys.executable)')"
+PATH=/nonexistent "$python" "$stage/apply.py" --selftest
 
 # Gate 4: the direct CLI path finds its manifest in the flattened
 # tree. --selftest always passes an explicit patch root, so without

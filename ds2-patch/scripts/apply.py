@@ -36,7 +36,6 @@ import io
 import os
 import shutil
 import struct
-import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -311,11 +310,9 @@ def cmd_apply(
     # Chunk repairs (GplRepair) compose after the byte edits: the
     # repaired chunks are extracted from the edit-composed bytes, so
     # an absolute edit inside a repaired chunk is already in place
-    # when the repair's fingerprints are checked, and the gff-edit
-    # chunk replacement carries both. All extraction and chunk math
-    # happens on a staging copy outside the install, before the
-    # journal, so every refusal is pre-write and leaves no trace.
-    # gff-cat resolves lazily: a pure-EDITS apply never needs it.
+    # when the repair's fingerprints are checked, and the chunk
+    # replacement carries both. All of it happens in memory, before
+    # the journal, so every refusal is pre-write and leaves no trace.
     composed: dict[str, dict] = {}
     for fix in fixes:
         entry_c = composed.setdefault(
@@ -335,7 +332,6 @@ def cmd_apply(
             entry_c["patched"] = P.repair_gff_bytes(
                 entry_c["patched"],
                 entry_c["repairs"],
-                gff_cat=P._gff_cat(None),
                 name=target_rel,
             )
 
@@ -504,8 +500,8 @@ def cmd_verify(layout: Layout, install: Path) -> int:
     # Repair site check, composed across every journaled fix on the
     # file: a repaired chunk must carry its repairs AND any absolute
     # edit whose site falls inside it (the beta composition). The
-    # pristine bytes come from the backup; without the backup (or
-    # without gff-cat) the journaled file hash is the only gate.
+    # pristine bytes come from the backup; without the backup the
+    # journaled file hash is the only gate.
     # That needs every fix on the file: with one script missing, the
     # chunk its repairs share with others would look wrong.
     files_all: dict[str, list[Fix | None]] = {}
@@ -521,42 +517,23 @@ def cmd_verify(layout: Layout, install: Path) -> int:
         if not target.is_file():
             continue  # already reported missing above
         backup = P.backup_root(install) / rel
-        try:
-            gff_cat = P._gff_cat(None)
-        except P.PatchError:
-            gff_cat = None
-        if gff_cat is None or not backup.is_file():
-            reason = "no gff-cat" if gff_cat is None else "no pristine backup"
-            print(f"  note: {rel}: repair sites checked by hash only ({reason})")
-            continue
-        locs: dict[tuple[str, int], tuple[int, int]] = {}
-        try:
-            listed = P.run_gff_cat(gff_cat, "list", str(backup))
-        except P.PatchError as e:
-            failures.append(f"{rel}: {e}")
-            continue
-        if listed.returncode != 0:
-            failures.append(
-                f"{rel}: gff-cat could not list the backup"
-                f" ({P.output_tail(listed)}); repair sites not checked"
+        if not backup.is_file():
+            print(
+                f"  note: {rel}: repair sites checked by hash only (no pristine backup)"
             )
             continue
-        listing = listed.stdout.decode("utf-8", errors="replace")
-        row_re = re.compile(r"^'([^']+)'\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
-        for row in listing.splitlines():
-            m_row = row_re.match(row)
-            if m_row:
-                # fourccs print 4 bytes space-padded ('GPL '); repairs
-                # use the stripped form ('GPL').
-                locs[(m_row.group(1).strip(), int(m_row.group(2)))] = (
-                    int(m_row.group(3)),
-                    int(m_row.group(4)),
-                )
+        pristine, patched = backup.read_bytes(), target.read_bytes()
+        try:
+            chunks = P.gff_chunks(pristine, name=f"{P.BACKUP_DIR}/{rel}")
+        except P.PatchError as e:
+            failures.append(f"{e}; repair sites not checked")
+            continue
         chunk_repairs: dict[tuple[str, int], list[P.GplRepair]] = {}
         chunk_edits: dict[tuple[str, int], list[tuple[int, P.Edit]]] = {}
         for f in items:
             for e in f.edits:
-                for (kind, cid), (off, length) in locs.items():
+                for (kind, cid), chunk in chunks.items():
+                    off, length = chunk.location, chunk.length
                     if off <= e.offset and e.offset + len(e.replace) <= off + length:
                         chunk_edits.setdefault((kind, cid), []).append(
                             (e.offset - off, e)
@@ -565,7 +542,7 @@ def cmd_verify(layout: Layout, install: Path) -> int:
                 chunk_repairs.setdefault((r.kind, r.chunk_id), []).append(r)
         for (kind, cid), repairs_for_chunk in sorted(chunk_repairs.items()):
             try:
-                base = bytearray(P._extract_chunk(backup, kind, cid, gff_cat))
+                base = bytearray(P.read_gff_chunk(pristine, kind, cid, name=rel))
                 edits_here = chunk_edits.get((kind, cid), [])
                 for chunk_off, e in sorted(edits_here, key=lambda x: x[0]):
                     base[chunk_off : chunk_off + len(e.replace)] = e.replace
@@ -574,7 +551,7 @@ def cmd_verify(layout: Layout, install: Path) -> int:
                     repairs_for_chunk,
                     what=f"{rel} {kind} {cid}",
                 )
-                current = P._extract_chunk(target, kind, cid, gff_cat)
+                current = P.read_gff_chunk(patched, kind, cid, name=rel)
             except P.PatchError as e:
                 failures.append(f"{rel}: {kind} {cid}: {e}")
                 continue
@@ -701,7 +678,7 @@ def _minimal_gff(chunks: list[tuple[str, int, bytes]]) -> bytes:
     chunks, one type per kind. Layout per docs/reference/file-formats.md §1:
     28-byte header, chunk data from 28, TOC with one type list and an
     empty free list. Selftest-only; the applier itself never writes
-    GFFs from scratch (gff-cat replace does the surgery).
+    GFFs from scratch.
     """
     kinds: dict[str, list[tuple[int, bytes]]] = {}
     for kind, cid, data in chunks:
@@ -1174,24 +1151,65 @@ def _selftest_filename_case(ok) -> None:
         ok("two names differing only by case refuse", rc == 1 and "a.dat" in out)
 
 
-def _selftest_repair_failures(ok) -> None:
-    """REPAIRS refuse cleanly when gff-cat cannot help (issue #71).
+def _segmented_gff(chunks: list[tuple[int, bytes]]) -> bytes:
+    """A GFF whose GPL chunks are listed in a GFFI table, one run each."""
+    body, records = bytearray(), []
+    for _, chunk in chunks:
+        records.append((28 + len(body), len(chunk)))
+        body += chunk
+    table_at = 28 + len(body)
+    table = struct.pack("<I", len(records))
+    table += b"".join(struct.pack("<II", *record) for record in records)
+    body += table
+    types = struct.pack("<H", 2)
+    types += b"GPL " + struct.pack("<IiiI", 0x80000000 | len(chunks), 0, 0, len(chunks))
+    types += b"".join(struct.pack("<ii", cid, 1) for cid, _ in chunks)
+    types += b"GFFI" + struct.pack("<IiII", 1, 1, table_at, len(table))
+    toc = struct.pack("<II", 8, 8 + len(types)) + types + struct.pack("<H", 0)
+    head = struct.pack("<6I", 0x00030000, 28, 28 + len(body), len(toc), 0, 1)
+    return b"GFFI" + head + bytes(body) + toc
 
-    The Python interpreter stands in for a gff-cat that always fails:
-    asked to run a script called "extract" or "list", it exits
-    non-zero with a message, on every platform.
-    """
-    broken = sys.executable
-    try:
-        P._extract_chunk(Path("missing.gff"), "GPL", 1, broken)
-        ok("a failing gff-cat extract refuses", False)
-    except P.PatchError as e:
-        ok("a failing gff-cat extract refuses, quoting it", "extract" in str(e))
-    try:
-        P._extract_chunk(Path("missing.gff"), "GPL", 1, "/nonexistent/gff-cat")
-        ok("an unrunnable gff-cat refuses", False)
-    except P.PatchError:
-        ok("an unrunnable gff-cat refuses", True)
+
+def _selftest_gff_chunks(ok) -> None:
+    """Chunk replacement in both kinds of chunk list."""
+    one, two = _synth_bytes(40), _synth_bytes(24)
+    for label, data in [
+        ("indexed", _minimal_gff([("GPL", 7, one), ("GPL", 300, two)])),
+        ("segmented", _segmented_gff([(7, one), (300, two)])),
+    ]:
+
+        def read(gff: bytes, cid: int) -> bytes:
+            return P.read_gff_chunk(gff, "GPL", cid, name=label)
+
+        short, grown = one[:-1], one + b"\x55" * 9
+        out = P.replace_gff_chunk(data, "GPL", 7, short, name=label)
+        ok(
+            f"{label} chunk: a shorter one is written in place",
+            read(out, 7) == short and read(out, 300) == two and len(out) == len(data),
+        )
+        out = P.replace_gff_chunk(data, "GPL", 7, grown, name=label)
+        ok(
+            f"{label} chunk: a longer one is appended",
+            read(out, 7) == grown and read(out, 300) == two and out.endswith(grown),
+        )
+
+
+def _selftest_repair_failures(ok) -> None:
+    """REPAIRS refuse cleanly on a GFF they cannot read (issue #71)."""
+    good = _minimal_gff([("GPL", 1, _synth_bytes(64))])
+    toc = struct.unpack_from("<I", good, 12)[0]
+    for label, bad in [
+        ("an empty file", b""),
+        ("a file that is no GFF", b"MZ" + good[2:]),
+        ("a cut-off GFF", good[:-9]),
+        ("a chunk outside the file", good[: toc + 22] + b"\xff" * 4 + good[toc + 26 :]),
+        ("a missing chunk", _minimal_gff([("GPL", 2, b"abc")])),
+    ]:
+        try:
+            P.read_gff_chunk(bad, "GPL", 1, name="T.GFF")
+            ok(f"{label} refuses", False)
+        except P.PatchError as e:
+            ok(f"{label} refuses, naming the file", "T.GFF" in str(e))
 
     base = {"kind": "GPL", "chunk_id": 1, "offset": 0, "expect": "102030"}
     for label, bad in [
@@ -1212,63 +1230,54 @@ def _selftest_repair_failures(ok) -> None:
     except P.PatchError:
         ok("negative relocate refused by the chunk math too", True)
 
-    saved = os.environ.get("DARKFIX_GFF_CAT")
-    os.environ["DARKFIX_GFF_CAT"] = broken
-    try:
-        with tempfile.TemporaryDirectory(prefix="darkfix-badcat-") as td:
-            tmp = Path(td)
-            chunk = _synth_bytes(64)
-            data = _minimal_gff([("GPL", 1, chunk)])
-            want = P.sha256_bytes(data)
-            one = P.GplRepair("GPL", 1, 0, chunk[:3], b"\xaa\xbb\xcc")
-            two = P.GplRepair("GPL", 1, 2, chunk[2:5], b"\x01\x02\x03")
-            install = tmp / "inst"
-            install.mkdir()
-            (install / "T.GFF").write_bytes(data)
-            clean = _tree(install)
+    with tempfile.TemporaryDirectory(prefix="darkfix-badgff-") as td:
+        tmp = Path(td)
+        chunk = _synth_bytes(64)
+        # The right hash, but the chunk list is cut off.
+        data = _minimal_gff([("GPL", 1, chunk)])[:-9]
+        want = P.sha256_bytes(data)
+        one = P.GplRepair("GPL", 1, 0, chunk[:3], b"\xaa\xbb\xcc")
+        two = P.GplRepair("GPL", 1, 2, chunk[2:5], b"\x01\x02\x03")
+        install = tmp / "inst"
+        install.mkdir()
+        (install / "T.GFF").write_bytes(data)
+        clean = _tree(install)
 
-            root = _make_multi_patch(tmp, "badcat", [("T.GFF", want, [], [one])])
-            rc, _ = _quiet([str(install)], root)
-            ok(
-                "a failed repair leaves nothing in the game folder",
-                rc == 1 and _tree(install) == clean,
-            )
-            source, dest = install / "T.GFF", install / "OUT.GFF"
-            try:
-                P.apply_gpl_repairs(source, dest, [one])
-                ok("standalone repair refuses", False)
-            except P.PatchError:
-                ok("standalone repair leaves nothing either", _tree(install) == clean)
+        root = _make_multi_patch(tmp, "badgff", [("T.GFF", want, [], [one])])
+        rc, _ = _quiet([str(install)], root)
+        ok(
+            "a failed repair leaves nothing in the game folder",
+            rc == 1 and _tree(install) == clean,
+        )
+        source, dest = install / "T.GFF", install / "OUT.GFF"
+        try:
+            P.apply_gpl_repairs(source, dest, [one])
+            ok("standalone repair refuses", False)
+        except P.PatchError:
+            ok("standalone repair leaves nothing either", _tree(install) == clean)
 
-            both = _make_multi_patch(
-                tmp, "clash", [("T.GFF", want, [], [one]), ("T.GFF", want, [], [two])]
-            )
-            rc, out = _quiet([str(install)], both)
-            ok("overlapping repairs refuse by name", rc == 1 and "overlaps" in out)
+        both = _make_multi_patch(
+            tmp, "clash", [("T.GFF", want, [], [one]), ("T.GFF", want, [], [two])]
+        )
+        rc, out = _quiet([str(install)], both)
+        ok("overlapping repairs refuse by name", rc == 1 and "overlaps" in out)
 
-            # An applied install whose repair sites cannot be read.
-            P.backup_file(install, "T.GFF")
-            files = [{"path": "T.GFF", "original_sha256": want, "patched_sha256": want}]
-            fixes = [{"id": "fix.selftest.badcat.0", "files": files}]
-            P.write_journal(
-                install, {"tool": "badcat", "version": "0.0.1", "fixes": fixes}
-            )
-            rc, out = _quiet([str(install), "--verify"], root)
-            ok(
-                "verify reports a failing gff-cat list",
-                rc == 1 and "FAIL: T.GFF: gff-cat could not list" in out,
-            )
-            (install / "T.GFF").unlink()
-            rc, out = _quiet([str(install), "--verify"], root)
-            ok(
-                "verify reports a missing repaired file",
-                rc == 1 and "T.GFF is missing" in out,
-            )
-    finally:
-        if saved is None:
-            del os.environ["DARKFIX_GFF_CAT"]
-        else:
-            os.environ["DARKFIX_GFF_CAT"] = saved
+        # An applied install whose repair sites cannot be read.
+        P.backup_file(install, "T.GFF")
+        files = [{"path": "T.GFF", "original_sha256": want, "patched_sha256": want}]
+        fixes = [{"id": "fix.selftest.badgff.0", "files": files}]
+        P.write_journal(install, {"tool": "badgff", "version": "0.0.1", "fixes": fixes})
+        rc, out = _quiet([str(install), "--verify"], root)
+        ok(
+            "verify reports an unreadable backup",
+            rc == 1 and "FAIL: darkfix-backup/T.GFF: not a readable GFF" in out,
+        )
+        (install / "T.GFF").unlink()
+        rc, out = _quiet([str(install), "--verify"], root)
+        ok(
+            "verify reports a missing repaired file",
+            rc == 1 and "T.GFF is missing" in out,
+        )
 
 
 def selftest() -> int:
@@ -1623,11 +1632,11 @@ def selftest() -> int:
     _selftest_reapply(ok)
     _selftest_declarations(ok)
     _selftest_filename_case(ok)
+    _selftest_gff_chunks(ok)
     _selftest_repair_failures(ok)
 
     # Detour repairs (docs/reference/detour-repairs.md): the pure chunk math
-    # first, then the gff-cat end-to-end when the binary is
-    # available. Mechanism and gate review are the yuan-ti adoption
+    # first, then end-to-end on a synthetic GFF. Mechanism and gate review are the yuan-ti adoption
     # (docs/reports/gate-review-yuan-ti-2026-11-13.md).
     code = bytes(range(256))
     r_inplace = P.GplRepair(
@@ -1722,117 +1731,76 @@ def selftest() -> int:
     except P.PatchError:
         ok("detour: chunk past 15-bit JUMP range refused", True)
 
-    gff_cat = os.environ.get("DARKFIX_GFF_CAT") or shutil.which("gff-cat")
-    if gff_cat is None:
-        print(
-            "  SKIP: gff-cat not found; detour end-to-end (extract +"
-            " chunk replace through gff-edit) not run"
-        )
-    else:
-        with tempfile.TemporaryDirectory(prefix="darkfix-detour-") as td2:
-            tmp2 = Path(td2)
-            chunk1 = bytes(((i * 11 + 3) & 0xFF) for i in range(64))
-            chunk2 = bytes(((i * 5 + 9) & 0xFF) for i in range(32))
-            gff_file = tmp2 / "SELFTEST.GFF"
-            gff_file.write_bytes(_minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)]))
-            want1 = P.compute_patched_chunk(
-                chunk1,
-                [
-                    P.GplRepair(
-                        kind="GPL",
-                        chunk_id=1,
-                        offset=0x10,
-                        expect=chunk1[0x10:0x13],
-                        replace=b"\xaa\xbb\xcc",
-                    )
-                ],
-            )
-            repairs2 = [
+    with tempfile.TemporaryDirectory(prefix="darkfix-detour-") as td2:
+        tmp2 = Path(td2)
+        chunk1 = bytes(((i * 11 + 3) & 0xFF) for i in range(64))
+        chunk2 = bytes(((i * 5 + 9) & 0xFF) for i in range(32))
+        gff_file = tmp2 / "SELFTEST.GFF"
+        gff_file.write_bytes(_minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)]))
+        want1 = P.compute_patched_chunk(
+            chunk1,
+            [
                 P.GplRepair(
                     kind="GPL",
-                    chunk_id=2,
-                    offset=0x8,
-                    expect=chunk2[0x8:0xC],
-                    # Label word at bytes 2..3 = 0x0014 = 20 bytes
-                    # into the detour.
-                    replace=b"\x18\x00\x00\x14\x99\x18\xcd\x01\x67",
-                    relocate=(2,),
+                    chunk_id=1,
+                    offset=0x10,
+                    expect=chunk1[0x10:0x13],
+                    replace=b"\xaa\xbb\xcc",
                 )
-            ]
-            # Hand-built expectation (never via the code under test):
-            # detour starts at 32 + 1 = 33; the label rebases to
-            # 20 + 33 = 53; the site becomes JUMP 33 + one EXIT fill.
-            detour2_at = len(chunk2) + 1
-            body2 = (
-                b"\x18\x00"
-                + struct.pack(">H", 20 + detour2_at)
-                + b"\x99\x18\xcd\x01\x67"
-                + b"\x12\x00\x0c"
+            ],
+        )
+        repairs2 = [
+            P.GplRepair(
+                kind="GPL",
+                chunk_id=2,
+                offset=0x8,
+                expect=chunk2[0x8:0xC],
+                # Label word at bytes 2..3 = 0x0014 = 20 bytes
+                # into the detour.
+                replace=b"\x18\x00\x00\x14\x99\x18\xcd\x01\x67",
+                relocate=(2,),
             )
-            want2 = (
-                chunk2[:0x8]
-                + b"\x12"
-                + struct.pack(">H", detour2_at)
-                + b"\x00"
-                + chunk2[0xC:]
-                + b"\x00"
-                + body2
-            )
-            out = P.apply_gpl_repairs(
-                gff_file,
-                tmp2 / "SELFTEST-patched.GFF",
-                repairs2,
-                gff_cat=gff_cat,
-            )
-            got1 = P._extract_chunk(out, "GPL", 1, gff_cat)
-            got2 = P._extract_chunk(out, "GPL", 2, gff_cat)
-            ok("detour end-to-end: untouched chunk byte-identical", got1 == chunk1)
-            ok("detour end-to-end: patched chunk matches compute", got2 == want2)
-            ok(
-                "detour end-to-end: site JUMP + EXIT fill as computed",
-                got2[0x8:0xC] == b"\x12" + struct.pack(">H", len(chunk2) + 1) + b"\x00",
-            )
-            # Two chunks repaired in one call exercises the
-            # sequential gff-cat replace chain.
-            gff2_file = tmp2 / "SELFTEST2.GFF"
-            gff2_file.write_bytes(
-                _minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)])
-            )
-            out2 = P.apply_gpl_repairs(
-                gff2_file,
-                tmp2 / "SELFTEST2-patched.GFF",
-                [
-                    P.GplRepair(
-                        kind="GPL",
-                        chunk_id=1,
-                        offset=0x10,
-                        expect=chunk1[0x10:0x13],
-                        replace=b"\xaa\xbb\xcc",
-                    ),
-                    *repairs2,
-                ],
-                gff_cat=gff_cat,
-            )
-            ok(
-                "detour end-to-end: two chunks patched in one call",
-                P._extract_chunk(out2, "GPL", 1, gff_cat) == want1
-                and P._extract_chunk(out2, "GPL", 2, gff_cat) == want2,
-            )
-
-            # The mixed path: an absolute-offset EDITS fix and a
-            # REPAIRS fix share one GFF target (the beta scenario).
-            # EDITS compose in file space first; the repaired chunks
-            # are extracted from the composed bytes, so both land.
-            gff3 = _minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)])
-            gff3_file = tmp2 / "MIXED.GFF"
-            gff3_file.write_bytes(gff3)
-            chunk2_file_off = 28 + len(chunk1)
-            abs_edit = P.Edit(
-                offset=chunk2_file_off + 0x14,
-                expect=chunk2[0x14:0x16],
-                replace=b"\x77\x88",
-            )
-            mixed_repairs = [
+        ]
+        # Hand-built expectation (never via the code under test):
+        # detour starts at 32 + 1 = 33; the label rebases to
+        # 20 + 33 = 53; the site becomes JUMP 33 + one EXIT fill.
+        detour2_at = len(chunk2) + 1
+        body2 = (
+            b"\x18\x00"
+            + struct.pack(">H", 20 + detour2_at)
+            + b"\x99\x18\xcd\x01\x67"
+            + b"\x12\x00\x0c"
+        )
+        want2 = (
+            chunk2[:0x8]
+            + b"\x12"
+            + struct.pack(">H", detour2_at)
+            + b"\x00"
+            + chunk2[0xC:]
+            + b"\x00"
+            + body2
+        )
+        out = P.apply_gpl_repairs(
+            gff_file,
+            tmp2 / "SELFTEST-patched.GFF",
+            repairs2,
+        )
+        got1 = P.read_gff_chunk(out.read_bytes(), "GPL", 1, name="T")
+        got2 = P.read_gff_chunk(out.read_bytes(), "GPL", 2, name="T")
+        ok("detour end-to-end: untouched chunk byte-identical", got1 == chunk1)
+        ok("detour end-to-end: patched chunk matches compute", got2 == want2)
+        ok(
+            "detour end-to-end: site JUMP + EXIT fill as computed",
+            got2[0x8:0xC] == b"\x12" + struct.pack(">H", len(chunk2) + 1) + b"\x00",
+        )
+        # Two chunks repaired in one call exercises the
+        # sequential replacements.
+        gff2_file = tmp2 / "SELFTEST2.GFF"
+        gff2_file.write_bytes(_minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)]))
+        out2 = P.apply_gpl_repairs(
+            gff2_file,
+            tmp2 / "SELFTEST2-patched.GFF",
+            [
                 P.GplRepair(
                     kind="GPL",
                     chunk_id=1,
@@ -1840,64 +1808,94 @@ def selftest() -> int:
                     expect=chunk1[0x10:0x13],
                     replace=b"\xaa\xbb\xcc",
                 ),
-                P.GplRepair(
-                    kind="GPL",
-                    chunk_id=2,
-                    offset=0x8,
-                    expect=chunk2[0x8:0xC],
-                    replace=b"\x18\x00\x00\x14\x99\x18\xcd\x01\x67",
-                    relocate=(2,),
-                ),
-            ]
-            root_m = _make_multi_patch(
-                tmp2,
-                "mixedfix",
-                [
-                    ("MIXED.GFF", P.sha256_bytes(gff3), [abs_edit]),
-                    ("MIXED.GFF", P.sha256_bytes(gff3), [], mixed_repairs),
-                ],
-            )
-            inst_m = tmp2 / "inst-mixed"
-            inst_m.mkdir()
-            (inst_m / "MIXED.GFF").write_bytes(gff3)
-            rc = run([str(inst_m)], patch_root=root_m)
-            ok("detour mixed path: apply succeeds", rc == 0)
-            target_m = inst_m / "MIXED.GFF"
-            got_c1 = P._extract_chunk(target_m, "GPL", 1, gff_cat)
-            got_c2 = P._extract_chunk(target_m, "GPL", 2, gff_cat)
-            want_c1 = P.compute_patched_chunk(chunk1, [mixed_repairs[0]])
-            want_c2 = bytearray(chunk2)
-            want_c2[0x14:0x16] = b"\x77\x88"
-            want_c2 = bytes(want_c2)
-            detour2_at = len(chunk2) + 1
-            body2 = (
-                b"\x18\x00"
-                + struct.pack(">H", 20 + detour2_at)
-                + b"\x99\x18\xcd\x01\x67"
-                + b"\x12\x00\x0c"
-            )
-            want_c2 = (
-                want_c2[:0x8]
-                + b"\x12"
-                + struct.pack(">H", detour2_at)
-                + b"\x00"
-                + want_c2[0xC:]
-                + b"\x00"
-                + body2
-            )
-            ok("detour mixed path: in-place chunk patched", got_c1 == want_c1)
-            ok(
-                "detour mixed path: chunk carries both the edit and the detour",
-                got_c2 == want_c2,
-            )
-            rc = run([str(inst_m), "--verify"], patch_root=root_m)
-            ok("detour mixed path: verify passes", rc == 0)
-            rc = run([str(inst_m), "--unapply"], patch_root=root_m)
-            ok("detour mixed path: unapply restores", rc == 0)
-            ok(
-                "detour mixed path: file byte-identical after unapply",
-                (inst_m / "MIXED.GFF").read_bytes() == gff3,
-            )
+                *repairs2,
+            ],
+        )
+        ok(
+            "detour end-to-end: two chunks patched in one call",
+            P.read_gff_chunk(out2.read_bytes(), "GPL", 1, name="T") == want1
+            and P.read_gff_chunk(out2.read_bytes(), "GPL", 2, name="T") == want2,
+        )
+
+        # The mixed path: an absolute-offset EDITS fix and a
+        # REPAIRS fix share one GFF target (the beta scenario).
+        # EDITS compose in file space first; the repaired chunks
+        # are extracted from the composed bytes, so both land.
+        gff3 = _minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)])
+        gff3_file = tmp2 / "MIXED.GFF"
+        gff3_file.write_bytes(gff3)
+        chunk2_file_off = 28 + len(chunk1)
+        abs_edit = P.Edit(
+            offset=chunk2_file_off + 0x14,
+            expect=chunk2[0x14:0x16],
+            replace=b"\x77\x88",
+        )
+        mixed_repairs = [
+            P.GplRepair(
+                kind="GPL",
+                chunk_id=1,
+                offset=0x10,
+                expect=chunk1[0x10:0x13],
+                replace=b"\xaa\xbb\xcc",
+            ),
+            P.GplRepair(
+                kind="GPL",
+                chunk_id=2,
+                offset=0x8,
+                expect=chunk2[0x8:0xC],
+                replace=b"\x18\x00\x00\x14\x99\x18\xcd\x01\x67",
+                relocate=(2,),
+            ),
+        ]
+        root_m = _make_multi_patch(
+            tmp2,
+            "mixedfix",
+            [
+                ("MIXED.GFF", P.sha256_bytes(gff3), [abs_edit]),
+                ("MIXED.GFF", P.sha256_bytes(gff3), [], mixed_repairs),
+            ],
+        )
+        inst_m = tmp2 / "inst-mixed"
+        inst_m.mkdir()
+        (inst_m / "MIXED.GFF").write_bytes(gff3)
+        rc = run([str(inst_m)], patch_root=root_m)
+        ok("detour mixed path: apply succeeds", rc == 0)
+        target_m = inst_m / "MIXED.GFF"
+        got_c1 = P.read_gff_chunk(target_m.read_bytes(), "GPL", 1, name="T")
+        got_c2 = P.read_gff_chunk(target_m.read_bytes(), "GPL", 2, name="T")
+        want_c1 = P.compute_patched_chunk(chunk1, [mixed_repairs[0]])
+        want_c2 = bytearray(chunk2)
+        want_c2[0x14:0x16] = b"\x77\x88"
+        want_c2 = bytes(want_c2)
+        detour2_at = len(chunk2) + 1
+        body2 = (
+            b"\x18\x00"
+            + struct.pack(">H", 20 + detour2_at)
+            + b"\x99\x18\xcd\x01\x67"
+            + b"\x12\x00\x0c"
+        )
+        want_c2 = (
+            want_c2[:0x8]
+            + b"\x12"
+            + struct.pack(">H", detour2_at)
+            + b"\x00"
+            + want_c2[0xC:]
+            + b"\x00"
+            + body2
+        )
+        ok("detour mixed path: in-place chunk patched", got_c1 == want_c1)
+        ok(
+            "detour mixed path: chunk carries both the edit and the detour",
+            got_c2 == want_c2,
+        )
+        rc = run([str(inst_m), "--verify"], patch_root=root_m)
+        ok("detour mixed path: verify passes", rc == 0)
+        rc = run([str(inst_m), "--unapply"], patch_root=root_m)
+        ok("detour mixed path: unapply restores", rc == 0)
+        ok(
+            "detour mixed path: file byte-identical after unapply",
+            (inst_m / "MIXED.GFF").read_bytes() == gff3,
+        )
 
     own = P.load_manifest(DEFAULT_PATCH_ROOT / "manifest.toml")
     game = own["meta"]["game"]
@@ -1933,13 +1931,7 @@ def selftest() -> int:
     # unapply byte-identically. SHIPPED_GPLDATA_SHA256 pins the
     # result, so any accidental change to a shipped edit fails here.
     real_files = set(own["target"]["files"])
-    real_gff_cat = bool(os.environ.get("DARKFIX_GFF_CAT") or shutil.which("gff-cat"))
-    if not real_gff_cat:
-        print(
-            "  SKIP: gff-cat not found; the real-install cycle not run"
-            " (build gff-edit or set DARKFIX_GFF_CAT)"
-        )
-    if real_gff_cat and all((gamedir / f).is_file() for f in real_files):
+    if all((gamedir / f).is_file() for f in real_files):
         with tempfile.TemporaryDirectory(prefix="darkfix-real-") as td:
             tmp = Path(td)
             install = tmp / game
@@ -1964,8 +1956,6 @@ def selftest() -> int:
                     for f in real_files
                 ),
             )
-    elif not real_gff_cat:
-        pass  # the gff-cat SKIP above already explained this cycle
     else:
         print(f"  SKIP: {gamedir} install files not present; shipped-fix cycle not run")
 

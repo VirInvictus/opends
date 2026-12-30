@@ -166,8 +166,8 @@ is [`../reports/gate-review-yuan-ti-2026-11-13.md`](../reports/gate-review-yuan-
 The applier half landed 2026-11-13 (gate steps 1-3 all green
 before any of it was written): `darkfix.patcher` gains `GplRepair`
 (chunk-relative, fingerprint-checked) and `apply_gpl_repairs`
-(extract via `gff-cat extract`, compute all chunks all-or-nothing,
-replace through the existing `apply_gff_chunk` append policy),
+(read each chunk, compute all chunks all-or-nothing, replace in place
+or append, as `gff-edit` does),
 with the reviewed `Apply` algorithm as the contract. Proof: the
 seven published fixes applied chunk-relatively produce
 byte-identical output to the existing absolute path
@@ -176,8 +176,7 @@ byte-identical patched-chunk bytes to the review pipeline's
 independent construction, and the selftest's detour block covers
 the pure math (in-place, JUMP+fill site, relocated label, JUMP
 back, oversize and overlap refusals) plus the full
-extract/replace round trip on a synthetic GFF when `gff-cat` is
-available. The 001 and 002 fixes moved to chunk-relative `REPAIRS` in
+extract/replace round trip on a synthetic GFF. The 001 and 002 fixes moved to chunk-relative `REPAIRS` in
 darkfix-ds1 0.2.0-beta.2 with byte-identical output (issue #22), so all
 GPL fixes now share `GPLDATA.GFF`. The `gpl-asm` movable assembly mode
 landed 2026-11-17 (gpl-asm 0.10.0, issue #19):

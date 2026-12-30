@@ -19,8 +19,7 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
-import tempfile
+import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -268,20 +267,117 @@ def apply_bytes(source_path: Path, dest_path: Path, edits) -> Path:
 
 
 # ------------------------------------------------------------- gff chunks
+#
+# A port of the reader and the replacement policy in our own gff-edit
+# (tools/gff-edit/src/lib.rs, MIT; the policy is dsun_music's
+# GffFile.replaceResource). It lives here so that a player needs
+# nothing but Python. Layout: docs/reference/file-formats.md 1.
+
+SEGMENTED_FLAG = 0x80000000
 
 
-def run_gff_cat(binary: str, *args: str) -> subprocess.CompletedProcess[bytes]:
-    """Run gff-cat with byte output (chunk payloads are not text)."""
-    try:
-        return subprocess.run([binary, *args], capture_output=True, check=False)
-    except OSError as e:
-        raise PatchError(f"cannot run gff-cat ({binary}): {e}") from None
+@dataclass(frozen=True)
+class GffChunk:
+    """Where one chunk is, and where the file records that."""
+
+    location: int
+    length: int
+    meta_offset: int  # of the chunk's (location, length) u32 pair
 
 
-def output_tail(proc: subprocess.CompletedProcess[bytes]) -> str:
-    """The last lines a failed gff-cat printed, for an error message."""
-    text = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace")
-    return "; ".join(text.strip().splitlines()[-3:]) or f"exit {proc.returncode}"
+def _gff_unpack(fmt: str, data: bytes, offset: int, end: int, name: str) -> tuple:
+    if offset + struct.calcsize(fmt) > end:
+        raise PatchError(f"{name}: not a readable GFF file (cut off at {offset:#x})")
+    return struct.unpack_from(fmt, data, offset)
+
+
+def gff_chunks(data: bytes, *, name: str) -> dict[tuple[str, int], GffChunk]:
+    """Index a GFF's chunks by (kind, id), as gff-edit lists them."""
+    size = len(data)
+    magic, version, _, toc, toc_length = _gff_unpack("<4s4I", data, 0, size, name)
+    if magic != b"GFFI" or version >> 16 != 3:
+        raise PatchError(f"{name}: not a GFF version 3 file")
+    toc_end = toc + toc_length
+    if toc_end > size:
+        raise PatchError(f"{name}: not a readable GFF file (contents table cut off)")
+    (types_offset,) = _gff_unpack("<I", data, toc, toc_end, name)
+    cursor = toc + types_offset
+    (num_types,) = _gff_unpack("<H", data, cursor, toc_end, name)
+    cursor += 2
+
+    # (kind, id, meta offset) in file order. The place of a segmented
+    # chunk is in a second table, which a GFFI chunk points at.
+    rows: list[tuple[str, int, int]] = []
+    segmented: list[tuple[int, str, int, list[tuple[int, int]]]] = []
+    gffi: list[int] = []
+    for _ in range(num_types):
+        fourcc, count = _gff_unpack("<4sI", data, cursor, toc_end, name)
+        cursor += 8
+        kind = fourcc.decode("latin-1").rstrip(" ")
+        if count & SEGMENTED_FLAG:
+            _, table, runs = _gff_unpack("<iiI", data, cursor, toc_end, name)
+            cursor += 12
+            entries = []
+            for _ in range(runs):
+                entries.append(_gff_unpack("<ii", data, cursor, toc_end, name))
+                cursor += 8
+            segmented.append((len(rows), kind, table, entries))
+            continue
+        for _ in range(count):
+            cid, location, _ = _gff_unpack("<iII", data, cursor, toc_end, name)
+            rows.append((kind, cid, cursor + 4))
+            if kind == "GFFI":
+                gffi.append(location)
+            cursor += 12
+    # Last first, so the earlier insertion points stay right.
+    for at, kind, table, entries in reversed(segmented):
+        if not 0 <= table < len(gffi):
+            raise PatchError(f"{name}: the {kind} chunks have no location table")
+        (listed,) = _gff_unpack("<I", data, gffi[table], size, name)
+        if listed != sum(max(0, count) for _, count in entries):
+            raise PatchError(f"{name}: the {kind} location table does not add up")
+        if gffi[table] + 4 + 8 * listed > size:
+            raise PatchError(f"{name}: the {kind} location table is cut off")
+        ids = [first + k for first, count in entries for k in range(count)]
+        start = gffi[table] + 4
+        rows[at:at] = [(kind, cid, start + 8 * i) for i, cid in enumerate(ids)]
+
+    chunks: dict[tuple[str, int], GffChunk] = {}
+    for kind, cid, meta in rows:
+        location, length = _gff_unpack("<II", data, meta, size, name)
+        if location + length > size:
+            raise PatchError(f"{name}: {kind} chunk {cid} lies outside the file")
+        # Of two chunks with one id, gff-edit uses the first.
+        chunks.setdefault((kind, cid), GffChunk(location, length, meta))
+    return chunks
+
+
+def _find_chunk(data: bytes, kind: str, chunk_id: int, name: str) -> GffChunk:
+    chunk = gff_chunks(data, name=name).get((kind, chunk_id))
+    if chunk is None:
+        raise PatchError(f"{name}: no {kind} chunk {chunk_id}")
+    return chunk
+
+
+def read_gff_chunk(data: bytes, kind: str, chunk_id: int, *, name: str) -> bytes:
+    chunk = _find_chunk(data, kind, chunk_id, name)
+    return bytes(data[chunk.location : chunk.location + chunk.length])
+
+
+def replace_gff_chunk(
+    data: bytes, kind: str, chunk_id: int, new: bytes, *, name: str
+) -> bytes:
+    """Return ``data`` with one chunk replaced, as gff-edit does it.
+
+    In place when the new bytes fit in the old slot, else appended to
+    the file; then the chunk's (location, length) record is updated.
+    """
+    chunk = _find_chunk(data, kind, chunk_id, name)
+    out = bytearray(data)
+    location = chunk.location if len(new) <= chunk.length else len(out)
+    out[location : location + len(new)] = new
+    struct.pack_into("<II", out, chunk.meta_offset, location, len(new))
+    return bytes(out)
 
 
 def apply_gff_chunk(
@@ -290,38 +386,18 @@ def apply_gff_chunk(
     kind: str,
     chunk_id: int,
     bytes_path: Path,
-    *,
-    gff_cat: str | None = None,
 ) -> Path:
-    """Replace one GFF chunk via `gff-cat replace` (tools/gff-edit).
-
-    Data-surface fixes swap a GPL/RESOURCE/OBJEX chunk through the
-    gff-edit writer: in-place when the replacement fits, appended
-    otherwise. Shells out; gff-cat must be on PATH, or name the
-    binary via gff_cat= or $DARKFIX_GFF_CAT.
-    """
-    binary = gff_cat or os.environ.get("DARKFIX_GFF_CAT") or "gff-cat"
-    if os.sep not in binary and shutil.which(binary) is None:
-        raise PatchError(
-            "gff-cat not found on PATH; build it with"
-            " `cargo build -p gff-edit` or set DARKFIX_GFF_CAT"
+    """Replace one GFF chunk with the contents of ``bytes_path``."""
+    source, dest = Path(source_path), Path(dest_path)
+    dest.write_bytes(
+        replace_gff_chunk(
+            source.read_bytes(),
+            kind,
+            chunk_id,
+            Path(bytes_path).read_bytes(),
+            name=source.name,
         )
-    dest = Path(dest_path)
-    proc = run_gff_cat(
-        binary,
-        "replace",
-        str(source_path),
-        kind,
-        str(chunk_id),
-        str(bytes_path),
-        "-o",
-        str(dest),
     )
-    if proc.returncode != 0 or not dest.is_file():
-        raise PatchError(
-            f"gff-cat replace failed for {kind} chunk {chunk_id} in"
-            f" {source_path}: {output_tail(proc)}"
-        )
     return dest
 
 
@@ -410,7 +486,7 @@ def check_repair_overlaps(repairs: list[tuple[str, GplRepair]]) -> None:
     """Refuse (owner, repair) pairs whose sites overlap in one chunk.
 
     All repairs must target the same file. Needs no game data, so the
-    release gate can run it where gff-cat and the corpus are absent.
+    release gate can run it where the corpus is absent.
     """
     seen: dict[tuple[str, int], list[tuple[int, int, str]]] = {}
     for owner, repair in repairs:
@@ -529,26 +605,6 @@ def compute_patched_chunk(
     return bytes(out) + bytes(appended)
 
 
-def _gff_cat(binary: str | None) -> str:
-    resolved = binary or os.environ.get("DARKFIX_GFF_CAT") or "gff-cat"
-    if os.sep not in resolved and shutil.which(resolved) is None:
-        raise PatchError(
-            "gff-cat not found on PATH; build it with"
-            " `cargo build -p gff-edit` or set DARKFIX_GFF_CAT"
-        )
-    return resolved
-
-
-def _extract_chunk(source: Path, kind: str, chunk_id: int, gff_cat: str) -> bytes:
-    proc = run_gff_cat(gff_cat, "extract", str(source), kind, str(chunk_id))
-    if proc.returncode != 0:
-        raise PatchError(
-            f"gff-cat extract failed for {kind} chunk {chunk_id} in"
-            f" {source}: {output_tail(proc)}"
-        )
-    return proc.stdout
-
-
 def group_repairs(
     repairs: list[GplRepair],
 ) -> dict[tuple[str, int], list[GplRepair]]:
@@ -558,49 +614,24 @@ def group_repairs(
     return grouped
 
 
-def repair_gff_bytes(
-    data: bytes, repairs: list[GplRepair], *, gff_cat: str, name: str
-) -> bytes:
+def repair_gff_bytes(data: bytes, repairs: list[GplRepair], *, name: str) -> bytes:
     """Return ``data`` (a GFF) with every repair applied to its chunk.
 
-    Each chunk is extracted, patched and put back through the gff-edit
-    writer (in place when the patched bytes fit, appended otherwise).
-    All staging happens in a private temp directory, so a refusal or a
-    crash leaves nothing beside the player's game files. ``name`` is
-    the file name that error messages show.
+    ``name`` is the file name that error messages show.
     """
-    with tempfile.TemporaryDirectory(prefix="darkfix-stage-") as td:
-        cursor = Path(td) / Path(name).name
-        cursor.write_bytes(data)
-        for n, ((kind, chunk_id), chunk_repairs) in enumerate(
-            sorted(group_repairs(repairs).items())
-        ):
-            code = _extract_chunk(cursor, kind, chunk_id, gff_cat)
-            chunk_file = Path(td) / f"chunk{n}"
-            chunk_file.write_bytes(
-                compute_patched_chunk(
-                    code, chunk_repairs, what=f"{name} {kind} {chunk_id}"
-                )
-            )
-            staged = Path(td) / f"pass{n}"
-            staged.mkdir()
-            cursor = apply_gff_chunk(
-                cursor,
-                staged / cursor.name,
-                kind,
-                chunk_id,
-                chunk_file,
-                gff_cat=gff_cat,
-            )
-        return cursor.read_bytes()
+    for (kind, chunk_id), chunk_repairs in sorted(group_repairs(repairs).items()):
+        code = read_gff_chunk(data, kind, chunk_id, name=name)
+        patched = compute_patched_chunk(
+            code, chunk_repairs, what=f"{name} {kind} {chunk_id}"
+        )
+        data = replace_gff_chunk(data, kind, chunk_id, patched, name=name)
+    return data
 
 
 def apply_gpl_repairs(
     source_path: Path,
     dest_path: Path,
     repairs: list[GplRepair | dict],
-    *,
-    gff_cat: str | None = None,
 ) -> Path:
     """Apply GplRepairs to their chunks, writing the modified GFF.
 
@@ -614,14 +645,11 @@ def apply_gpl_repairs(
     fix (``apply_bytes``) must not target the same file, because its
     sites are file offsets and a grown chunk moves file bytes.
     """
-    binary = _gff_cat(gff_cat)
     coerced = [
         r if isinstance(r, GplRepair) else GplRepair.from_dict(r) for r in repairs
     ]
     source = Path(source_path)
-    data = repair_gff_bytes(
-        source.read_bytes(), coerced, gff_cat=binary, name=source.name
-    )
+    data = repair_gff_bytes(source.read_bytes(), coerced, name=source.name)
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)

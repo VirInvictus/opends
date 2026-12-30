@@ -1,7 +1,7 @@
 # Playthrough + runtime-QA guide: darkfix run, 2026-11-20
 
 The full walkthrough for Brandon's QA playthrough: DS1 on darkfix-ds1
-0.2.0-beta.9 with every fix enabled (the run IS the issue-#18 runtime
+0.2.0-beta.10 with every fix enabled (the run IS the issue-#18 runtime
 QA), then DS2 on darkfix-ds2 0.3.0 with the mines-elevator capture. The
 rig is described in [`QA_REPORT.md`](QA_REPORT.md) beside this file; this
 file owns the play plan itself.
@@ -51,14 +51,12 @@ DS1, in manifest order: two fixes that are on by default,
 `fix.ds1.stage-gate`, which skips the wait between the stages of the
 final battle (check D6). DS2 has `fix.ds2.deadtriggers`.
 
-Refresh the rig from the two release zips, in the repo root. The untested fixes change
-script lengths, so `gff-cat` must be on the `PATH` or named:
+Refresh the rig from the two release zips, in the repo root:
 
 ```sh
-unzip -d darkfix-ds1-v0.2.0-beta.9 darkfix-ds1-v0.2.0-beta.9.zip
+unzip -d darkfix-ds1-v0.2.0-beta.10 darkfix-ds1-v0.2.0-beta.10.zip
 unzip -d darkfix-ds2-v0.3.0 darkfix-ds2-v0.3.0.zip
-export DARKFIX_GFF_CAT="$PWD/target/release/gff-cat"
-python3 darkfix-ds1-v0.2.0-beta.9/apply.py .testing_facility/ds1-patched --reapply \
+python3 darkfix-ds1-v0.2.0-beta.10/apply.py .testing_facility/ds1-patched --reapply \
     --enable fix.ds1.halfling-race --enable fix.ds1.tracking \
     --enable fix.ds1.grate-hack --enable fix.ds1.serf-follow \
     --enable fix.ds1.messenger-trigger --enable fix.ds1.mindhome-award \
@@ -71,7 +69,7 @@ Cross-check before playing:
 
 ```sh
 jq -r '.version, .fixes[].id' .testing_facility/ds1-patched/darkfix-applied.json   # 12 ids
-python3 darkfix-ds1-v0.2.0-beta.9/apply.py .testing_facility/ds1-patched --verify
+python3 darkfix-ds1-v0.2.0-beta.10/apply.py .testing_facility/ds1-patched --verify
 ```
 
 Failure triage under this inventory: a checkpoint failing where its
@@ -903,7 +901,7 @@ File issues at VirInvictus/opends titled `beta QA: <site letter(s)>
 site(s):       D1..D6, T, G, W, W2, M, S, H, L, O-R, O-F, A2, P1, P2, P3
 result:        pass / fail per site
 game version:  GOG 1.10
-fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.9,
+fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.10,
                12 entries); see
                .testing_facility/ds1-patched/darkfix-applied.json
 environment:   docs/qa/QA_REPORT.md (Fedora 45,

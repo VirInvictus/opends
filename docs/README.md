@@ -45,7 +45,7 @@ end-to-end fix authoring guide (GPL edit or binary patch, and how
 to choose); [`fix-format.md`](reference/fix-format.md) is the
 authoritative patch artifact specification (what the applier
 runs). The appliers are real: [`../ds1-patch/`](../ds1-patch/)
-(darkfix-ds1, at 0.2.0-beta.9: the deadtrigger and script-repair
+(darkfix-ds1, at 0.2.0-beta.10: the deadtrigger and script-repair
 families enabled, plus the remaining beta script repairs adopted
 from yuan-ti and the sweep-triage fixes, runtime-gated by
 [QA](qa/)) and [`../ds2-patch/`](../ds2-patch/) (darkfix-ds2, at

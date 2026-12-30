@@ -28,7 +28,7 @@ independent of whether later phases happen.
 ## Where we are (snapshot 2026-12-29)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
-The patch program is live: darkfix-ds1 0.2.0-beta.9 carries nine
+The patch program is live: darkfix-ds1 0.2.0-beta.10 carries nine
 disabled fixes (the yuan-ti catalog rows and our sweep-triage
 candidates; beta.8 withdrew two disproofs, trustee-rounds and
 slave-follow) gated by

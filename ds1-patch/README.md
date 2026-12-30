@@ -7,43 +7,28 @@ Part of the [OpenDS](../README.md) community toolkit. The patch
 ships as `darkfix-ds1` releases; the rest of OpenDS provides the
 tools used to author them.
 
-Status: v0.1.1 ships `fix.ds1.deadtriggers` (the Darkhold
-dead-trigger family: enemies in the endgame that refuse to engage
-and look text that stops working). v0.1.2 adds
-`fix.ds1.script-repairs` (the Lava Rifts hermit/ranger loop, the
-Linara conversation dead-end, and an edit that skips the wait
-between final-battle stages), shipped disabled for one day under the old
-one-enabled-fix-per-file rule, then enabled by default when spec 5
-was amended to compose disjoint same-file fixes (v0.1.3;
-[`fixes/002-script-repairs.md`](fixes/002-script-repairs.md)).
-The distribution format and applier were proven in `v0.0.1`.
-v0.1.4 shipped the community-cycle release; v0.2.0-beta.1 added
-six script repairs adopted from Calvin Rodo's yuan-ti
-(`GplRepairs.cs`, MIT) through the static adoption gate, shipped
-disabled and explicitly untested at runtime (runtime QA, issue
-#18, gates the 0.2.0 final); beta.2 migrated the two shipped
-GPLDATA.GFF fixes to chunk-relative addressing, byte-identical
-output; beta.3 added `fix.ds1.legcrusher-gone` (dialog guards
-playing Calvin's replacement lines once the Legcrusher is dead)
-and `fix.ds1.trustee-rounds` (the slave-pens Trustee stall,
-verified from the Obsidian relay); beta.4 added two own-authored
-detour fixes (`fix.ds1.slave-follow`, `fix.ds1.alhena-campfire`);
-beta.5 corrected the bytes of `fix.ds1.tracking`; beta.6 hardened the applier (recovery, upgrades,
-lowercase installs), added `--enable`, `--disable` and `--dry-run`,
-and stopped touching `DSUN.EXE`. Beta.7 turns
-the final-battle edit into its own option, `fix.ds1.stage-gate`, off
-by default. Beta.8 withdraws two beta fixes after Arkana Mechanika's
-2026-12-27 script cross-check (re-verified by us): `fix.ds1.trustee-rounds`
-repaired a stall the original cannot hit (GPL 8's rounds switch ends
-in an `orelse` default covering states 1/5/negatives with corner
-(111,87)), and `fix.ds1.slave-follow` appended to a MAS 9 block that
-is unreachable dead code. Eight more fixes shipped disabled pending the
-runtime QA run; the withdrawn fixes' files stay in `fixes/` as
-corrected trace records. Beta.9 upgrades a patched game in one step
-(`--reapply`), describes each fix in `--status`, and adds
-`fix.ds1.mindhome-reask`, off by default like the other untested fixes.
-See [`../roadmap.md`](../roadmap.md) and `fixes/`
-for per-fix writeups.
+## Status
+
+Two fixes are on by default:
+
+- `fix.ds1.deadtriggers`: enemies in the Darkhold endgame fight back
+  again, and look texts that had stopped working return.
+- `fix.ds1.script-repairs`: ends the Lava Rifts ranger's dialog loop, and
+  lets you talk to Linara again after the extract.
+
+Nine more ship off. They pass every check we can make without playing,
+but nobody has confirmed them in the game yet
+([issue #18](https://github.com/VirInvictus/opends/issues/18)). One
+option, `fix.ds1.stage-gate`, skips the wait between the stages of the
+final battle. `apply.py --status` lists them all, and the
+[QA packet](../docs/qa/qa-packet-ds1-script-repairs-beta.md) says how to
+test them.
+
+Two earlier fixes, `fix.ds1.trustee-rounds` and `fix.ds1.slave-follow`,
+were withdrawn in 0.2.0-beta.8; their files in `fixes/` record why. The
+history of each release is in
+[`patchnotes.md`](../patchnotes.md), and each fix has a writeup in
+`fixes/`.
 
 ## Layout
 
@@ -151,7 +136,8 @@ Platform proof: the full apply/status/unapply cycle is exercised on
 every change by `--selftest`, and was proven 2026-09-06 under
 Wine 11.0 with Windows Python 3.12.10 against a scratch copy of the
 real install (applied, journaled, unapplied byte-identically). The
-applier is pure stdlib; no dependencies to install.
+applier needs nothing but Python. (0.2.0-beta.2 to beta.9 also needed
+our `gff-cat` tool and stopped without it; use a newer release.)
 
 ## Testing
 
@@ -164,7 +150,7 @@ synthetic byte edit, the refusal paths (tampered target, wrong
 site fingerprint, overlapping fixes, negative offsets, another
 release already applied), recovery from interrupted applies and
 restores, fix selection, upgrades with `--reapply`, malformed or
-missing fix scripts, filename case, a failing `gff-cat`, and,
+missing fix scripts, filename case, unreadable GFF files, and,
 when `.games/ds1/` is present, a no-op fix round-tripping a copy of
 the real `DSUN.EXE` plus the shipped fix set applied to copies of
 every file the manifest touches (the patched `GPLDATA.GFF` hash is

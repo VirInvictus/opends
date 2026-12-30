@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.9)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.10)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,13 +27,12 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.9)
-   (the zip is the release; beta.9 carries every remaining beta fix
-   -- beta.3's Trustee fix and beta.4's slave-follow fix were
-   withdrawn in beta.8, see checks O-R/O-F. Do not test tracking on
-   beta.4 or older: its bytes were wrong),
-   unzip it, and apply with the default set (001 + 002, enabled,
-   previously shipped):
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.10)
+   or newer (the zip is the release). Older betas do not work for this:
+   beta.2 to beta.9 stop with "gff-cat not found" unless you have built
+   our tools, and tracking had wrong bytes up to beta.4. All you need is
+   Python 3.11 or newer. Unzip it, and apply with the default set
+   (001 + 002):
 
    ```
    python3 apply.py /path/to/your-install-copy
@@ -106,8 +105,10 @@ Beta fixes (turn on with `--enable`):
   the region-10 exit and exit. Pass: the serf comes along and
   the obelisk gem is awarded once. Unpatched: he stays behind
   and a later re-talk can yield a second gem.
-- **H. Halfling party member (fix.ds1.halfling-race)**: with a
-  halfling in the party, talk to the caravan's halfling at the
+- **H. Halfling party member (fix.ds1.halfling-race)**: skip this one
+  unless you have a halfling in the party. DS1's character creation does
+  not offer the race, so we know no normal way to test it; if you have a
+  save with one, we would like to hear. With a halfling in the party, talk to the caravan's halfling at the
   Elven Caravan (GPL 31; the trigger is region 26's -206 talk
   object -- the old "slave pens" attribution was corrected
   2026-12-19 against the world dump; the pens hold Legcrusher and

@@ -4,6 +4,21 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.10 (2026-12-30): Works with only Python
+
+- **If beta.2 to beta.9 stopped with "gff-cat not found on PATH", use this
+  release.** Those versions needed one of our developer tools, which was
+  not in the zip and not mentioned. The patch now needs only Python 3.11
+  or newer, as its README said.
+- Coming from an older release, add `--reapply`:
+  `python3 apply.py "/path/to/Dark Sun" --reapply`.
+- `--verify` checks every repaired script, also without that tool.
+- The release build now tests each zip the way a player runs it, with no
+  other programs available, so this cannot ship again.
+
+The fixes patch exactly the same bytes as in beta.9. darkfix-ds2 0.3.0 was
+not affected and needs no new release.
+
 ## Documentation (2026-12-29): Correct setup, QA and tool guides
 
 - The developer setup starts the games through the test harness, which

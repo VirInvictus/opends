@@ -142,9 +142,8 @@ place when the repair's fingerprints are checked, and the chunk
 replacement carries both). `relocate` follows yuan-ti's
 convention (index of the label word's first byte inside
 `replace`). The selftest's detour block exercises the math, the
-gff-cat end-to-end on a synthetic GFF (when `gff-cat` is
-available), and the mixed EDITS+REPAIRS composition with verify
-and unapply. The shipped GPLDATA.GFF fixes are all chunk-relative
+chunk replacement on synthetic GFFs, and the mixed EDITS+REPAIRS
+composition with verify and unapply. The shipped GPLDATA.GFF fixes are all chunk-relative
 REPAIRS now (001/002 migrated 2026-11-17, issue #22; the merged
 patched hash is unchanged, pinned by the selftest's real-install
 cycle), so the file no longer carries any absolute-offset fix.
@@ -152,10 +151,13 @@ The residual rule for the standalone `apply_gpl_repairs` path (a
 fix module calling it directly, outside the applier's compose
 flow) keeps one clause: it must not share its target file with a
 future absolute-offset fix applied afterwards, because a grown
-chunk moves file bytes. Note the runtime dependency this
-migration introduced: the REPAIRS path drives `gff-cat`
-(build `gff-edit`, or set `DARKFIX_GFF_CAT`); without it the
-selftest skips the real-install cycle rather than failing it.
+chunk moves file bytes.
+
+The applier reads and writes GFF files itself, with a Python port of
+`gff-edit`'s reader and replacement policy, so a player needs only
+Python. From 0.2.0-beta.2 to beta.9 it called `gff-cat` instead, which
+no zip contained. A change to the policy in `gff-edit` must be made in
+`darkfix/patcher.py` too.
 
 ## 5. Test the fix
 
@@ -173,9 +175,8 @@ byte-identically:
 python3 ds1-patch/scripts/apply.py --selftest
 ```
 
-(The fix scripts define an `apply()` function for the applier to
-load, not a CLI, so they are not run directly.) The recorded
-value lives in the fix's writeup under `fixes/`; add it there
+(The fix scripts are data for the applier, so they are not run
+directly.) The recorded value lives in the fix's writeup under `fixes/`; add it there
 when you author the fix.
 
 ### 5.2. In-game test
@@ -219,7 +220,8 @@ When the next minor version is ready:
    apply.py, darkfix/, fixes/, the player README), gates it
    through the fix-contract checks, a compile pass, and the
    staged applier's `--selftest` (on copies of the real game files
-   when `.games/` and a built `gff-cat` are there), then writes
+   when `.games/` is there, and with an empty `PATH`, so the zip cannot
+   depend on a tool players lack), then writes
    `darkfix-dsN-v<version>.zip` (default output
    `scratch/releases/`, override with `--out`; rebuilding an
    unchanged tree is byte-identical).
