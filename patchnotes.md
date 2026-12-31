@@ -4,6 +4,62 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## font-extract v0.1.3 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## gff-edit v0.8.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## gpl-asm v0.11.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## gpl-disasm v0.12.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## gpl-text v0.3.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## image-extract v0.7.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## ovr-carve v0.1.4 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
+## region-render v0.12.1 (2026-12-30): Refresh the thiserror dependency
+
+- Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.
+- Registry checksums and the locked workspace test suite verified. Dependabot PR #179's title names 2.0.24; the merged lockfile resolves 2.0.27.
+
+Thanks to Dependabot for the dependency update.
+
 ## Documentation (2026-12-30): opcode-fuzz does not drive the debugger
 
 - `spec.md`, `AGENTS.md` and `docs/reference/re-tooling.md` said that

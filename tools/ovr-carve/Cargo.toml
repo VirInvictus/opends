@@ -1,6 +1,6 @@
 [package]
 name = "ovr-carve"
-version = "0.1.3"
+version = "0.1.4"
 description = "Flatten Borland VROOM overlays into a single analysis MZ (Dark Sun DSUN.EXE)."
 readme = "README.md"
 edition.workspace = true
