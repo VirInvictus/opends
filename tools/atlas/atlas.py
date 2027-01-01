@@ -23,7 +23,9 @@ import argparse
 import contextlib
 import io
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -107,11 +109,11 @@ def escape(s: str) -> str:
 
 
 def find_binary(name: str) -> Path | None:
-    """target/release/<name> > target/debug/<name> > $PATH."""
-    for profile in ("release", "debug"):
-        candidate = WORKSPACE_ROOT / "target" / profile / name
-        if candidate.is_file():
-            return candidate
+    """The newer workspace build, else $PATH."""
+    built = [WORKSPACE_ROOT / "target" / p / name for p in ("release", "debug")]
+    built = [p for p in built if p.is_file()]
+    if built:
+        return max(built, key=lambda p: p.stat().st_mtime)
     path = shutil.which(name)
     return Path(path) if path else None
 
@@ -176,7 +178,9 @@ def discover_games(games_dir: Path) -> list[Install]:
         except PermissionError:
             continue  # some other folder; games_dir itself was just listed
         if only(names.get("DSUN.EXE", [])):
-            out.append(Install(path.name or "game", path, names))
+            # The label is a folder below -o: never "..", nor empty for ".".
+            name = path.name if path.name not in ("", "..") else path.resolve().name
+            out.append(Install(name or "game", path, names))
     return out
 
 
@@ -278,17 +282,21 @@ def read_exits(gpldata: Path) -> list[dict]:
     return json.loads(res.stdout)
 
 
+def exit_how(e: dict) -> str:
+    """What the party does to take an exit, and where."""
+    where = ",".join("?" if v is None else str(v) for v in e["where"][:2])
+    if e["how"] == "walk":
+        size = "x".join(str(v) for v in e["where"][2:]) or "1x1"
+        return f"walk {e['side']} at {where} ({size})"
+    return f"{e['how']} object {where}" if where else e["how"]
+
+
 def exit_list(exits: list[dict], anchors: dict[int, str]) -> str:
     """One region's exits. A destination links to its map on this page, or
     is plain text when there is none."""
     items = []
     for e in exits:
-        where = ",".join("?" if v is None else str(v) for v in e["where"][:2])
-        if e["how"] == "walk":
-            size = "x".join(str(v) for v in e["where"][2:]) or "1x1"
-            how = f"walk {e['side']} at {where} ({size})"
-        else:
-            how = f"{e['how']} object {where}" if where else e["how"]
+        how = exit_how(e)
         for d in e["destinations"]:
             if d["region"] == e["region"]:
                 continue
@@ -313,6 +321,283 @@ EXITS_NOTE = (
 )
 
 
+# ----- world graph (DS1) -----
+
+SIDES = {"N": (0, -1), "S": (0, 1), "W": (-1, 0), "E": (1, 0)}
+# One grid step, and the card in it: a 64:49 map with a line of text below.
+STEP_X, STEP_Y = 200, 170
+CARD_W, MAP_H, CARD_H = 128, 98, 118
+
+GRAPH_CSS = """
+body { max-width: none; }
+.graph { overflow: auto; background: #fff; border: 1px solid #ddd; }
+.graph svg { display: block; margin: 0 auto; }
+.graph text { font: 12px system-ui, sans-serif; text-anchor: middle; fill: #1a1a1a; }
+.card rect { fill: #fff; stroke: #888; }
+.card.nomap rect { fill: #f2f2f2; }
+a.card:hover rect, a.card:focus rect, .card:target rect { stroke: #2a4d6e; stroke-width: 3; }
+.way path { fill: none; stroke: #2a4d6e; stroke-width: 2; }
+.way.maybe path { stroke: #a8560f; stroke-dasharray: 7 4; }
+.way path.hit { stroke: transparent; stroke-width: 14; stroke-dasharray: none;
+                pointer-events: stroke; }
+.way:hover path { stroke-width: 4; }
+.way:hover path.hit { stroke-width: 14; }
+.legend svg { vertical-align: middle; }
+"""
+
+MARKERS = "".join(
+    f'<marker id="{name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11"'
+    f' markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">'
+    f'<path d="M0 0L10 5L0 10z" fill="{colour}"/></marker>'
+    for name, colour in (("sure-tip", "#2a4d6e"), ("maybe-tip", "#a8560f"))
+)
+
+
+def region_ways(exits: list[dict]) -> dict[tuple[int, int], list[tuple[dict, dict]]]:
+    """Every `(from, to)` pair of two known regions, with the exits and
+    destinations behind it. MAS 99 is not a place, so it is left out."""
+    ways: dict[tuple[int, int], list[tuple[dict, dict]]] = {}
+    for e in exits:
+        for d in e["destinations"]:
+            if e["region"] != 99 and d["region"] not in (None, e["region"]):
+                ways.setdefault((e["region"], d["region"]), []).append((e, d))
+    return ways
+
+
+def _turn(p: tuple, q: tuple, r: tuple) -> float:
+    """Which side of the line p-q the point r is on, by sign."""
+    return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+
+def arrange(ways: dict) -> dict[int, tuple[int, int]]:
+    """A grid cell for every region in `ways`: linked regions close
+    together, a walk south leading down the page, few lines that cross or
+    run behind a card. Simulated annealing with a fixed seed, so the same
+    exits always give the same map; seed 2 gives the clearest one for 1.10."""
+    links: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for (a, b), found in sorted(ways.items()):
+        sign = 1 if a < b else -1
+        sides = links.setdefault((min(a, b), max(a, b)), [])
+        for side in sorted({e["side"] for e, _ in found if e["side"] in SIDES}):
+            step = (sign * SIDES[side][0], sign * SIDES[side][1])
+            if step not in sides:
+                sides.append(step)
+    nodes = sorted({n for link in links for n in link})
+    width = math.ceil(math.sqrt(2 * len(nodes)))
+    cells = [(x, y) for y in range(width) for x in range(width)]
+    at = dict(zip(nodes, cells))
+    who = {cell: n for n, cell in at.items()}
+    near = {n: {link for link in links if n in link} for n in nodes}
+    apart = {a: [b for b in links if not set(a) & set(b)] for a in links}
+
+    def behind(a: tuple, b: tuple, p: tuple) -> int:
+        """The cost of a line a-b that runs behind a card at p. Along a row
+        or column it can bend around the card, elsewhere it mostly cannot."""
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        along = (p[0] - a[0]) * dx + (p[1] - a[1]) * dy
+        square = dx * dx + dy * dy
+        if not 0 < along < square or _turn(a, b, p) ** 2 >= 0.36 * square:
+            return 0
+        return 12 if dx and dy else 5
+
+    def cost(moved: list[int]) -> float:
+        """The part of the cost that depends on these regions."""
+        mine = set().union(*(near[n] for n in moved))
+        total = 0.0
+        for link, sides in links.items():
+            a, b = at[link[0]], at[link[1]]
+            if link not in mine:
+                total += sum(behind(a, b, at[n]) for n in moved)
+                continue
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(dx, dy)
+            total += length
+            if sides:
+                total += min(3 - 3 * (dx * x + dy * y) / length for x, y in sides)
+            for other in apart[link]:
+                if other in mine and other < link:
+                    continue
+                p, q = at[other[0]], at[other[1]]
+                if (
+                    _turn(a, b, p) * _turn(a, b, q) < 0
+                    and _turn(p, q, a) * _turn(p, q, b) < 0
+                ):
+                    total += 3
+            total += sum(behind(a, b, p) for n, p in at.items() if n not in link)
+        return total
+
+    def put(n: int, other: int | None, new: tuple, old: tuple) -> None:
+        at[n], who[new] = new, n
+        if other is None:
+            del who[old]
+        else:
+            at[other], who[old] = old, other
+
+    rng = random.Random(2)
+    rounds = min(1000 * len(nodes), 30000)
+    for i in range(rounds):
+        heat = 3 * (1 - i / rounds) ** 2 + 0.02
+        n = nodes[int(rng.random() * len(nodes))]
+        new, old = cells[int(rng.random() * len(cells))], at[n]
+        if new == old:
+            continue
+        other = who.get(new)
+        moved = [n] if other is None else [n, other]
+        before = cost(moved)
+        put(n, other, new, old)
+        worse = cost(moved) - before
+        if worse > 0 and rng.random() >= math.exp(-worse / heat):
+            at[n], who[old] = old, n
+            if other is None:
+                del who[new]
+            else:
+                at[other], who[new] = new, other
+
+    # Close up the rows and columns nobody is in.
+    columns = {x: i for i, x in enumerate(sorted({x for x, _ in at.values()}))}
+    rows = {y: i for i, y in enumerate(sorted({y for _, y in at.values()}))}
+    return {n: (columns[x], rows[y]) for n, (x, y) in at.items()}
+
+
+def on_card(point: tuple, cell: tuple, margin: float) -> bool:
+    return (
+        abs(point[0] - (cell[0] + 0.5) * STEP_X) < CARD_W / 2 + margin
+        and abs(point[1] - (cell[1] + 0.5) * STEP_Y) < CARD_H / 2 + margin
+    )
+
+
+def graph_line(a: tuple, b: tuple, cells: list[tuple]) -> list[tuple]:
+    """Points from the edge of card a to the edge of card b: a straight line,
+    or the flattest curve that keeps clear of the other cards."""
+    (ax, ay), (bx, by) = (((x + 0.5) * STEP_X, (y + 0.5) * STEP_Y) for x, y in (a, b))
+    length = math.hypot(bx - ax, by - ay)
+    others = [c for c in cells if c not in (a, b)]
+    straight = []
+    for bend in (0, 60, -60, 90, -90, 120, -120, 180, -180):
+        # The control point of a quadratic curve, beside the middle.
+        cx = (ax + bx) / 2 - (by - ay) / length * 2 * bend
+        cy = (ay + by) / 2 + (bx - ax) / length * 2 * bend
+        points = []
+        for i in range(201):
+            t = i / 200
+            p, q, r = (1 - t) ** 2, 2 * t * (1 - t), t * t
+            points.append((p * ax + q * cx + r * bx, p * ay + q * cy + r * by))
+        points = [p for p in points if not on_card(p, a, 3) and not on_card(p, b, 3)]
+        straight = straight or points
+        if not any(on_card(p, c, 4) for p in points for c in others):
+            return points
+    return straight
+
+
+def line_path(points: list[tuple]) -> str:
+    """SVG path data, with every eighth point and the last."""
+    kept = [*points[:-4:8], points[-1]]
+    return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in kept)
+
+
+def build_world_graph(
+    html_path: Path,
+    game_label: str,
+    ways: dict,
+    everywhere: list[int],
+    anchors: dict[int, str],
+    sections: list[tuple[str, str]],
+) -> set[int]:
+    """One page with every region as a card and every scripted exit as an
+    arrow. `html_path` is beside the maps, one folder below regions.html.
+    Returns the regions that have a card."""
+    at = arrange(ways)
+    columns = 1 + max(x for x, _ in at.values())
+    alone = sorted(set(anchors) - set(at))
+    bottom = 1 + max(y for _, y in at.values())
+    for i, n in enumerate(alone):
+        at[n] = (i % columns, bottom + i // columns)
+    width = columns * STEP_X
+    height = (1 + max(y for _, y in at.values())) * STEP_Y
+
+    parts = [
+        chrome_open(
+            f"world graph: {game_label}", [(t, f"../{u}") for t, u in sections]
+        ).replace("</style>", f"{GRAPH_CSS}</style>", 1)
+    ]
+    parts.append(f"<h1>World graph: {escape(game_label)}</h1>")
+    parts.append(
+        '<p class="note">How the regions connect, according to the scripts. Not '
+        "checked in the running game. Where a region stands follows the side of "
+        "the map its exits are on, as far as the lines allow; it is not a map of "
+        "the land. Click a region for its map, or point at an arrow for the exits "
+        "behind it.</p>"
+    )
+    sample = (
+        '<svg width="60" height="14"><g class="way{0}"><path d="M2 7L56 7" '
+        'marker-end="url(#{1}-tip)"/></g></svg>'
+    )
+    parts.append(
+        f'<p class="legend">{sample.format("", "sure")} always open &nbsp; '
+        f"{sample.format(' maybe', 'maybe')} conditional: can depend on the story</p>"
+    )
+    if everywhere:
+        names = []
+        for n in everywhere:
+            link = href("../regions.html") + f"#region-{n}"
+            names.append(f'<a href="{link}">{n}</a>' if n in anchors else str(n))
+        parts.append(
+            f"<p>Not drawn: the script that runs in every region (MAS 99) can also "
+            f"send the party to region {', '.join(names)}.</p>"
+        )
+    parts.append(
+        f'<div class="graph"><svg width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}"><defs>{MARKERS}</defs>'
+    )
+    for (a, b), found in sorted(ways.items()):
+        sure = any(not d["conditional"] for _, d in found)
+        lines = [f"Region {a} to region {b}"]
+        for e, d in found:
+            maybe = " (conditional)" if d["conditional"] else ""
+            by = f", {e['handler']}" if e["handler"] else ""
+            lines.append(f"{exit_how(e)}{by}{maybe}")
+        title = escape("\n".join(dict.fromkeys(lines)))
+        # With a way back, each direction draws the half at its own end.
+        points = graph_line(at[min(a, b)], at[max(a, b)], list(at.values()))
+        if a > b:
+            points.reverse()
+        if (b, a) in ways:
+            points = points[(len(points) - 1) // 2 :]
+        line = line_path(points)
+        kind, tip = ("way", "sure") if sure else ("way maybe", "maybe")
+        parts.append(
+            f'<g class="{kind}"><title>{title}</title><path class="hit" d="{line}"/>'
+            f'<path d="{line}" marker-end="url(#{tip}-tip)"/></g>'
+        )
+    for n, (x, y) in sorted(at.items()):
+        left = x * STEP_X + (STEP_X - CARD_W) / 2
+        top = y * STEP_Y + (STEP_Y - CARD_H) / 2
+        box = f'<rect x="{left}" y="{top}" width="{CARD_W}" height="{CARD_H}"/>'
+        text = f'<text x="{left + CARD_W / 2}" y="{top + CARD_H - 6}">'
+        if n in anchors:
+            parts.append(
+                f'<a class="card" id="region-{n}" '
+                f'href="{href("../regions.html")}#region-{n}">{box}'
+                f'<image href="{href(anchors[n] + ".png")}" x="{left}" y="{top}" '
+                f'width="{CARD_W}" height="{MAP_H}"/>'
+                f"{text}region {n} ({escape(anchors[n])})</text></a>"
+            )
+        else:
+            parts.append(
+                f'<g class="card nomap" id="region-{n}">{box}'
+                f"{text}region {n} (no map)</text></g>"
+            )
+    parts.append("</svg></div>")
+    if alone:
+        parts.append(
+            '<p class="note">Regions without an arrow: no script was found that '
+            "leads in or out.</p>"
+        )
+    parts.append(chrome_close())
+    html_path.write_text("".join(parts), encoding="utf-8")
+    return set(at)
+
+
 def build_region_gallery(
     out_dir: Path,
     game_label: str,
@@ -323,12 +608,14 @@ def build_region_gallery(
     exits_error: str | None = None,
 ) -> tuple[Path, int, int]:
     """Render each RGN*.GFF into a PNG and build an index page. `exits`
-    (DS1 only) adds the ways out of each region."""
+    (DS1 only) adds the ways out of each region and the world graph."""
     pngs_dir = out_dir / game_label / "regions"
     pngs_dir.mkdir(parents=True, exist_ok=True)
     # Maps of an earlier run: the region may be gone or fail now.
     for stale in pngs_dir.glob("*.png"):
         stale.unlink()
+    graph = pngs_dir / "world-graph.html"
+    graph.unlink(missing_ok=True)
     rendered: list[str] = []
     failed: list[tuple[str, str]] = []
     for stem, rgn in sorted(regions.items()):
@@ -346,6 +633,13 @@ def build_region_gallery(
             leaving.setdefault(e["region"], []).append(e)
     numbers = {stem: region_number(stem) for stem in rendered} if exits else {}
     anchors = {n: stem for stem, n in numbers.items() if n is not None}
+    on_graph: set[int] = set()
+    if ways := region_ways(exits or []):
+        from_99 = [d["region"] for e in leaving.get(99, []) for d in e["destinations"]]
+        everywhere = sorted({n for n in from_99 if n not in (None, 99)})
+        on_graph = build_world_graph(
+            graph, game_label, ways, everywhere, anchors, sections
+        )
 
     html_path = out_dir / game_label / "regions.html"
     parts = [chrome_open(f"regions: {game_label}", sections)]
@@ -356,6 +650,11 @@ def build_region_gallery(
     )
     if exits_error:
         parts.append(f'<p class="warn">No exits: {escape(exits_error)}</p>')
+    if on_graph:
+        parts.append(
+            '<p><a href="regions/world-graph.html">World graph</a>: every region '
+            "and the exits between them on one page.</p>"
+        )
     if leaving:
         parts.append(f'<p class="note">{escape(EXITS_NOTE)}</p>')
     if 99 in leaving:
@@ -373,6 +672,9 @@ def build_region_gallery(
             title += f" (region {number})"
             if number in leaving:
                 ways = f"<h4>Exits</h4>{exit_list(leaving.pop(number), anchors)}"
+            if number in on_graph:
+                link = f"regions/world-graph.html#region-{number}"
+                ways += f'<p><a href="{link}">On the world graph</a></p>'
         parts.append(
             f'<div class="region"{anchor}><h3>{title}</h3>'
             f'<a href="{rel}"><img src="{rel}" alt="{escape(stem)}"></a>'
@@ -673,7 +975,7 @@ _STUB_EXITS = """
 if os.environ.get("FAIL"): sys.exit("bad script")
 def way(region, how, side, where, *to):
     return {"region": region, "how": how, "side": side, "where": where,
-            "registered": "", "handler": "", "destinations": [
+            "registered": "", "handler": "GPL-9@0x0001" if side else "", "destinations": [
                 dict(zip(("region", "x", "y", "conditional"), d)) for d in to]}
 print(json.dumps([
     way(1, "walk", "W", [2, 3, 4, 5], [42, 8, 9, False], [1, 6, 6, True]),
@@ -686,8 +988,8 @@ print(json.dumps([
 
 def selftest() -> int:
     """Build whole sites from stub tools and follow every link (#87)."""
-    global find_binary, find_python_tool
-    real = find_binary, find_python_tool
+    global WORKSPACE_ROOT, find_binary, find_python_tool
+    real = WORKSPACE_ROOT, find_binary, find_python_tool
     start = Path.cwd()
     failures = []
 
@@ -756,6 +1058,19 @@ def selftest() -> int:
             tools[name].chmod(0o755)
 
         try:
+            # opends #177: a stale release build must not win.
+            WORKSPACE_ROOT = tmp / "workspace"
+            for newer, older in (("debug", "release"), ("release", "debug")):
+                for age, profile in enumerate((newer, older)):
+                    built = WORKSPACE_ROOT / "target" / profile / "tool"
+                    built.parent.mkdir(parents=True, exist_ok=True)
+                    built.write_bytes(b"")
+                    os.utime(built, (200 - age, 200 - age))
+                ok(
+                    f"a newer {newer} build is used",
+                    find_binary("tool") == WORKSPACE_ROOT / "target" / newer / "tool",
+                )
+
             find_binary = tools.get
             find_python_tool = lambda _dir, script: tools.get(script)  # noqa: E731
             out = tmp / "site"
@@ -824,6 +1139,37 @@ def selftest() -> int:
                 "a missing games folder is an error",
                 rc == 2 and "nowhere" in text and not (tmp / "refused").exists(),
             )
+
+            # opends #168
+            install(tmp / "up" / "game", "DSUN.EXE", "RESOURCE.GFF", "GPLDATA.GFF")
+            (tmp / "up" / "game" / "sub").mkdir()
+            (tmp / "link").symlink_to(tmp / "up" / "game")
+            for where, games, label in (
+                (tmp / "up" / "game" / "sub", "..", "game"),
+                (tmp / "up" / "game", ".", "game"),
+                (tmp, "link", "link"),
+            ):
+                os.chdir(where)
+                out = tmp / f"up-{label}{len(games)}" / "site"
+                rc, _ = run(Path(games), out)
+                ok(
+                    f"--games-dir {games} stays inside the output folder",
+                    rc == 0
+                    and {p.name for p in out.iterdir()} == {"index.html", label}
+                    and [p.name for p in out.parent.iterdir()] == ["site"]
+                    and not broken_links(out),
+                )
+            os.chdir(start)
+            for name in ("a-file", "a-file/below"):
+                (tmp / "a-file").write_bytes(b"mine")
+                rc, text = run(tmp / "up", tmp / name)
+                ok(
+                    f"-o {name}: an error, not a traceback",
+                    rc == 2
+                    and "error: " in text
+                    and (tmp / "a-file").read_bytes() == b"mine",
+                )
+
             names = ("DSUN.EXE", "SEGOBJEX.GFF", "RESOURCE.GFF", "GPLDATA.GFF")
             install(tmp / "-games", *names, "RGN01.GFF", "RGN2A.GFF", "RGN02.GFF")
             os.chdir(tmp)
@@ -832,7 +1178,9 @@ def selftest() -> int:
             maps = out / "-games" / "regions"
             ok(
                 "paths may start with a dash",
-                rc == 0 and len(list(maps.iterdir())) == 3 and not broken_links(out),
+                rc == 0
+                and len(list(maps.glob("*.png"))) == 3
+                and not broken_links(out),
             )
 
             # opends #120
@@ -853,12 +1201,49 @@ def selftest() -> int:
             for what, html in wanted.items():
                 ok(what, html in page)
 
+            # opends #174
+            graph = (maps / "world-graph.html").read_text()
+            sure = '<g class="way"><title>'
+            maybe = '<g class="way maybe"><title>'
+            wanted = {
+                "a certain exit is a solid arrow": f"{sure}Region 1 to region 42\n"
+                "walk W at 2,3 (4x5), GPL-9@0x0001</title>",
+                "a conditional one is dashed": f"{maybe}Region 42 to region 1\nuse"
+                " object -7 (conditional)</title>",
+                "a card links to its map": '<a class="card" id="region-42" '
+                'href="../regions.html#region-42">',
+                "and shows it": '<image href="RGN2A.png"',
+                "a region without a map has a plain card": '<g class="card nomap" '
+                'id="region-77">',
+                "one without exits has a card too": 'id="region-2"',
+                "MAS 99 is named, not drawn": "(MAS 99) can also send the party to"
+                ' region <a href="../regions.html#region-42">42</a>.',
+            }
+            for what, html in wanted.items():
+                ok(f"world graph: {what}", html in graph)
+            ok("world graph: no card for MAS 99", 'id="region-99"' not in graph)
+            ok("world graph: one arrow per direction", graph.count("<title>R") == 4)
+            ok(
+                "world graph: the region page links to it",
+                '<a href="regions/world-graph.html">' in page
+                and page.count('href="regions/world-graph.html#region-') == 3,
+            )
+            ok(
+                "world graph: its navigation goes one folder up",
+                nav_targets(maps / "world-graph.html") == [f"../{t}" for t in five],
+            )
+            ok(
+                "world graph: the same every time",
+                run(Path("-games"), out)[0] == 0
+                and (maps / "world-graph.html").read_text() == graph,
+            )
+
             os.environ["FAIL_REGION"] = "RGN2A.GFF"
             (tmp / "-games" / "RGN02.GFF").unlink()
             run(Path("-games"), out)
             ok(
                 "maps of an earlier run are removed",
-                [p.name for p in maps.iterdir()] == ["RGN01.png"]
+                [p.name for p in maps.glob("*.png")] == ["RGN01.png"]
                 and 'href="#region-42"'
                 not in (maps.parent / "regions.html").read_text()
                 and not broken_links(out),
@@ -870,9 +1255,37 @@ def selftest() -> int:
                 rc == 0
                 and "WARN no exits: extract-catalogue.py exited 1: bad script" in text
                 and "bad script" in (maps.parent / "regions.html").read_text()
-                and (maps / "RGN01.png").is_file(),
+                and (maps / "RGN01.png").is_file()
+                and not (maps / "world-graph.html").exists()
+                and not broken_links(out),
             )
             del os.environ["FAIL"]
+
+            # The layout: a cross of five regions, with exits on every side.
+            around = {"N": 2, "S": 3, "W": 4, "E": 5}
+            ways = {
+                (1, n): [({"side": side}, {})] for side, n in sorted(around.items())
+            }
+            at = arrange(ways)
+            x, y = at[1]
+            ok(
+                f"regions stand on the side their exit is on {at}",
+                all(
+                    at[n] == (x + SIDES[side][0], y + SIDES[side][1])
+                    for side, n in around.items()
+                ),
+            )
+            row = [(0, 0), (1, 0), (2, 0)]
+            free, blocked = (graph_line(row[0], row[2], c) for c in (row[::2], row))
+            ok(
+                "a line with nothing in the way is straight",
+                len({round(y, 6) for _, y in free}) == 1,
+            )
+            ok(
+                "a line bends around a card in its way",
+                any(on_card(p, row[1], 0) for p in free)
+                and not any(on_card(p, row[1], 4) for p in blocked),
+            )
 
             tools.clear()
             out = tmp / "bare"
@@ -882,7 +1295,7 @@ def selftest() -> int:
             os.chdir(start)
             for name in ("FAIL", "FAIL_REGION"):
                 os.environ.pop(name, None)
-            find_binary, find_python_tool = real
+            WORKSPACE_ROOT, find_binary, find_python_tool = real
 
     print("SELFTEST FAIL" if failures else "SELFTEST OK")
     return 1 if failures else 0
@@ -915,7 +1328,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     if args.cmd == "build":
-        return cmd_build(args)
+        try:
+            return cmd_build(args)
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     return 1
 
 

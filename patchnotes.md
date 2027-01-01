@@ -4,6 +4,30 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## atlas v0.3.0 (2027-01-01): Add the DS1 region map
+
+- New page `regions/world-graph.html`: every DS1 region as a card with a small
+  map, and its scripted exits as arrows. Solid arrows are always open, dashed
+  ones can depend on the story. Cards link to the region maps and back; an arrow
+  names the exits and scripts behind it (#174).
+- `--games-dir ..` and `--games-dir .` name the game after its folder. With `..`
+  the pages were written outside the output folder (#168).
+- An output folder that cannot be written gives a clear error (#168).
+- The newest build of each tool is used, as in the other Python tools. An old
+  release build used to win over a newer debug build (#177).
+
+## opcode-fuzz v0.4.0 (2027-01-01): Probe a snippet in one command
+
+- New command `probe`: takes a few instructions as hex (`--hex`) or as text
+  (`--asm`, `--asm-file`), shows what they decode to, and plays the game with
+  them as a chunk of your choice. `--decode-only` needs neither the game nor
+  DOSBox (#176).
+- Paths that start with `-` work, and so does `run .` (#170).
+- `run` stages the file that `extract` read. It was always staged as
+  `GPLDATA.GFF` (#170).
+- A missing tool, a failed tool and a damaged `meta.json` give a clear error and
+  exit code 2 (#170).
+
 ## exe-patch v0.1.3 (2027-01-01): Write patched programs safely and refuse conflicting options
 
 - The patched file is complete or not there at all. A failed write used to leave

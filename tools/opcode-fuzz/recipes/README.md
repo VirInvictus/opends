@@ -10,7 +10,8 @@ missing:
 1. **Short lines and raw bytes in `gpl-asm`.** It reads the full listing
    that `gpl-disasm` prints, with offset and opcode byte on every line. A
    recipe should need neither, and should be able to place a raw byte
-   (`db 0x05`).
+   (`db 0x05`). `opcode-fuzz probe --asm-file` already reads short lines,
+   but no raw bytes between them.
 2. **A visible effect.** Script variables are not in `DARKRUN.GFF`, so a
    recipe has to end with something the world state records, such as
    `gpl request 5`, which switches an object's state.
@@ -21,5 +22,5 @@ to 0x57, 0x60, 0x71 to 0x75) need no recipe: the
 the engine does not implement them. Recipes are for checking what the
 named opcodes really do.
 
-Until then, edit a chunk by hand: see the
+Until then, use `probe` or edit a chunk by hand: see the
 [opcode-fuzz README](../README.md).

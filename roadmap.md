@@ -42,12 +42,10 @@ patchnotes.md and docs/. December's tracker sweep released every
 tool that had an open bug (versions in
 [`tools/README.md`](tools/README.md)) and corrected the reference.
 Open work: the backlog below, phases 7 to 10 (they need the game
-running), and the issue queue:
+running), and the issue queue. The late-December review (#160 to
+#178) was released on January 1.
 
 - needs the game running: #18 (the QA that gates 0.2.0 final);
-- bugs from the late-December review, being released since
-  January 1: #168, #170;
-- enhancements and proposals: #174, #176 to #178;
 - community threads: #13, #14, #49, #66.
 
 ## Phases 0-5.7 (shipped, condensed)
@@ -286,7 +284,8 @@ abandoned; nothing here is scheduled.
       so only semantics discovery can meet it; recipes
       are plain `.asm` files (Brandon, 2026-12-30, replacing the
       earlier JSON choice), which needs raw-byte lines in
-      gpl-asm; #176 proposes a related one-shot command; the work
+      gpl-asm; `opcode-fuzz probe` (#176, 0.4.0) tries a few
+      instructions in one command; the work
       schedules with the DOSBox session calendar. Keep this box
       alive until a semantics discovery lands or the box is
       explicitly closed.)

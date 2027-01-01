@@ -49,6 +49,7 @@ page; static HTML; no JavaScript.
 │   ├── sprites/RESOURCE/*.png # the actual sprite files
 │   ├── regions.html        # all rendered regions inline; DS1: exits
 │   ├── regions/*.png       # per-region rendered map
+│   ├── regions/world-graph.html  # DS1: every region and its exits
 │   └── dialog-raw.html     # dialog-extract --format html output
 └── ds2/
     └── (same layout)
@@ -85,6 +86,24 @@ conditional.
 
 There are no exits for DS2: its scripts have not been mapped this way.
 
+### DS1 world graph
+
+`regions/world-graph.html` shows the whole game on one page: a card with
+a small map for every region, and an arrow for every exit. A solid blue
+arrow is always open, a dashed orange one is conditional (above). Click a
+card for the region's map and exits; point at an arrow for the exits
+behind it and the scripts that handle them. Each region links back to its
+card.
+
+- Exits in `MAS 99` are listed above the graph, not drawn.
+- Regions that no script leads to or from are in a row of their own at
+  the bottom.
+- A region stands on the side its exits are on, as far as the lines
+  allow. It is not a map of the land.
+
+The page is one inline SVG without JavaScript. The same install always
+gives the same page; placing the regions takes a few seconds.
+
 ### Cross-section nav
 
 Every page carries a top nav bar linking back to the root index,
@@ -94,13 +113,14 @@ add the nav bar without rewriting its body.
 
 ### Tool discovery
 
-Mirrors the umbrella `opends` crate's pattern: prefers
-`<workspace-root>/target/release/<binary>`, falls back to
-`target/debug/`, then `$PATH`. Python tools resolve to
+Uses the newer of `<workspace-root>/target/release/<binary>` and
+`target/debug/<binary>`, then `$PATH`. Debug builds are much slower.
+Python tools resolve to
 `<workspace-root>/tools/<crate>/<name>.py` and run under the
 Python that runs atlas. A missing tool prints a warning, and its
 section is left out of the navigation. A tool that fails is
-reported on stderr and on that section's page.
+reported on stderr and on that section's page. If the site cannot be
+written, atlas stops with exit code 2.
 
 `atlas.py --selftest` builds a site from stub tools and follows
 every link.

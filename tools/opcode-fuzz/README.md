@@ -13,6 +13,7 @@ you what a script says; this tool shows what it does.
 | `extract <gff> <kind> <id> -o <work-dir>` | Stage a chunk for editing |
 | `pack <work-dir> -o <gff>` | Encode the edited chunk into a patched GFF |
 | `run <work-dir>` | Pack, start DOSBox through `repro`, and print what changed in `DARKRUN.GFF` |
+| `probe` | Try a few instructions in one command (below) |
 | `roundtrip <gff>` | Check that every GPL/MAS chunk survives extract, reassemble and replace byte for byte |
 | `boot-chunks <gff>` | List the chunks no other script calls (below) |
 
@@ -37,13 +38,50 @@ The install is never written. Options:
 
 | Option | Command | Meaning |
 |---|---|---|
-| `--session <name>` | `run` | Which saved session to continue (default `opcode-fuzz-<work-dir-name>`). `repro.py --list-sessions` lists them |
-| `--reset-session` | `run` | Delete that session first, saves included, and start from the factory install |
-| `--target-game ds1\|ds2` | `run` | Set the game when the path does not show it |
+| `--session <name>` | `run`, `probe` | Which saved session to continue (default `opcode-fuzz-<work-dir-name>`, or `opcode-fuzz-probe`). `repro.py --list-sessions` lists them |
+| `--reset-session` | `run`, `probe` | Delete that session first, saves included, and start from the factory install |
+| `--target-game ds1\|ds2` | `run`, `probe` | Set the game when the path does not show it |
 | `--source-gff <gff>` | `pack` | Use another source file than the one `extract` recorded |
+
+Exit codes: 0 is good, 1 means the game or a round trip failed, 2 means
+something else went wrong (a missing tool or file, a chunk that
+`gpl-asm` refuses).
 
 `--selftest` checks every command against small stand-ins, with no game
 files, Rust build or DOSBox needed.
+
+## Try a few instructions
+
+`probe` needs no work directory. Give the instructions as bytes or as
+text:
+
+```sh
+# What do these bytes mean?
+python3 tools/opcode-fuzz/opcode-fuzz.py probe --decode-only \
+    --hex '19 22 8f 06 8f 00 8f 00 8f 00 31'
+
+# Play DS1 with these two instructions as GPL 199
+python3 tools/opcode-fuzz/opcode-fuzz.py probe \
+    --asm 'gpl global ret' --asm 'gpl exit gpl' \
+    --into .games/ds1/GPLDATA.GFF GPL 199
+```
+
+- `--asm` is one instruction as `gpl-disasm` prints it, without offset and
+  opcode; repeat it for more. `--asm-file <file>` reads one per line, and
+  takes a full listing too. Jump targets are offsets, such as `gpl jump 3`.
+- `--into <gff> <kind> <id>` names the chunk. The probe becomes the
+  **whole** chunk, in a temporary copy, exactly as given. With
+  `--decode-only` it only checks that the chunk fits.
+- Without `--decode-only` the game starts as with `run`, and the probe is
+  in the printed difference.
+
+Bytes in `--hex` may be wrong on purpose, so problems are only noted.
+Instructions in `--asm` have to pass `gpl-asm`'s checks. Two things to
+know, and `probe` notes both:
+
+- Every GPL chunk in both games starts with `gpl global ret`, and most
+  calls enter at offset 1. MAS chunks start at 0.
+- A chunk has to end, normally with `gpl exit gpl`.
 
 ## What a run can show
 
@@ -67,8 +105,8 @@ runs at boot.
 
 ## Status
 
-`extract`, `pack`, `run`, `roundtrip` and `boot-chunks` work. Not built
-yet: ready-made recipes that test one opcode each
+`extract`, `pack`, `run`, `probe`, `roundtrip` and `boot-chunks` work.
+Not built yet: ready-made recipes that test one opcode each
 ([`recipes/`](recipes/README.md)).
 
 ## Requirements
@@ -76,5 +114,5 @@ yet: ready-made recipes that test one opcode each
 - `gff-cat`, `gpl-disasm` and `gpl-asm`: the newer of `target/release/`
   and `target/debug/`, then `$PATH`. Run `cargo build` from the repo root
   if they are missing.
-- For `run`: DOSBox-Staging and a graphical session, as for
+- For `run` and `probe`: DOSBox-Staging and a graphical session, as for
   [`repro`](../repro/README.md).

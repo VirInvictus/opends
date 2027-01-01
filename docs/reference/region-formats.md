@@ -108,7 +108,7 @@ band); a few DS2 records exceed x = 2047. Keep and flag them.
 
 Which DS1 region leads to which, and by which trigger, is in the
 [world graph](../catalogues/world-graph-ds1.md). `atlas` shows the same
-exits as links between the region maps.
+exits as links between the region maps and as one graph of all regions.
 
 **MAS chunk id == region id, in BOTH games** (the roadmap's DS2
 finding extended to DS1's 33 regions). MAS 99 exists in both
