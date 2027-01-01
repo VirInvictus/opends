@@ -80,13 +80,16 @@ Contract:
 - Enabled fixes may share a file, but not bytes. `tools/build-release.sh`
   runs the same checks (`check_package` in `apply.py`) on every fix,
   disabled ones too.
-- A script may define `apply(source_path, dest_path)` for use on its
-  own, with the helpers `apply_bytes`, `apply_gpl_repairs` or
-  `apply_gff_chunk` from `darkfix.patcher`. Older fixes do. Nothing in
-  the package needs it.
+- `TARGET` is a path below the game folder with forward slashes. One that
+  leads out of it, also through a link, is refused. Case does not matter:
+  `gpldata.gff` and `GPLDATA.GFF` are one file, in two fixes as well.
+- A script needs no functions. Older ones had an `apply()` that the
+  package never called.
 - The applier's journal (`darkfix-applied.json`) records what was
   applied, with the hashes before and after. `--verify`, `--unapply`
   and `--reapply` work from it, so a player never needs the old zip.
+  `--verify` also compares the bytes at every site, but only from the
+  release that was applied: another one may patch them differently.
 - The `darkfix.patcher` exception taxonomy a fix author codes
   against: `PatchError`, `HashMismatch`, `FingerprintMismatch`,
   `AlreadyApplied`, `NotApplied` (plus `ManifestError` at the

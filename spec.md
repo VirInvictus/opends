@@ -201,6 +201,8 @@ run `python3 apply.py <game folder>` from the unzipped root.
   checks.
 - Finds target files whatever their filename case, and refuses a
   folder holding two names that differ only by case.
+- Reads and writes only below the game folder. A path or a link that
+  leads out of it, in `darkfix-backup/` too, is refused.
 - Refuses an install patched by another release, or with another
   fix set, unless `--reapply` is given. That checks the new set
   against the verified backups first, and only then restores the

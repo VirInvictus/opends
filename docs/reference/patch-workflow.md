@@ -131,10 +131,7 @@ works, what `relocate` means and what a repair must prove is in
 [`detour-repairs.md`](detour-repairs.md).
 
 Fixes of both kinds can share a file. `EDITS` go in first, by file
-offset; repaired chunks are then taken from the result. A module that
-calls `apply_gpl_repairs` directly, outside the applier, must not share
-its file with a later `EDITS` fix: a chunk that grew moves the bytes
-after it.
+offset; repaired chunks are then taken from the result.
 
 The applier reads and writes GFF files itself, with a Python port of
 `gff-edit`'s reader and replacement policy, so a player needs only
@@ -214,7 +211,8 @@ When the next minor version is ready:
    `gh workflow run release.yml -f tag=<tag>`. A version with a
    prerelease part, such as `0.2.0-beta.8`, becomes a GitHub
    prerelease; if a release already exists and is marked the other way
-   round, the workflow stops and says how to correct it.
+   round, the workflow stops and says how to correct it. It also puts
+   the zip's sha256 into the release notes.
 
 ## 8. When stuck
 

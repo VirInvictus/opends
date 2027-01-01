@@ -167,7 +167,7 @@ is [`../reports/gate-review-yuan-ti-2026-11-13.md`](../reports/gate-review-yuan-
 
 The applier half landed 2026-11-13 (gate steps 1-3 all green
 before any of it was written): `darkfix.patcher` gains `GplRepair`
-(chunk-relative, fingerprint-checked) and `apply_gpl_repairs`
+(chunk-relative, fingerprint-checked) and `repair_gff_bytes`
 (read each chunk, compute all chunks all-or-nothing, replace in place
 or append, as `gff-edit` does),
 with the reviewed `Apply` algorithm as the contract. Proof: the

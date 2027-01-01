@@ -88,7 +88,8 @@ inside the game folder, applies the enabled fixes, and writes
 
 To revert: `py apply.py "C:\GOG Games\Dark Sun" --unapply` restores
 the originals from the backups. To re-check a patched install:
-`--verify`; to see what is applied: `--status`.
+`--verify`; to see what is applied: `--status`, which marks those fixes
+as `applied`.
 
 To choose fixes yourself, name them (repeat a flag for more than
 one; `--status` lists them, with what each one does). `--dry-run` runs
@@ -110,12 +111,17 @@ It checks everything first, then puts the originals back and applies
 the new set. If a check fails, your game stays as it was. The new set is
 the release's default plus the `--enable` and `--disable` you give, so
 repeat the flags for fixes you had turned on; the output names any that
-drop out. Without `--reapply` the applier refuses to layer one set over
+drop out, or that the new release no longer has. Without `--reapply` the applier refuses to layer one set over
 another.
 
 Filename case does not matter: `gpldata.gff` copied from a CD works
 as well as `GPLDATA.GFF`. If a folder holds both spellings, the
 applier refuses until one is moved away.
+
+The applier never reads or writes outside the game folder. If the folder
+or its `darkfix-backup/` contains a link that leads elsewhere, it says so
+and stops. It also stops if `darkfix-backup/` already has a copy of a file
+it is about to patch and no record of it: move that copy away first.
 
 If the applier refuses with a hash mismatch, the folder is not the
 GOG 1.10 build this patch targets (wrong engine version, already

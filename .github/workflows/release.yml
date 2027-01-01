@@ -28,9 +28,10 @@ permissions:
   contents: write
 
 # A release zip must never be built twice or half-cancelled; two tag
-# pushes queue instead of racing.
+# pushes queue instead of racing. Keyed by the tag, so a push and a
+# dispatch for one tag queue too (github.ref is main in a dispatch).
 concurrency:
-  group: release-zip-${{ github.ref }}
+  group: release-zip-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +44,9 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
           # Full history so the annotated tag's message is available
-          # if the release notes need to be derived from it below.
+          # if the release notes need to be derived from it below. It
+          # fetches every branch as well, so the workflow's own commit
+          # is here too when main has moved past the tag.
           fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -59,6 +62,7 @@ jobs:
           TAG_INPUT: ${{ github.event.inputs.tag }}
 
       - name: Build the zip
+        id: zip
         # Known exception: darkfix-ds1-v0.1.0 predates
         # build-release.sh (it landed on main 2026-09-13), so a
         # dispatch repair run for that one tag fails loudly here
@@ -72,32 +76,21 @@ jobs:
             darkfix-ds2-v*) game=ds2 ;;
             *) echo "not a darkfix tag: $TAG" >&2; exit 1 ;;
           esac
-          version=${TAG##*-v}
+          version="${TAG#darkfix-"$game"-v}"
           tools/build-release.sh "$game" "$version" --out dist
+          echo "path=dist/darkfix-$game-v$version.zip" >> "$GITHUB_OUTPUT"
         env:
           TAG: ${{ steps.tag.outputs.tag }}
 
       # The script comes from the workflow's own commit, not the tag's
-      # checkout: a dispatch may name a tag older than the script.
+      # checkout: a dispatch may name a tag older than the script. It
+      # also quotes the zip's sha256 in the release notes.
       - name: Attach to the release
         run: |
           git show "$GITHUB_WORKFLOW_SHA:tools/publish-release.sh" > "$RUNNER_TEMP/publish.sh"
-          bash "$RUNNER_TEMP/publish.sh" "$TAG" dist/darkfix-*.zip
+          bash "$RUNNER_TEMP/publish.sh" "$TAG" "$ZIP"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
-
-      # SECURITY.md promises the zip's sha256 in the release notes
-      # (deterministic build, so the hash is the player's check).
-      - name: Quote the zip sha256 in the release notes
-        run: |
-          hash=$(sha256sum dist/darkfix-*.zip | cut -d' ' -f1)
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
-          if ! grep -q "$hash" notes.md; then
-            printf '\nZip sha256: `%s`\n' "$hash" >> notes.md
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          ZIP: ${{ steps.zip.outputs.path }}

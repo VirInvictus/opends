@@ -1,8 +1,8 @@
 # Playthrough + runtime-QA guide: darkfix run, 2026-11-20
 
 The full walkthrough for Brandon's QA playthrough: DS1 on darkfix-ds1
-0.2.0-beta.10 with every fix enabled (the run IS the issue-#18 runtime
-QA), then DS2 on darkfix-ds2 0.3.0 with the mines-elevator capture. The
+0.2.0-beta.11 with every fix enabled (the run IS the issue-#18 runtime
+QA), then DS2 on darkfix-ds2 0.3.1 with the mines-elevator capture. The
 rig is described in [`QA_REPORT.md`](QA_REPORT.md) beside this file; this
 file owns the play plan itself.
 
@@ -54,22 +54,22 @@ final battle (check D6). DS2 has `fix.ds2.deadtriggers`.
 Refresh the rig from the two release zips, in the repo root:
 
 ```sh
-unzip -d darkfix-ds1-v0.2.0-beta.10 darkfix-ds1-v0.2.0-beta.10.zip
-unzip -d darkfix-ds2-v0.3.0 darkfix-ds2-v0.3.0.zip
-python3 darkfix-ds1-v0.2.0-beta.10/apply.py .testing_facility/ds1-patched --reapply \
+unzip -d darkfix-ds1-v0.2.0-beta.11 darkfix-ds1-v0.2.0-beta.11.zip
+unzip -d darkfix-ds2-v0.3.1 darkfix-ds2-v0.3.1.zip
+python3 darkfix-ds1-v0.2.0-beta.11/apply.py .testing_facility/ds1-patched --reapply \
     --enable fix.ds1.halfling-race --enable fix.ds1.tracking \
     --enable fix.ds1.grate-hack --enable fix.ds1.serf-follow \
     --enable fix.ds1.messenger-trigger --enable fix.ds1.mindhome-award \
     --enable fix.ds1.legcrusher-gone --enable fix.ds1.alhena-campfire \
     --enable fix.ds1.mindhome-reask --enable fix.ds1.stage-gate
-python3 darkfix-ds2-v0.3.0/apply.py .testing_facility/ds2-patched --reapply
+python3 darkfix-ds2-v0.3.1/apply.py .testing_facility/ds2-patched --reapply
 ```
 
 Cross-check before playing:
 
 ```sh
 jq -r '.version, .fixes[].id' .testing_facility/ds1-patched/darkfix-applied.json   # 12 ids
-python3 darkfix-ds1-v0.2.0-beta.10/apply.py .testing_facility/ds1-patched --verify
+python3 darkfix-ds1-v0.2.0-beta.11/apply.py .testing_facility/ds1-patched --verify
 ```
 
 Failure triage under this inventory: a checkpoint failing where its
@@ -767,7 +767,7 @@ transitions (1.1 README item 10: transfer lockups).
     whistle (keep), three ore veins at 18.
 
 > ## 🔊 THE ELEVATOR CAPTURE (Card B route 1, cookbook/capture-sessions.md)
-> The headline bug is UNFIXED in 0.3.0. Regions 56/57/58; the shaft is
+> The headline bug is UNFIXED in 0.3.1. Regions 56/57/58; the shaft is
 > object 5807 (usetrigger 3753, 287 in MAS-57); the ride chain is
 > GPL-287; the ride service (ovr35 + 0x1d2e) does
 > `load_resource("PAL ", region)` inside the transition window, which
@@ -901,7 +901,7 @@ File issues at VirInvictus/opends titled `beta QA: <site letter(s)>
 site(s):       D1..D6, T, G, W, W2, M, S, H, L, O-R, O-F, A2, P1, P2, P3
 result:        pass / fail per site
 game version:  GOG 1.10
-fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.10,
+fixes enabled: the section-0 inventory (darkfix-ds1 0.2.0-beta.11,
                12 entries); see
                .testing_facility/ds1-patched/darkfix-applied.json
 environment:   docs/qa/QA_REPORT.md (Fedora 45,

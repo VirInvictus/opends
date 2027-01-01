@@ -151,7 +151,7 @@ guard, was withdrawn in 0.2.0-beta.8.) Every one is off pending runtime
 QA (issue #18); the patchnotes entries (and therefore the release
 tags) name yuan-ti / Calvin Rodo. The detour mechanism is
 implemented, not just adopted: gpl-asm 0.10.0's `assemble_movable`
-plus the applier's `apply_gpl_repairs` REPAIRS path, per the
+plus the applier's `repair_gff_bytes` REPAIRS path, per the
 design record in [`docs/reference/detour-repairs.md`](docs/reference/detour-repairs.md).
 
 | Feature | Upstream | License |

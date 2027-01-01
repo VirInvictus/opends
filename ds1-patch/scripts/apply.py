@@ -104,8 +104,8 @@ def load_fix_module(path: Path):
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
-    except OSError as e:
-        raise P.PatchError(f"cannot load fix script: {path}: {e.strerror}") from None
+    except Exception as e:  # the script is code: anything can come out
+        raise P.ManifestError(f"cannot load fix script: {path}: {e}") from None
     return module
 
 
@@ -118,6 +118,10 @@ class Fix:
     source_sha256: str
     edits: list[P.Edit]
     repairs: list[P.GplRepair]
+
+    @property
+    def key(self) -> str:
+        return P.path_key(self.target)
 
 
 def load_fix(patch_root: Path, entry: dict, target_files: dict[str, str]) -> Fix:
@@ -137,7 +141,8 @@ def load_fix(patch_root: Path, entry: dict, target_files: dict[str, str]) -> Fix
     source_hash = getattr(module, "SOURCE_SHA256", None)
     if not isinstance(source_hash, str) or len(source_hash) != 64:
         raise P.ManifestError(f"{fid}: SOURCE_SHA256 must be a 64-hex-char sha256")
-    manifest_hash = target_files.get(target)
+    hashes = {P.path_key(rel): want for rel, want in target_files.items()}
+    manifest_hash = hashes.get(P.path_key(target))
     if manifest_hash is not None and manifest_hash != source_hash:
         raise P.ManifestError(
             f"{fid}: SOURCE_SHA256 disagrees with the manifest"
@@ -152,9 +157,11 @@ def check_fix_overlaps(fixes: list[Fix]) -> None:
 
     EDITS are compared per file, REPAIRS per chunk. Needs no game data.
     """
-    for target in dict.fromkeys(f.target for f in fixes):
-        here = [f for f in fixes if f.target == target]
-        P.check_edit_overlaps(target, [(f.id, e) for f in here for e in f.edits])
+    for key in dict.fromkeys(f.key for f in fixes):
+        here = [f for f in fixes if f.key == key]
+        P.check_edit_overlaps(
+            here[0].target, [(f.id, e) for f in here for e in f.edits]
+        )
         P.check_repair_overlaps([(f.id, r) for f in here for r in f.repairs])
 
 
@@ -215,9 +222,6 @@ def cmd_apply(
     meta = manifest["meta"]
     name, version = meta["name"], layout.version
     target_files = manifest["target"]["files"]
-    if check_all:
-        _check_all(layout, install, manifest)
-
     enabled, disabled = select_fixes(manifest, enable or [], disable or [])
     if not enabled:
         # Refusing (instead of "applying" zero fixes) avoids writing
@@ -231,6 +235,8 @@ def cmd_apply(
     # --reapply: where the original of every file patched now is. The
     # new set is checked against those before the install is touched.
     originals: dict[str, Path] = {}
+    kept: dict[str, Path] = {}
+    applied_ids: list[str | None] = []
     if journal is not None:
         if journal.get("status", "applied") == "pending":
             raise P.PatchError(
@@ -238,9 +244,12 @@ def cmd_apply(
                 f" {install}; darkfix-backup/ holds the pristine copies of"
                 f" the files it reached; run --unapply to restore them"
             )
-        have = f"{journal.get('tool', 'darkfix')} {journal.get('version', '?')}"
+        have = _release_of(journal)
+        if reapply or check_all:
+            found = P.find_originals(install, journal)
+            kept = {P.path_key(rel): path for rel, path in found.items()}
         if reapply:
-            originals = P.find_originals(install, journal)
+            originals = kept
         elif have != f"{name} {version}":
             # The same fix ids can carry different bytes in another
             # release, so matching ids alone prove nothing.
@@ -249,9 +258,11 @@ def cmd_apply(
                 f" {name} {version}; add --reapply to replace it, or"
                 f" run --unapply to remove it"
             )
-        applied_ids = [f.get("id") for f in journal.get("fixes", [])]
+        applied_ids = [f.get("id") for f in journal["fixes"]]
         if not reapply:
             if applied_ids == [e["id"] for e in enabled]:
+                if check_all:
+                    _check_all(layout, install, manifest, kept)
                 print(
                     f"{name} {version}: already applied"
                     f" ({len(enabled)} fix(es)); nothing to do"
@@ -266,6 +277,8 @@ def cmd_apply(
             )
 
     # Check phase: verify everything before touching anything.
+    if check_all:
+        _check_all(layout, install, manifest, kept)
     print(f"darkfix: {name} {version}")
     print(f"install: {install}")
     if originals:
@@ -279,14 +292,14 @@ def cmd_apply(
     check_fix_overlaps(fixes)
     pristine: dict[str, bytes] = {}
     for fix in fixes:
-        if fix.target not in pristine:
-            target = originals.get(fix.target) or P.resolve_install_path(
+        if fix.key not in pristine:
+            target = originals.get(fix.key) or P.resolve_install_path(
                 install, fix.target
             )
             if not target.is_file():
                 raise P.PatchError(f"{fix.id}: target file not found: {target}")
-            pristine[fix.target] = target.read_bytes()
-        current = P.sha256_bytes(pristine[fix.target])
+            pristine[fix.key] = target.read_bytes()
+        current = P.sha256_bytes(pristine[fix.key])
         if current != fix.source_sha256:
             raise P.HashMismatch(
                 f"{fix.id}: {fix.target} does not match the canonical"
@@ -297,11 +310,19 @@ def cmd_apply(
                 f" leaves the originals in {P.BACKUP_DIR}/ inside the"
                 f" game folder)"
             )
+    for key in pristine:
+        if key not in originals:
+            P.check_no_backup(install, next(f.target for f in fixes if f.key == key))
     for entry in disabled:
         why = "by --disable" if entry["id"] in (disable or []) else "in manifest"
         if originals and entry["id"] in applied_ids:
             why += "; it is applied now, --enable keeps it"
         print(f"  skipped {entry['id']} (disabled {why})")
+    if originals:
+        known = {e["id"] for e in manifest["fixes"]}
+        for fid in applied_ids:
+            if fid not in known:
+                print(f"  removed {fid} (no longer in this release)")
 
     # Compose per target: each enabled fix contributes its
     # (disjoint, fingerprint-checked) edits to one merged result;
@@ -316,10 +337,11 @@ def cmd_apply(
     composed: dict[str, dict] = {}
     for fix in fixes:
         entry_c = composed.setdefault(
-            fix.target,
+            fix.key,
             {
+                "path": fix.target,
                 "source_hash": fix.source_sha256,
-                "patched": pristine[fix.target],
+                "patched": pristine[fix.key],
                 "ids": [],
                 "repairs": [],
             },
@@ -327,12 +349,12 @@ def cmd_apply(
         entry_c["patched"] = P.apply_edits(entry_c["patched"], fix.edits, what=fix.id)
         entry_c["repairs"].extend(fix.repairs)
         entry_c["ids"].append(fix.id)
-    for target_rel, entry_c in composed.items():
+    for entry_c in composed.values():
         if entry_c["repairs"]:
             entry_c["patched"] = P.repair_gff_bytes(
                 entry_c["patched"],
                 entry_c["repairs"],
-                name=target_rel,
+                name=entry_c["path"],
             )
 
     records = []
@@ -342,11 +364,9 @@ def cmd_apply(
                 "id": fix.id,
                 "files": [
                     {
-                        "path": fix.target,
+                        "path": composed[fix.key]["path"],
                         "original_sha256": fix.source_sha256,
-                        "patched_sha256": P.sha256_bytes(
-                            composed[fix.target]["patched"]
-                        ),
+                        "patched_sha256": P.sha256_bytes(composed[fix.key]["patched"]),
                     }
                 ],
             }
@@ -355,17 +375,17 @@ def cmd_apply(
         print(f"  checked {fix.id} ({fix.target}, {n_sites} site(s))")
 
     if dry_run:
-        for target_rel, entry_c in composed.items():
-            print(f"  would patch {target_rel}: {', '.join(entry_c['ids'])}")
+        for entry_c in composed.values():
+            print(f"  would patch {entry_c['path']}: {', '.join(entry_c['ids'])}")
         print(f"\nDRY RUN: {len(records)} fix(es) would apply; nothing was written.")
         return 0
 
     if originals:
         # Every check passed. Killed in here, the install still carries
         # the old journal with all its backups, or is the original.
-        P.restore_from_backup(install, journal)
+        restored = P.restore_from_backup(install, journal)
         P.journal_path(install).unlink()
-        print(f"  restored the originals ({', '.join(originals)})")
+        print(f"  restored the originals ({', '.join(restored)})")
 
     # Pending journal first: if the write phase dies between the
     # first write and the last, what is on disk says so, and
@@ -382,15 +402,20 @@ def cmd_apply(
 
     # Write phase: one backup and one atomic write per target file,
     # carrying every fix composed onto it.
-    for target_rel, entry_c in composed.items():
-        target = P.resolve_install_path(install, target_rel)
+    for entry_c in composed.values():
+        rel = entry_c["path"]
+        target = P.resolve_install_path(install, rel)
         if P.sha256_file(target) != entry_c["source_hash"]:
-            raise P.HashMismatch(f"{target_rel} changed during apply; aborting")
-        P.backup_file(install, target_rel)
-        tmp = P.staged_path(target)
-        tmp.write_bytes(entry_c["patched"])
-        os.replace(tmp, target)
-        print(f"  applied {', '.join(entry_c['ids'])} -> {target_rel}")
+            raise P.HashMismatch(f"{rel} changed during apply; aborting")
+        try:
+            P.backup_file(install, rel)
+            P.write_atomic(target, entry_c["patched"])
+        except OSError as e:
+            raise P.PatchError(
+                f"could not patch {rel}: {e}; fix the cause, then run --unapply"
+                f" to restore what was already changed"
+            ) from None
+        print(f"  applied {', '.join(entry_c['ids'])} -> {rel}")
 
     journal["status"] = "applied"
     P.write_journal(install, journal)
@@ -463,7 +488,13 @@ def cmd_verify(layout: Layout, install: Path) -> int:
             " again"
         )
     fixes_by_id: dict[str, Fix] = {}
-    for entry in manifest["fixes"]:
+    have = _release_of(journal)
+    ours = f"{manifest['meta']['name']} {layout.version}"
+    same_release = have == ours
+    if not same_release:
+        # Another release may patch the same sites with other bytes.
+        print(f"  note: {have} is applied and this is {ours}; checking by hash only")
+    for entry in manifest["fixes"] if same_release else []:
         try:
             fixes_by_id[entry["id"]] = load_fix(
                 layout.patch_root, entry, manifest["target"]["files"]
@@ -485,9 +516,11 @@ def cmd_verify(layout: Layout, install: Path) -> int:
                     f"{fid}: {rel} hash drifted from the journaled patched hash"
                 )
             declared = fixes_by_id.get(fid)
-            if declared is None:
+            if not same_release:
+                pass
+            elif declared is None:
                 print(f"  note: {fid}: no usable fix script; checked by hash only")
-            elif declared.target == rel:
+            elif declared.key == P.path_key(rel):
                 data = target.read_bytes()
                 for e in declared.edits:
                     seg = data[e.offset : e.offset + len(e.replace)]
@@ -516,7 +549,7 @@ def cmd_verify(layout: Layout, install: Path) -> int:
         target = P.resolve_install_path(install, rel)
         if not target.is_file():
             continue  # already reported missing above
-        backup = P.backup_root(install) / rel
+        backup = P.backup_path(install, rel)
         if not backup.is_file():
             print(
                 f"  note: {rel}: repair sites checked by hash only (no pristine backup)"
@@ -566,15 +599,18 @@ def cmd_verify(layout: Layout, install: Path) -> int:
         print(f"\nVERIFY FAILED ({len(failures)} problem(s))")
         return 1
     ids = ", ".join(f.get("id", "?") for f in journal.get("fixes", []))
-    print(
-        f"{journal.get('tool', 'darkfix')}"
-        f" {journal.get('version', '?')}: applied [{ids}]"
-    )
+    print(f"{have}: applied [{ids}]")
     print("\nVERIFY OK")
     return 0
 
 
+def _release_of(journal: dict) -> str:
+    return f"{journal.get('tool', 'darkfix')} {journal.get('version', '?')}"
+
+
 def cmd_status(layout: Layout, install: Path) -> int:
+    if not install.is_dir():
+        raise P.PatchError(f"not a directory: {install}")
     manifest = P.load_manifest(layout.manifest_path)
     meta = manifest["meta"]
     print(
@@ -585,10 +621,11 @@ def cmd_status(layout: Layout, install: Path) -> int:
     )
     print(f"install:  {install}")
     journal = P.read_journal(install)
+    applied: set[str | None] = set()
     if journal and journal.get("status", "applied") == "pending":
         print(
             f"state:    INTERRUPTED (pending {P.JOURNAL_NAME} from a"
-            f" crashed apply; darkfix {journal.get('version', '?')})"
+            f" crashed apply; {_release_of(journal)})"
         )
         for fix in journal.get("fixes", []):
             print(f"          {fix.get('id')}")
@@ -599,27 +636,34 @@ def cmd_status(layout: Layout, install: Path) -> int:
     elif journal:
         print(
             f"state:    applied {journal.get('applied_at', '?')}"
-            f" (darkfix {journal.get('version', '?')})"
+            f" ({_release_of(journal)})"
         )
-        for fix in journal.get("fixes", []):
+        applied = {fix.get("id") for fix in journal["fixes"]}
+        for fix in journal["fixes"]:
             print(f"          {fix.get('id')}")
     else:
         print("state:    not applied")
     print("fixes:")
     for entry in manifest["fixes"]:
-        state = "enabled " if entry.get("enabled", True) else "disabled"
-        print(f"  [{state}] {entry['id']}")
+        state = "enabled" if entry.get("enabled", True) else "disabled"
+        if applied:
+            state += ", applied" if entry["id"] in applied else ""
+            state = f"{state:<17}"
+        print(f"  [{state:<8}] {entry['id']}")
         if entry.get("summary"):
             print(f"             {entry['summary']}")
     return 0
 
 
-def _check_all(layout: Layout, install: Path, manifest: dict) -> None:
+def _check_all(
+    layout: Layout, install: Path, manifest: dict, originals: dict[str, Path]
+) -> None:
     """Full-install check against the canonical hash manifest.
 
     Authoring-time gate: catches a wrong engine build even in
     files no fix touches. Player zips do not ship docs/, so this
-    is skipped by default and errors only when asked for.
+    is skipped by default and errors only when asked for. A file that
+    is patched now is checked by its copy in ``originals``.
     """
     ref_rel = manifest["target"].get("reference_manifest")
     if not ref_rel:
@@ -640,7 +684,7 @@ def _check_all(layout: Layout, install: Path, manifest: dict) -> None:
     for rel, want in expected.items():
         if any(fnmatch.fnmatchcase(rel, pat) for pat in patterns):
             continue
-        target = P.resolve_install_path(install, rel)
+        target = originals.get(P.path_key(rel)) or P.resolve_install_path(install, rel)
         if not target.is_file():
             missing.append(rel)
         elif P.sha256_file(target) != want:
@@ -1151,6 +1195,248 @@ def _selftest_filename_case(ok) -> None:
         ok("two names differing only by case refuse", rc == 1 and "a.dat" in out)
 
 
+def _selftest_containment(ok) -> None:
+    """Nothing is read or written outside the game folder (issue #160)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-inside-") as td:
+        tmp = Path(td)
+        data = _synth_bytes(64)
+        edit = P.Edit(offset=4, expect=data[4:6], replace=b"\x55\x66")
+        outside = tmp / "outside"
+        outside.mkdir()
+        (outside / "FILE.DAT").write_bytes(data)
+
+        def game(name: str, target: str) -> tuple[Path, Path]:
+            root, _ = _make_patch(tmp, name, target, P.sha256_bytes(data), [edit])
+            install = tmp / f"inst-{name}"
+            (install / "SUB").mkdir(parents=True)
+            (install / "SUB" / "FILE.DAT").write_bytes(data)
+            return root, install
+
+        root, install = game("bad", "SUB/FILE.DAT")
+        for rel in ("", ".", "../outside/FILE.DAT", "/FILE.DAT", "C:FILE.DAT"):
+            for find in (P.resolve_install_path, P.backup_path):
+                try:
+                    find(install, rel)
+                    ok(f"{find.__name__} refuses {rel!r}", False)
+                except P.PatchError:
+                    ok(f"{find.__name__} refuses {rel!r}", True)
+        try:
+            P.resolve_install_path(install, "SUB\\FILE.DAT")
+            ok("a backslash path is refused", False)
+        except P.PatchError:
+            ok("a backslash path is refused", True)
+
+        rc, _ = _quiet([str(install)], root)
+        ok("a file in a folder is patched", rc == 0)
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok(
+            "unapply leaves no backup folder behind",
+            rc == 0 and not P.backup_root(install).exists(),
+        )
+
+        # A backup nobody recorded stops the apply before it starts.
+        stray = P.backup_path(install, "SUB/FILE.DAT")
+        stray.parent.mkdir(parents=True)
+        stray.write_bytes(data)
+        before = _tree(install)
+        for argv in ([str(install)], [str(install), "--dry-run"]):
+            rc, out = _quiet(argv, root)
+            ok(
+                f"a stray backup refuses before any write ({len(argv)} args)",
+                rc == 1 and "existing backup" in out and _tree(install) == before,
+            )
+        shutil.rmtree(P.backup_root(install))
+
+        try:
+            (tmp / "link").symlink_to(outside)
+        except OSError:
+            print("  SKIP: no symlinks here; link escapes not testable")
+            return
+        clean = _tree(outside)
+
+        root, install = game("leaf", "SUB/FILE.DAT")
+        (install / "SUB" / "FILE.DAT").unlink()
+        (install / "SUB" / "FILE.DAT").symlink_to(outside / "FILE.DAT")
+        rc, out = _quiet([str(install)], root)
+        ok("a game file that links outside refuses", rc == 1 and "leads out" in out)
+
+        for label, at in [("folder", ""), ("subfolder", "SUB")]:
+            root, install = game(f"backup-{label}", "SUB/FILE.DAT")
+            link = P.backup_root(install) / at if at else P.backup_root(install)
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(outside)
+            rc, out = _quiet([str(install)], root)
+            ok(
+                f"a backup {label} that links outside refuses",
+                rc == 1
+                and "leads out" in out
+                and P.read_journal(install) is None
+                and _tree(outside) == clean,
+            )
+            # The same link under an existing journal.
+            digest = P.sha256_bytes(data)
+            entry = {"path": "SUB/FILE.DAT", "original_sha256": digest}
+            P.write_journal(install, {"fixes": [{"id": "x", "files": [entry]}]})
+            rc, out = _quiet([str(install), "--unapply"], root)
+            ok(
+                f"and unapply does not follow it ({label})",
+                rc == 1 and "leads out" in out and _tree(outside) == clean,
+            )
+
+        root, install = game("staged", "SUB/FILE.DAT")
+        staged = P.staged_path(install / "SUB" / "FILE.DAT")
+        staged.symlink_to(outside / "FILE.DAT")
+        rc, _ = _quiet([str(install)], root)
+        ok("a link in the staging place is not followed", _tree(outside) == clean)
+
+
+def _selftest_damage(ok) -> None:
+    """Damaged journals, scripts and disks give a message (issue #160)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-damage-") as td:
+        root, install, pristine = _two_file_patch(Path(td), "damage")
+        journal = P.journal_path(install)
+        for label, raw in [
+            ("bytes that are no text", b"\xff\xfe"),
+            ("a list", b"[]"),
+            ("a number", b"123"),
+            ("an empty object", b"{}"),
+            ("fixes that are no list", b'{"fixes": 5}'),
+            ("files without a path", b'{"fixes": [{"files": [{}]}]}'),
+        ]:
+            journal.write_bytes(raw)
+            codes = []
+            for flag in ("--status", "--unapply", "--verify", "--reapply"):
+                rc, out = _quiet([str(install), flag], root)
+                codes.append(rc == 1 and "is damaged" in out)
+            ok(f"a journal holding {label} is reported", all(codes))
+        journal.unlink()
+
+        script = root / "fixes" / "001-selftest.py"
+        good = script.read_text()
+        for label, text in [("a syntax error", "x ="), ("an exception", "1 / 0")]:
+            script.write_text(good + text + "\n")
+            rc, out = _quiet([str(install)], root)
+            ok(
+                f"{label} in a fix script is reported",
+                rc == 1 and "cannot load fix script" in out,
+            )
+        script.write_text(good)
+
+        # The disk fills up on the second file.
+        real = P.write_atomic
+
+        def full(dst: Path, payload: bytes) -> None:
+            if dst.name == "B.DAT":
+                raise OSError("No space left on device")
+            real(dst, payload)
+
+        P.write_atomic = full
+        try:
+            rc, out = _quiet([str(install)], root)
+        finally:
+            P.write_atomic = real
+        ok(
+            "a failed write names --unapply and leaves no staged file",
+            rc == 1
+            and "run --unapply" in out
+            and not list(install.rglob(f"*{P.STAGED_SUFFIX}")),
+        )
+        rc, _ = _quiet([str(install), "--unapply"], root)
+        ok("which restores the originals", rc == 0 and _tree(install) == pristine)
+
+
+def _selftest_releases(ok) -> None:
+    """Two releases of one patch on one install (issues #161, #172)."""
+    with tempfile.TemporaryDirectory(prefix="darkfix-releases-") as td:
+        tmp = Path(td)
+        old, install, pristine = _two_file_patch(tmp, "release")
+        first, second = "fix.selftest.release.0", "fix.selftest.release.1"
+        (tmp / "ref.toml").write_text(
+            "[files]\n"
+            + "".join(f'"{r}" = "{P.sha256_bytes(d)}"\n' for r, d in pristine.items())
+        )
+
+        def add_reference(root: Path) -> None:
+            manifest = root / "manifest.toml"
+            text = manifest.read_text()
+            manifest.write_text(
+                text.replace(
+                    "[target]\n", '[target]\nreference_manifest = "ref.toml"\n'
+                )
+            )
+
+        # The new release: other bytes for A.DAT, its name spelled in
+        # another case, and no fix for B.DAT.
+        (tmp / "two").mkdir()
+        one = P.Edit(offset=4, expect=pristine["A.DAT"][4:6], replace=b"\x77\x88")
+        new = _make_multi_patch(
+            tmp / "two",
+            "release",
+            [("a.dat", P.sha256_bytes(pristine["A.DAT"]), [one])],
+        )
+        (new / "VERSION").write_text("0.0.2\n")
+        (tmp / "two" / "ref.toml").write_text((tmp / "ref.toml").read_text())
+        for root in (old, new):
+            add_reference(root)
+
+        rc, out = _quiet([str(install), "--status"], old)
+        ok("status of a clean install marks nothing", ", applied" not in out)
+        rc, out = _quiet([str(install) + "-typo", "--status"], old)
+        ok("status of a missing folder refuses", rc == 1 and "not a directory" in out)
+
+        rc, _ = _quiet([str(install), "--check-all"], old)
+        ok("--check-all passes on the originals", rc == 0)
+        rc, out = _quiet([str(install), "--status"], old)
+        ok(
+            "status marks what is applied and names the release",
+            f"[enabled, applied ] {first}" in out and "(release 0.0.1)" in out,
+        )
+        rc, _ = _quiet([str(install), "--check-all"], old)
+        ok("--check-all passes on a patched install", rc == 0)
+
+        rc, out = _quiet([str(install), "--verify"], new)
+        ok(
+            "another release verifies by hash",
+            rc == 0 and "checking by hash only" in out,
+        )
+        patched = (install / "A.DAT").read_bytes()
+        (install / "A.DAT").write_bytes(pristine["A.DAT"])
+        rc, _ = _quiet([str(install), "--verify"], new)
+        ok("and still catches a changed file", rc == 1)
+        (install / "A.DAT").write_bytes(patched)
+
+        staged = P.staged_path(install / "A.DAT")
+        staged.write_bytes(b"half")
+        rc, out = _quiet([str(install), "--reapply", "--check-all"], new)
+        ok(
+            "--reapply --check-all replaces a patched install, whatever the"
+            " case of the name",
+            rc == 0
+            and (install / "A.DAT").read_bytes()
+            == P.apply_edits(pristine["A.DAT"], [one]),
+        )
+        ok("a fix the new release dropped is named", f"removed {second}" in out)
+        ok("a leftover staged file is gone", not staged.exists())
+        rc, _ = _quiet([str(install), "--unapply"], new)
+        ok("and it reverts", rc == 0 and _tree(install) == pristine)
+
+        # Two spellings of one file in one release are one file.
+        want = P.sha256_bytes(pristine["A.DAT"])
+        other = P.Edit(offset=8, expect=pristine["A.DAT"][8:9], replace=b"\x01")
+        both = _make_multi_patch(
+            tmp, "spelling", [("A.DAT", want, [one]), ("a.dat", want, [other])]
+        )
+        rc, _ = _quiet([str(install)], both)
+        ok(
+            "two spellings of one file compose",
+            rc == 0
+            and (install / "A.DAT").read_bytes()
+            == P.apply_edits(pristine["A.DAT"], [one, other]),
+        )
+        rc, _ = _quiet([str(install), "--verify"], both)
+        ok("and verify", rc == 0)
+
+
 def _segmented_gff(chunks: list[tuple[int, bytes]]) -> bytes:
     """A GFF whose GPL chunks are listed in a GFFI table, one run each."""
     body, records = bytearray(), []
@@ -1217,6 +1503,8 @@ def _selftest_repair_failures(ok) -> None:
         ("relocate index past the end", {"replace": "99999999", "relocate": [3]}),
         ("shorter replace", {"replace": "9999"}),
         ("detour over fewer than 3 bytes", {"expect": "10", "replace": "9999"}),
+        ("relocate given as text", {"replace": "9" * 32, "relocate": "14"}),
+        ("relocate holding a bool", {"replace": "9" * 32, "relocate": [True]}),
     ]:
         try:
             P.GplRepair.from_dict({**base, **bad})
@@ -1249,12 +1537,6 @@ def _selftest_repair_failures(ok) -> None:
             "a failed repair leaves nothing in the game folder",
             rc == 1 and _tree(install) == clean,
         )
-        source, dest = install / "T.GFF", install / "OUT.GFF"
-        try:
-            P.apply_gpl_repairs(source, dest, [one])
-            ok("standalone repair refuses", False)
-        except P.PatchError:
-            ok("standalone repair leaves nothing either", _tree(install) == clean)
 
         both = _make_multi_patch(
             tmp, "clash", [("T.GFF", want, [], [one]), ("T.GFF", want, [], [two])]
@@ -1632,6 +1914,9 @@ def selftest() -> int:
     _selftest_reapply(ok)
     _selftest_declarations(ok)
     _selftest_filename_case(ok)
+    _selftest_containment(ok)
+    _selftest_damage(ok)
+    _selftest_releases(ok)
     _selftest_gff_chunks(ok)
     _selftest_repair_failures(ok)
 
@@ -1730,13 +2015,14 @@ def selftest() -> int:
         ok("detour: chunk past 15-bit JUMP range refused", False)
     except P.PatchError:
         ok("detour: chunk past 15-bit JUMP range refused", True)
+    out = P.compute_patched_chunk(big, [P.GplRepair("GPL", 1, 0, b"\0", b"\1")])
+    ok("a full-size chunk takes an in-place repair", out == b"\1" + big[1:])
 
     with tempfile.TemporaryDirectory(prefix="darkfix-detour-") as td2:
         tmp2 = Path(td2)
         chunk1 = bytes(((i * 11 + 3) & 0xFF) for i in range(64))
         chunk2 = bytes(((i * 5 + 9) & 0xFF) for i in range(32))
-        gff_file = tmp2 / "SELFTEST.GFF"
-        gff_file.write_bytes(_minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)]))
+        gff = _minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)])
         want1 = P.compute_patched_chunk(
             chunk1,
             [
@@ -1780,13 +2066,9 @@ def selftest() -> int:
             + b"\x00"
             + body2
         )
-        out = P.apply_gpl_repairs(
-            gff_file,
-            tmp2 / "SELFTEST-patched.GFF",
-            repairs2,
-        )
-        got1 = P.read_gff_chunk(out.read_bytes(), "GPL", 1, name="T")
-        got2 = P.read_gff_chunk(out.read_bytes(), "GPL", 2, name="T")
+        out = P.repair_gff_bytes(gff, repairs2, name="T")
+        got1 = P.read_gff_chunk(out, "GPL", 1, name="T")
+        got2 = P.read_gff_chunk(out, "GPL", 2, name="T")
         ok("detour end-to-end: untouched chunk byte-identical", got1 == chunk1)
         ok("detour end-to-end: patched chunk matches compute", got2 == want2)
         ok(
@@ -1795,11 +2077,8 @@ def selftest() -> int:
         )
         # Two chunks repaired in one call exercises the
         # sequential replacements.
-        gff2_file = tmp2 / "SELFTEST2.GFF"
-        gff2_file.write_bytes(_minimal_gff([("GPL", 1, chunk1), ("GPL", 2, chunk2)]))
-        out2 = P.apply_gpl_repairs(
-            gff2_file,
-            tmp2 / "SELFTEST2-patched.GFF",
+        out2 = P.repair_gff_bytes(
+            gff,
             [
                 P.GplRepair(
                     kind="GPL",
@@ -1810,11 +2089,12 @@ def selftest() -> int:
                 ),
                 *repairs2,
             ],
+            name="T",
         )
         ok(
             "detour end-to-end: two chunks patched in one call",
-            P.read_gff_chunk(out2.read_bytes(), "GPL", 1, name="T") == want1
-            and P.read_gff_chunk(out2.read_bytes(), "GPL", 2, name="T") == want2,
+            P.read_gff_chunk(out2, "GPL", 1, name="T") == want1
+            and P.read_gff_chunk(out2, "GPL", 2, name="T") == want2,
         )
 
         # The mixed path: an absolute-offset EDITS fix and a
@@ -1896,6 +2176,14 @@ def selftest() -> int:
             "detour mixed path: file byte-identical after unapply",
             (inst_m / "MIXED.GFF").read_bytes() == gff3,
         )
+
+    # The release gate, on this patch's own fixes: a broken one fails
+    # here and in CI, not first when its zip is built.
+    try:
+        shipped = check_package(DEFAULT_PATCH_ROOT)
+        ok(f"all {len(shipped)} shipped fixes load, disabled ones too", True)
+    except P.PatchError as e:
+        ok(f"all shipped fixes load ({e})", False)
 
     own = P.load_manifest(DEFAULT_PATCH_ROOT / "manifest.toml")
     game = own["meta"]["game"]
@@ -1991,15 +2279,15 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
     )
     g.add_argument("--status", action="store_true", help="show patch and install state")
     g.add_argument(
+        "--selftest",
+        action="store_true",
+        help="run the self-test cycle in temp dirs; installs nothing",
+    )
+    ap.add_argument(
         "--check-all",
         action="store_true",
         help="also verify the whole install against the canonical hash"
         " manifest (authoring-time; needs the repo checkout)",
-    )
-    g.add_argument(
-        "--selftest",
-        action="store_true",
-        help="run the self-test cycle in temp dirs; installs nothing",
     )
     ap.add_argument(
         "--enable",
@@ -2032,10 +2320,12 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
             return selftest()
         if not args.install:
             ap.error("an install directory is required")
-        if (args.enable or args.disable or args.dry_run) and (
+        if (args.enable or args.disable or args.dry_run or args.check_all) and (
             args.unapply or args.verify or args.status
         ):
-            ap.error("--enable, --disable and --dry-run only go with applying")
+            ap.error(
+                "--enable, --disable, --dry-run and --check-all only go with applying"
+            )
         install = Path(args.install).resolve()
         if args.unapply:
             return cmd_unapply(layout, install)
@@ -2052,7 +2342,7 @@ def run(argv: list[str] | None, patch_root: Path = DEFAULT_PATCH_ROOT) -> int:
             dry_run=args.dry_run,
             reapply=args.reapply,
         )
-    except P.PatchError as e:
+    except (P.PatchError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 

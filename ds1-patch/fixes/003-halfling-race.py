@@ -9,8 +9,6 @@ GplRepairs.cs (MIT), byte-encodings gate-verified 2026-11-13
 docs/reference/gplx-field-map.md.
 """
 
-from darkfix.patcher import apply_gpl_repairs
-
 ID = "fix.ds1.halfling-race"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "405fdadcf703b9ac15d05735e0a74cb41419e9178c6aced9f02538314dd6eb04"
@@ -34,7 +32,3 @@ REPAIRS = [
         "replace": "17b18025024714",
     },
 ]
-
-
-def apply(source_path, dest_path):
-    apply_gpl_repairs(source_path, dest_path, REPAIRS)

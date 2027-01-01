@@ -5,8 +5,6 @@ dead-end. See 002-script-repairs.md for the analysis. The final-battle
 stage-gate edit it used to carry is fix.ds1.stage-gate (013).
 """
 
-from darkfix.patcher import apply_gpl_repairs
-
 ID = "fix.ds1.script-repairs"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "405fdadcf703b9ac15d05735e0a74cb41419e9178c6aced9f02538314dd6eb04"
@@ -39,7 +37,3 @@ REPAIRS = [
     # other branch of the conversation uses (the Jasmine spellbook
     # topic becomes discussable again).
 ]
-
-
-def apply(source_path, dest_path):
-    apply_gpl_repairs(source_path, dest_path, REPAIRS)

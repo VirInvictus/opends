@@ -63,7 +63,8 @@ A repair never overwrites an existing pre-repair backup: if
 `__verify-install-backup/<path>` already exists (a previous
 repair), the run refuses with an error instead of destroying the
 only copy of the original bytes. `--rollback` first, or move the
-backup aside deliberately.
+backup aside deliberately. The backup folder may not be or contain a link:
+repair and rollback refuse one, so nothing is read or written elsewhere.
 
 Files and folders that were missing are noted in
 `__verify-install-backup/.created-by-repair.json`, so that a rollback
@@ -102,7 +103,8 @@ python3 verify-install.py --game ds1 --summary
 
 `--summary` prints a short plain-English status instead of the
 full table: for the common "is my install OK?" check, including
-a next-step pointer when it is not.
+a next-step pointer when it is not. With `--repair` or `--rollback` it
+describes the install afterwards.
 
 ### Capture (regenerate the canonical manifest)
 
@@ -117,7 +119,7 @@ python3 verify-install.py --game ds1 --capture \
 ```
 
 `--source` and `--engine-version` set the labels in the file (defaults:
-`GOG` and `1.10`). To check an install against a manifest of your own,
+`GOG` and `1.10`). `--ignore` ignores case. To check an install against a manifest of your own,
 pass it with `--manifest <file>`.
 
 The `[runtime_state]` block in the emitted file is a stub.
@@ -131,7 +133,7 @@ client state, DOSBox tuning).
 |------|----------------------------------------------------------|
 | 0    | Install matches the manifest (after `--repair`, if given), or `--rollback` succeeded. |
 | 1    | Mismatched or missing files remain, including after `--repair --dry-run`; or a repair or rollback did not finish, or kept a changed file. |
-| 2    | Configuration error (manifest not found, path bad, two files differing only by case, a manifest path that leads out of the install), or a backup is in the way. |
+| 2    | Configuration error (manifest not found, path bad, file unreadable, two files differing only by case, a manifest path that leads out of the install), or a backup is in the way. |
 
 Filenames match in any case, so `gpldata.gff` satisfies a
 `GPLDATA.GFF` entry and is repaired in place under its own name.
@@ -144,7 +146,7 @@ See `docs/source-hashes/<game>-gog-1.10.toml`. Three sections:
 - `[meta]`: game, source, engine version, schema version.
 - `[files]`: relative-path → SHA256 mapping. Verifier requires
   exact match unless overridden by `[runtime_state]`.
-- `[runtime_state].patterns`: glob patterns (fnmatchcase) for
+- `[runtime_state].patterns`: glob patterns, matched ignoring case, for
   files the verifier expects in a deployed install but whose
   contents are user-mutable. **A `[runtime_state]` pattern
   overrides a matching `[files]` entry**: an entry present in

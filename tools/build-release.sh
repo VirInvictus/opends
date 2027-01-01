@@ -164,13 +164,6 @@ esac
 
 patch_dir="$root/$game-patch"
 [ -d "$patch_dir" ] || { echo "build-release.sh: no $game-patch/ directory" >&2; exit 2; }
-# Friendly refusal while a patch has no applier (ds2 today): the
-# alternative is a raw cp error after usage promised the game.
-[ -f "$patch_dir/scripts/apply.py" ] || {
-    echo "build-release.sh: $patch_dir has no applier yet (scripts/apply.py);" \
-         "the release pipeline ships with that game's first fix" >&2
-    exit 2
-}
 
 want="$(head -n 1 "$patch_dir/VERSION" | tr -d '[:space:]')"
 [ -n "$want" ] || { echo "build-release.sh: $patch_dir/VERSION is empty" >&2; exit 2; }
@@ -231,21 +224,28 @@ out="${out:-$root/scratch/releases}"
 mkdir -p "$out"
 zip_path="$out/darkfix-$game-v$version.zip"
 python3 - "$stage" "$zip_path" <<'PY'
+import os
 import sys
 import zipfile
 from pathlib import Path
 
 stage, out = Path(sys.argv[1]), Path(sys.argv[2])
 files = sorted(p for p in stage.rglob("*") if p.is_file())
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for p in files:
-        arc = p.relative_to(stage).as_posix()
-        info = zipfile.ZipInfo(arc, date_time=(1980, 1, 1, 0, 0, 0))
-        info.create_system = 3  # Unix, so the exec bit below survives
-        mode = 0o100755 if arc == "apply.py" else 0o100644
-        info.external_attr = mode << 16
-        info.compress_type = zipfile.ZIP_DEFLATED
-        zf.writestr(info, p.read_bytes())
+# A build that is cut off must not leave half a zip under the real name.
+tmp = out.with_name(out.name + ".tmp")
+try:
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for p in files:
+            arc = p.relative_to(stage).as_posix()
+            info = zipfile.ZipInfo(arc, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3  # Unix, so the exec bit below survives
+            mode = 0o100755 if arc == "apply.py" else 0o100644
+            info.external_attr = mode << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, p.read_bytes())
+    os.replace(tmp, out)
+finally:
+    tmp.unlink(missing_ok=True)
 PY
 
 echo

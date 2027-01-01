@@ -13,8 +13,6 @@ Source: CalvinRodo/yuan-ti GplRepairs.cs (MIT);
 docs/reports/gate-review-yuan-ti-2026-11-13.md.
 """
 
-from darkfix.patcher import apply_gpl_repairs
-
 ID = "fix.ds1.messenger-trigger"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "405fdadcf703b9ac15d05735e0a74cb41419e9178c6aced9f02538314dd6eb04"
@@ -60,7 +58,3 @@ REPAIRS = [
         "relocate": [13],
     },
 ]
-
-
-def apply(source_path, dest_path):
-    apply_gpl_repairs(source_path, dest_path, REPAIRS)

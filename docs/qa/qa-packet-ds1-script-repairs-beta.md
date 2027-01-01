@@ -1,4 +1,4 @@
-# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.10)
+# QA packet: darkfix-ds1 beta script repairs (v0.2.0-beta.1 through beta.11)
 
 How to test the beta fixes and report what you see. Every check
 below is a local scene: a save anywhere near the site, one or two
@@ -27,7 +27,7 @@ helps.
 3. **Sound on.** The game's MEL DSP detect fails without sound and
    some scenes misbehave.
 4. **Get the beta zip** from the
-   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.10)
+   [release page](https://github.com/VirInvictus/opends/releases/tag/darkfix-ds1-v0.2.0-beta.11)
    or newer (the zip is the release). Older betas do not work for this:
    beta.2 to beta.9 stop with "gff-cat not found" unless you have built
    our tools, and tracking had wrong bytes up to beta.4. All you need is

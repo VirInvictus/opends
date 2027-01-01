@@ -19,7 +19,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path, PureWindowsPath
-from typing import Iterable
+from typing import Callable, Iterable
 
 HERE = Path(__file__).resolve().parent
 VERSION = (HERE / "VERSION").read_text().strip()
@@ -70,14 +70,17 @@ def resolve_install_path(install: Path, rel: str) -> Path:
     patcher.py): each component must match one directory entry ignoring
     case, two that differ only by case raise ValueError, and no match
     returns the canonical path. A path that leaves the install, by `..`,
-    as an absolute path or through a link, raises ValueError.
+    as an absolute path or through a link, or that names no file below
+    it, raises ValueError.
     """
     # Windows rules refuse the most: drives and both kinds of slash.
     shape = PureWindowsPath(rel)
     if shape.drive or shape.root or ".." in shape.parts:
         raise ValueError(f"path {rel!r} does not stay inside {install}")
+    if not shape.parts or "\\" in rel:
+        raise ValueError(f"path {rel!r} is not a file name with forward slashes")
     current = install
-    for part in Path(rel).parts:
+    for part in shape.parts:
         try:
             hits = sorted(
                 e.name
@@ -97,20 +100,48 @@ def resolve_install_path(install: Path, rel: str) -> Path:
     return current
 
 
-def copy_atomic(src: Path, dst: Path) -> None:
-    """Copy src over dst so dst is always the old file or the new one."""
+def refuse_links(backup_root: Path, path: Path) -> None:
+    """Backups are plain files and folders: through a link below
+    `backup_root`, or at it, they would be read or written elsewhere."""
+    for p in (path, *path.parents):
+        if p.is_symlink():
+            raise ValueError(f"{p} is a link; backups must be plain files and folders")
+        if p == backup_root:
+            return
+
+
+def _replace_atomic(dst: Path, fill: Callable[[Path], object]) -> None:
+    """Let fill() write a file beside dst, then rename it over dst, so
+    dst is always the old file or the new one."""
     dst = dst.resolve()  # an inner link stays a link
     tmp = dst.with_name(dst.name + TMP_SUFFIX)
+    # A link left under this name would send the bytes elsewhere.
+    tmp.unlink(missing_ok=True)
     try:
-        shutil.copy2(src, tmp)
+        fill(tmp)
         os.replace(tmp, dst)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
 
+def copy_atomic(src: Path, dst: Path) -> None:
+    _replace_atomic(dst, lambda tmp: shutil.copy2(src, tmp))
+
+
+def write_atomic(dst: Path, text: str) -> None:
+    _replace_atomic(dst, lambda tmp: tmp.write_text(text, encoding="utf-8"))
+
+
 def matches_any(rel: str, patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatchcase(rel, pat) for pat in patterns)
+    """Ignoring case, as DOS does and as the [files] entries do."""
+    name = rel.casefold()
+    return any(fnmatch.fnmatchcase(name, pat.casefold()) for pat in patterns)
+
+
+def toml_string(text: str) -> str:
+    """A TOML basic string. JSON's escapes are the same, but for DEL."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
@@ -121,42 +152,56 @@ def cmd_capture(args: argparse.Namespace) -> int:
 
     ignore_patterns: list[str] = args.ignore or []
     entries: list[tuple[str, str]] = []
-    for p in walk_files(install):
-        rel = relpath(p, install)
-        if matches_any(rel, ignore_patterns):
-            continue
-        entries.append((rel, sha256_file(p)))
-
-    out = sys.stdout if args.output in (None, "-") else open(args.output, "w")
     try:
-        out.write(
-            "# Canonical source-hash manifest. Schema version 1.\n"
-            f"# Captured by tools/verify-install v{VERSION} (capture mode).\n"
-            f"# Source path: {install}\n"
-            "# Hand-edit only the [runtime_state] block; the [files] block is\n"
-            "# regenerated each capture and should not be hand-edited.\n\n"
-        )
-        out.write("[meta]\n")
-        out.write(f'game = "{args.game}"\n')
-        out.write(f'source = "{args.source}"\n')
-        out.write(f'engine_version = "{args.engine_version}"\n')
-        out.write("schema_version = 1\n")
-        if args.captured_from:
-            out.write(f'captured_from = "{args.captured_from}"\n')
-        out.write("\n[files]\n")
-        for rel, h in entries:
-            out.write(f'"{rel}" = "{h}"\n')
-        out.write(
-            "\n[runtime_state]\n"
-            "# Paths the verifier expects may exist in a deployed install\n"
-            "# but whose contents are user-mutable (saves, configs, GOG client\n"
-            "# state, DOSBox tuning, etc.). Glob patterns (fnmatchcase).\n"
-            "patterns = [\n"
-            "]\n"
-        )
-    finally:
-        if out is not sys.stdout:
-            out.close()
+        for p in walk_files(install):
+            rel = relpath(p, install)
+            if matches_any(rel, ignore_patterns):
+                continue
+            entries.append((rel, sha256_file(p)))
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+    lines = [
+        "# Canonical source-hash manifest. Schema version 1.",
+        f"# Captured by tools/verify-install v{VERSION} (capture mode).",
+        f"# Source path: {install}",
+        "# Hand-edit only the [runtime_state] block; the [files] block is",
+        "# regenerated each capture and should not be hand-edited.",
+        "",
+        "[meta]",
+        f"game = {toml_string(args.game)}",
+        f"source = {toml_string(args.source)}",
+        f"engine_version = {toml_string(args.engine_version)}",
+        "schema_version = 1",
+    ]
+    if args.captured_from:
+        lines.append(f"captured_from = {toml_string(args.captured_from)}")
+    lines += ["", "[files]"]
+    lines += [f'{toml_string(rel)} = "{h}"' for rel, h in entries]
+    lines += [
+        "",
+        "[runtime_state]",
+        "# Paths the verifier expects may exist in a deployed install",
+        "# but whose contents are user-mutable (saves, configs, GOG client",
+        "# state, DOSBox tuning, etc.). Glob patterns, matched ignoring case.",
+        "patterns = [",
+        "]",
+        "",
+    ]
+    text = "\n".join(lines)
+    if args.output in (None, "-"):
+        sys.stdout.write(text)
+        return 0
+    output = Path(args.output)
+    try:
+        if output.exists() and not output.is_file():
+            output.write_text(text, encoding="utf-8")  # /dev/stdout and the like
+        else:
+            write_atomic(output, text)
+    except (OSError, UnicodeEncodeError) as e:
+        print(f"error: cannot write {output}: {e}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -284,7 +329,7 @@ def _extract_from_installer(installer: Path) -> Path:
     # `innoextract -e <installer> -d <dir>` extracts the app/
     # tree under <dir>/app. Quiet output unless something fails.
     result = subprocess.run(
-        ["innoextract", "-e", "-d", str(tmp), str(installer)],
+        ["innoextract", "-e", "-d", str(tmp), "--", str(installer)],
         capture_output=True,
         text=True,
     )
@@ -304,13 +349,18 @@ def _extract_from_installer(installer: Path) -> Path:
 def read_created(backup_root: Path) -> dict:
     """What repairs added: `files` (path -> digest) and `folders`."""
     path = backup_root / CREATED_NAME
+    refuse_links(backup_root, path)
     if not path.is_file():
         return {"files": {}, "folders": []}
     try:
-        record = json.loads(path.read_text())
-        return {"files": dict(record["files"]), "folders": list(record["folders"])}
+        record = json.loads(path.read_text(encoding="utf-8"))
+        created = {"files": dict(record["files"]), "folders": list(record["folders"])}
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{path} is damaged: {e}") from e
+    names = [*created["files"], *created["files"].values(), *created["folders"]]
+    if not all(isinstance(name, str) for name in names):
+        raise ValueError(f"{path} is damaged: it holds something else than names")
+    return created
 
 
 def record_created(install: Path, backup_root: Path, dst: Path, digest: str) -> None:
@@ -324,10 +374,7 @@ def record_created(install: Path, backup_root: Path, dst: Path, digest: str) -> 
         if relpath(folder, install) not in record["folders"]:
             record["folders"].append(relpath(folder, install))
     backup_root.mkdir(exist_ok=True)
-    path = backup_root / CREATED_NAME
-    tmp = path.with_name(path.name + TMP_SUFFIX)
-    tmp.write_text(json.dumps(record, indent=2) + "\n")
-    os.replace(tmp, path)
+    write_atomic(backup_root / CREATED_NAME, json.dumps(record, indent=2) + "\n")
 
 
 def _repair_file(
@@ -349,12 +396,18 @@ def _repair_file(
     if sha256_file(src_file) != want:
         return "rejected"
     dst = resolve_install_path(install, rel)
+    backup_dst = backup_root / rel
+    refuse_links(backup_root, backup_dst)
+    if dst.is_symlink() and not dst.exists():
+        raise ValueError(
+            f"{dst} is a link to {os.readlink(dst)}, which does not exist;"
+            " remove the link and repair again"
+        )
     if not dst.exists():
         record_created(install, backup_root, dst, want)
         dst.parent.mkdir(parents=True, exist_ok=True)
         copy_atomic(src_file, dst)
         return "restored"
-    backup_dst = backup_root / rel
     if backup_dst.exists():
         raise FileExistsError(
             f"refusing to repair {rel}: {backup_dst} already holds a"
@@ -400,7 +453,7 @@ def cmd_repair(args: argparse.Namespace, install: Path, report: dict) -> int:
 
     backup_root = install / BACKUP_DIR
     try:
-        resolve_install_path(install, BACKUP_DIR)
+        refuse_links(backup_root, backup_root)
         extracted_root = _extract_from_installer(installer)
     except (RuntimeError, ValueError) as e:
         print(f"verify-install: {e}", file=sys.stderr)
@@ -459,7 +512,9 @@ def cmd_rollback(args: argparse.Namespace, install: Path) -> int:
         return 0
     try:
         # Everything is looked up before the first write.
-        resolve_install_path(install, BACKUP_DIR)
+        refuse_links(backup_root, backup_root)
+        for p in backup_root.rglob("*"):
+            refuse_links(backup_root, p)
         backups = {
             relpath(p, backup_root): p
             for p in walk_files(backup_root)
@@ -595,13 +650,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     try:
         meta, report = _verify_install(install, manifest_path)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     report["meta"] = meta
 
     acts = args.rollback or args.repair is not None
-    if args.json:
+    last = args.json or (args.summary and acts and not args.dry_run)
+    if last:
         pass  # printed last, so that it describes what an action left
     elif args.summary:
         _print_summary(meta, report)
@@ -618,7 +674,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if acts and not args.dry_run:
         try:
             _, report = _verify_install(install, manifest_path)
-        except ValueError as e:
+        except (OSError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         if args.repair is not None and rc == 0:
@@ -648,6 +704,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             "ok": report["ok"],
         }
         print(json.dumps(report_json, indent=2))
+    elif last:
+        _print_summary(meta, report)
 
     # The bytes a rollback restores are the pre-repair ones, so they are
     # not expected to match the manifest: success is the rollback's.
@@ -1016,12 +1074,156 @@ def _selftest_containment(tmp: Path, ok) -> None:
         rc, text = _run_quiet(*repair)
         ok("a link that leads out is refused", rc == 2 and "is a link" in text)
         manifest.write_text(rows)
+        (install / "LINK").unlink()
+
+        # Links further down in the backup folder (#162).
+        (install / "SUB" / "C.DAT").write_bytes(b"damaged")
+        backup = install / BACKUP_DIR
+        clean = _tree(outside)
+        backup.mkdir()
+        (backup / "SUB").symlink_to(outside, target_is_directory=True)
+        rc, text = _run_quiet(*repair)
+        ok(
+            "repair does not back up through a linked folder",
+            rc == 1 and "is a link" in text and _tree(outside) == clean,
+        )
+        shutil.rmtree(backup)
+        (install / "A.DAT").write_bytes(b"damaged")
+        for name, to in (("SUB", outside), ("A.DAT", outside / "X.DAT")):
+            backup.mkdir()
+            (backup / "B.DAT").write_bytes(b"older")
+            (backup / name).symlink_to(to)
+            rc, text = _run_quiet(*base, "--rollback")
+            ok(
+                f"rollback refuses a linked {name} before any write",
+                rc == 2
+                and "is a link" in text
+                and (install / "A.DAT").read_bytes() == b"damaged"
+                and (install / "B.DAT").read_bytes() == good["B.DAT"],
+            )
+            shutil.rmtree(backup)
+
+        # A broken link among the game files must not redirect a repair.
+        (install / "A.DAT").unlink()
+        (install / "A.DAT").symlink_to("NEW.DAT")
+        rc, text = _run_quiet(*repair)
+        ok(
+            "repair does not write through a broken link",
+            rc == 1 and "NEW.DAT" in text and not (install / "NEW.DAT").exists(),
+        )
+        (install / "A.DAT").unlink()
+        (install / "A.DAT").write_bytes(b"damaged")
+        shutil.rmtree(backup, ignore_errors=True)
         (install / BACKUP_DIR).symlink_to(outside, target_is_directory=True)
         rc, _ = _run_quiet(*repair)
         ok(
             "so is a backup folder that is such a link",
             rc == 1 and [p.name for p in outside.iterdir()] == ["X.DAT"],
         )
+
+
+def _selftest_paths(tmp: Path, ok) -> None:
+    """What counts as a path, a record and a pattern (#162)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest)]
+    for rel in ("", ".", "SUB\\C.DAT"):
+        try:
+            resolve_install_path(install, rel)
+            ok(f"path {rel!r} is refused", False)
+        except ValueError:
+            ok(f"path {rel!r} is refused", True)
+
+    backup = install / BACKUP_DIR
+    backup.mkdir()
+    for label, text in (
+        ("a folder that is a number", '{"files": {}, "folders": [5]}'),
+        ("the install as a folder", '{"files": {}, "folders": ["."]}'),
+    ):
+        (backup / CREATED_NAME).write_text(text)
+        rc, out = _run_quiet(*base, "--rollback")
+        ok(f"a record with {label} is refused", rc == 2 and "nothing was" in out)
+    shutil.rmtree(backup)
+
+    rows = manifest.read_text()
+    patterns = '["CHARSAVE.GFF", "DOSBOX/*"]'
+    manifest.write_text(f"{rows}\n[runtime_state]\npatterns = {patterns}\n")
+    (install / "dosbox").mkdir()
+    (install / "charsave.gff").write_bytes(b"save")
+    (install / "dosbox" / "dosbox.exe").write_bytes(b"exe")
+    rc, out = _run_quiet(*base)
+    ok(
+        "lowercase runtime files are skipped, not extras",
+        rc == 0 and "extras: 0  skipped: 2" in out,
+    )
+    manifest.write_text(rows)
+
+    global sha256_file
+    real = sha256_file
+
+    def unreadable(path: Path) -> str:
+        raise PermissionError(f"cannot read {path.name}")
+
+    sha256_file = unreadable
+    try:
+        codes = [_run_quiet(*base), _run_quiet(*base, "--capture")]
+    finally:
+        sha256_file = real
+    ok(
+        "an unreadable file is an error message",
+        all(rc == 2 and "error: cannot read" in out for rc, out in codes),
+    )
+
+    label = 'a "quoted" back\\slash'
+    if os.name != "nt":
+        (install / 'Q"\\.DAT').write_bytes(b"odd")
+    output = tmp / "captured.toml"
+    argv = ("--capture", "--captured-from", label, "-o", str(output))
+    rc, _ = _run_quiet(*base, *argv)
+    captured = tomllib.loads(output.read_text(encoding="utf-8"))
+    ok(
+        "capture writes valid TOML for any name",
+        rc == 0
+        and captured["meta"]["captured_from"] == label
+        and set(captured["files"]) == set(_tree_files(install)),
+    )
+    rc, _ = _run_quiet(*base, "--capture", "-o", str(tmp / "none" / "x.toml"))
+    ok("capture into a missing folder is an error message", rc == 2)
+
+    seen: list[list[str]] = []
+    real_run, real_which = subprocess.run, shutil.which
+
+    def record(argv: list[str], **_kw: object) -> subprocess.CompletedProcess:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    subprocess.run, shutil.which = record, lambda _name: "innoextract"
+    try:
+        shutil.rmtree(_extract_from_installer(Path("-setup.exe")))
+    finally:
+        subprocess.run, shutil.which = real_run, real_which
+    ok("an installer name can start with a dash", seen[0][-2:] == ["--", "-setup.exe"])
+
+
+def _tree_files(root: Path) -> list[str]:
+    return [relpath(p, root) for p in walk_files(root)]
+
+
+def _selftest_summary(tmp: Path, ok) -> None:
+    """--summary describes what an action left, like --json (#172)."""
+    install, manifest, good = _selftest_fixture(tmp)
+    base = ["--path", str(install), "--manifest", str(manifest), "--summary"]
+    with _fake_installer(tmp, good) as installer:
+        repair = [*base, "--repair", str(installer)]
+        (install / "A.DAT").write_bytes(b"damaged")
+        rc, out = _run_quiet(*repair, "--dry-run")
+        ok("a previewed repair shows today's state", "1 mismatched file" in out)
+        rc, out = _run_quiet(*repair)
+        ok(
+            "a repair shows the repaired state only",
+            rc == 0 and "mismatched file" not in out and "matches the canonical" in out,
+        )
+        rc, out = _run_quiet(*base, "--rollback")
+        ok("a rollback shows the restored state", rc == 0 and "1 mismatched" in out)
 
 
 def _selftest_filename_case(tmp: Path, ok) -> None:
@@ -1137,6 +1339,8 @@ def selftest() -> int:
         _selftest_undo,
         _selftest_json,
         _selftest_containment,
+        _selftest_paths,
+        _selftest_summary,
         _selftest_filename_case,
         _selftest_default_paths,
     ):

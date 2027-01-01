@@ -4,8 +4,7 @@ Stdlib-only. Python 3.11+ (tomllib). This is the library half of
 the applier; apply.py is the CLI half. ``read_declarations`` and the
 two ``check_*_overlaps`` functions are the only reading of a fix
 script's EDITS and REPAIRS (docs/reference/fix-format.md): the
-applier and the release gate both go through them. ``apply_bytes``,
-``apply_gff_chunk`` and ``apply_gpl_repairs`` are standalone helpers.
+applier and the release gate both go through them.
 
 Refusals are exceptions; the CLI turns them into exit code 1.
 Everything is all-or-nothing per fix: fingerprints are checked on
@@ -22,7 +21,7 @@ import shutil
 import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import tomllib
 
@@ -80,9 +79,12 @@ def resolve_install_path(install: Path, rel: str) -> Path:
     one of them. With no match, the canonical path is returned so the
     caller's own missing-file error names it. (Approach after WeiDU's
     case_ins_linux; our own implementation.)
+
+    A path that leaves the install, by `..`, as an absolute path or
+    through a link, is refused. verify-install has the same rule.
     """
     current = Path(install)
-    for part in Path(rel).parts:
+    for part in install_parts(rel):
         try:
             hits = sorted(
                 e.name
@@ -97,7 +99,30 @@ def resolve_install_path(install: Path, rel: str) -> Path:
                 " case; keep the one the game uses and move the other away"
             )
         current = current / (hits[0] if hits else part)
-    return current
+    return _inside(install, current)
+
+
+def install_parts(rel: str) -> tuple[str, ...]:
+    """Split a manifest or journal path, refusing one that names no file
+    below the install."""
+    # Windows rules refuse the most: drives and both kinds of slash.
+    shape = PureWindowsPath(rel)
+    if shape.drive or shape.root or ".." in shape.parts:
+        raise PatchError(f"path {rel!r} does not stay inside the install")
+    if not shape.parts or "\\" in rel:
+        raise PatchError(f"path {rel!r} is not a file name with forward slashes")
+    return shape.parts
+
+
+def path_key(rel: str) -> str:
+    """One key per game file: DOS sees `a.dat` and `A.DAT` as one."""
+    return "/".join(install_parts(rel)).casefold()
+
+
+def _inside(install: Path, path: Path) -> Path:
+    if not path.resolve().is_relative_to(Path(install).resolve()):
+        raise PatchError(f"{path} is a link that leads out of {install}")
+    return path
 
 
 def utc_now_iso() -> str:
@@ -248,24 +273,6 @@ def apply_edits(data: bytes, edits: list[Edit], *, what: str = "fix") -> bytes:
     return bytes(out)
 
 
-def apply_bytes(source_path: Path, dest_path: Path, edits) -> Path:
-    """Read source_path, apply byte edits, write dest_path.
-
-    Per-fix authoring helper (docs/reference/patch-workflow.md §4.2). Accepts
-    Edit objects or the raw dicts fix scripts declare.
-    """
-    edits = [
-        e if isinstance(e, Edit) else Edit.from_dict(e, what=f"edit {i}")
-        for i, e in enumerate(edits)
-    ]
-    data = apply_edits(Path(source_path).read_bytes(), edits)
-    dest = Path(dest_path)
-    if not dest.parent.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    return dest
-
-
 # ------------------------------------------------------------- gff chunks
 #
 # A port of the reader and the replacement policy in our own gff-edit
@@ -380,27 +387,6 @@ def replace_gff_chunk(
     return bytes(out)
 
 
-def apply_gff_chunk(
-    source_path: Path,
-    dest_path: Path,
-    kind: str,
-    chunk_id: int,
-    bytes_path: Path,
-) -> Path:
-    """Replace one GFF chunk with the contents of ``bytes_path``."""
-    source, dest = Path(source_path), Path(dest_path)
-    dest.write_bytes(
-        replace_gff_chunk(
-            source.read_bytes(),
-            kind,
-            chunk_id,
-            Path(bytes_path).read_bytes(),
-            name=source.name,
-        )
-    )
-    return dest
-
-
 # ------------------------------------------------- gpl detour repairs
 #
 # Length-changing repairs to GPL/MAS chunks. The mechanism is
@@ -453,14 +439,18 @@ class GplRepair:
             raise PatchError(
                 f"{what}: offset must be a non-negative integer, got {offset}"
             )
-        relocate = tuple(int(i) for i in d.get("relocate", ()))
+        relocate = d.get("relocate", ())
+        if not isinstance(relocate, (list, tuple)) or any(
+            type(i) is not int for i in relocate
+        ):
+            raise PatchError(f"{what}: relocate must be a list of integers")
         repair = cls(
             kind=kind,
             chunk_id=int(d["chunk_id"]),
             offset=offset,
             expect=_coerce_bytes(d["expect"], f"{what}.expect"),
             replace=_coerce_bytes(d["replace"], f"{what}.replace"),
-            relocate=relocate,
+            relocate=tuple(relocate),
         )
         check_repair_shape(repair, what=what)
         return repair
@@ -595,13 +585,13 @@ def compute_patched_chunk(
             [EXIT_GPL_OPCODE]
         ) * len(repair.expect)
         out[repair.offset : repair.offset + 3] = _jump(at)
+    if not detours:
+        return bytes(out)
     if len(code) + len(appended) >= GPL_CHUNK_MAX:
         raise PatchError(
             f"{what}: patched chunk would reach {len(code) + len(appended)}"
             f" bytes (JUMP addressing stops at {GPL_CHUNK_MAX:#x})"
         )
-    if not appended[1:]:
-        return bytes(out)
     return bytes(out) + bytes(appended)
 
 
@@ -628,39 +618,28 @@ def repair_gff_bytes(data: bytes, repairs: list[GplRepair], *, name: str) -> byt
     return data
 
 
-def apply_gpl_repairs(
-    source_path: Path,
-    dest_path: Path,
-    repairs: list[GplRepair | dict],
-) -> Path:
-    """Apply GplRepairs to their chunks, writing the modified GFF.
-
-    Dict forms are coerced through [`GplRepair.from_dict`], so a fix
-    module's standalone ``apply`` can pass its raw REPAIRS list
-    exactly as the applier's compose flow does.
-
-    ``dest_path`` is written only once every fingerprint has matched
-    and every chunk is replaced. Chunk-relative addressing means a
-    grown chunk cannot disturb another fix's sites; an absolute-offset
-    fix (``apply_bytes``) must not target the same file, because its
-    sites are file offsets and a grown chunk moves file bytes.
-    """
-    coerced = [
-        r if isinstance(r, GplRepair) else GplRepair.from_dict(r) for r in repairs
-    ]
-    source = Path(source_path)
-    data = repair_gff_bytes(source.read_bytes(), coerced, name=source.name)
-    dest = Path(dest_path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    return dest
-
-
 # ------------------------------------------------------- backup + journal
 
 
 def backup_root(install: Path) -> Path:
     return install / BACKUP_DIR
+
+
+def backup_path(install: Path, rel: str) -> Path:
+    """Where the original of one game file is kept."""
+    return _inside(install, backup_root(install).joinpath(*install_parts(rel)))
+
+
+def check_no_backup(install: Path, rel: str) -> Path:
+    """Refuse when a backup of the file exists; return its path."""
+    dst = backup_path(install, rel)
+    if dst.exists() or dst.is_symlink():
+        raise PatchError(
+            f"refusing to overwrite existing backup: {dst}\n"
+            f"  (no {JOURNAL_NAME} explains it; if you do not need that copy,"
+            f" move it out of {BACKUP_DIR}/ and try again)"
+        )
+    return dst
 
 
 def backup_file(install: Path, rel: str) -> Path:
@@ -670,9 +649,7 @@ def backup_file(install: Path, rel: str) -> Path:
     must not be clobberable by a re-apply.
     """
     src = resolve_install_path(install, rel)
-    dst = backup_root(install) / rel
-    if dst.exists():
-        raise PatchError(f"refusing to overwrite existing backup: {dst}")
+    dst = check_no_backup(install, rel)
     dst.parent.mkdir(parents=True, exist_ok=True)
     copy_atomic(src, dst)
     return dst
@@ -682,15 +659,26 @@ def staged_path(path: Path) -> Path:
     return path.with_name(path.name + STAGED_SUFFIX)
 
 
-def copy_atomic(src: Path, dst: Path) -> None:
-    """Copy src over dst so dst is always the old file or the new one."""
+def _replace_atomic(dst: Path, fill) -> None:
+    """Let fill() write a file beside dst, then rename it over dst, so
+    dst is always the old file or the new one."""
     tmp = staged_path(dst)
+    # A link left under this name would send the bytes elsewhere.
+    tmp.unlink(missing_ok=True)
     try:
-        shutil.copy2(src, tmp)
+        fill(tmp)
         os.replace(tmp, dst)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def copy_atomic(src: Path, dst: Path) -> None:
+    _replace_atomic(dst, lambda tmp: shutil.copy2(src, tmp))
+
+
+def write_atomic(dst: Path, data: bytes) -> None:
+    _replace_atomic(dst, lambda tmp: tmp.write_bytes(data))
 
 
 def journal_path(install: Path) -> Path:
@@ -699,13 +687,29 @@ def journal_path(install: Path) -> Path:
 
 def write_journal(install: Path, journal: dict) -> Path:
     path = journal_path(install)
-    # Staged write + atomic rename (same pattern as the apply write
-    # phase): a crash mid-write must never leave torn JSON that
+    # Atomic: a crash mid-write must never leave torn JSON that
     # blocks both apply and unapply.
-    tmp = staged_path(path)
-    tmp.write_text(json.dumps(journal, indent=2) + "\n")
-    os.replace(tmp, path)
+    write_atomic(path, (json.dumps(journal, indent=2) + "\n").encode())
     return path
+
+
+def _journal_problem(journal: object) -> str | None:
+    """What keeps a decoded journal from being one, if anything."""
+    if not isinstance(journal, dict):
+        return "it is not a JSON object"
+    fixes = journal.get("fixes")
+    if not isinstance(fixes, list) or not all(isinstance(f, dict) for f in fixes):
+        return "it has no list of fixes"
+    for fix in fixes:
+        files = fix.get("files", [])
+        if not isinstance(files, list) or not all(
+            isinstance(f, dict)
+            and isinstance(f.get("path"), str)
+            and isinstance(f.get("original_sha256"), str)
+            for f in files
+        ):
+            return f"the files of {fix.get('id', '?')} are not readable"
+    return None
 
 
 def read_journal(install: Path) -> dict | None:
@@ -713,15 +717,19 @@ def read_journal(install: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text())
-    except json.JSONDecodeError as e:
-        message = f"{path} is not valid JSON ({e}); restore manually from {BACKUP_DIR}/"
-        if not backup_root(install).is_dir():
-            message += (
-                f"; no {BACKUP_DIR}/ exists, so nothing was ever"
-                f" written: delete {JOURNAL_NAME} to clear it"
-            )
-        raise PatchError(message) from None
+        journal = json.loads(path.read_bytes().decode())
+        problem = _journal_problem(journal)
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        problem = f"not valid JSON: {e}"
+    if problem is None:
+        return journal
+    message = f"{path} is damaged ({problem}); restore manually from {BACKUP_DIR}/"
+    if not backup_root(install).is_dir():
+        message += (
+            f"; no {BACKUP_DIR}/ exists, so nothing was ever"
+            f" written: delete {JOURNAL_NAME} to clear it"
+        )
+    raise PatchError(message)
 
 
 def find_originals(
@@ -752,7 +760,7 @@ def find_originals(
     found: dict[str, Path] = {}
     for rel, want in sorted(wanted.items()):
         target = resolve_install_path(install, rel)
-        backup = backup_root(install) / rel
+        backup = backup_path(install, rel)
         if backup.is_file() and sha256_file(backup) == want:
             found[rel] = backup
             continue
@@ -785,8 +793,8 @@ def restore_from_backup(
     relative paths.
 
     With pending=True, files the interrupted apply never changed need
-    no restore; their damaged backups and leftover staged
-    <name>.darkfix-tmp files are removed.
+    no restore; their damaged backups are removed. Leftover staged
+    <name>.darkfix-tmp files always are.
     """
     found = find_originals(install, journal, pending=pending)
     for rel, original in found.items():
@@ -802,14 +810,13 @@ def restore_from_backup(
             ) from None
     journaled = {f["path"] for x in journal["fixes"] for f in x.get("files", [])}
     for rel in journaled:
-        (backup_root(install) / rel).unlink(missing_ok=True)
-    if pending:
-        for rel in journaled:
-            staged_path(resolve_install_path(install, rel)).unlink(missing_ok=True)
-            staged_path(backup_root(install) / rel).unlink(missing_ok=True)
-        staged_path(journal_path(install)).unlink(missing_ok=True)
-    root = backup_root(install)
-    for dirpath, _dirnames, _filenames in sorted(os.walk(root, topdown=False)):
+        backup = backup_path(install, rel)
+        backup.unlink(missing_ok=True)
+        staged_path(backup).unlink(missing_ok=True)
+        staged_path(resolve_install_path(install, rel)).unlink(missing_ok=True)
+    staged_path(journal_path(install)).unlink(missing_ok=True)
+    # Bottom-up, so a folder is empty by the time it is its turn.
+    for dirpath, _, _ in os.walk(backup_root(install), topdown=False):
         try:
             os.rmdir(dirpath)
         except OSError:

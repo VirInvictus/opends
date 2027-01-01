@@ -4,6 +4,78 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## darkfix-ds1 v0.2.0-beta.11 (2027-01-01): Keep every write inside the game folder
+
+The fixes patch exactly the same bytes as in beta.10. What changed is the
+program that applies them:
+
+- It never reads or writes outside the game folder. A link in the game
+  folder or in `darkfix-backup/` that leads elsewhere stops it, and so does
+  a path like `../file` in a damaged record (#160).
+- `--status` marks the fixes that are applied now, names the release they
+  came from, and refuses a folder that does not exist. It used to call a
+  mistyped path "not applied" (#172).
+- `--reapply` names fixes that the new release no longer has (#172).
+- `--verify` from a newer release no longer fails just because that release
+  patches differently. It checks the files by their recorded hashes (#161).
+- A copy in `darkfix-backup/` that no record explains stops an apply before
+  anything is written, and `--dry-run` reports it too. Before, it left the
+  game in an interrupted state (#160).
+- A damaged `darkfix-applied.json`, a broken fix script or a full disk gives
+  a message that says what to do, not a Python error (#160).
+- `--check-all` can be combined with `--reapply` and works on a patched
+  game (#161).
+
+Coming from an older release, add `--reapply`:
+`python3 apply.py "/path/to/Dark Sun" --reapply`.
+
+## darkfix-ds2 v0.3.1 (2027-01-01): Keep every write inside the game folder
+
+The fix patches exactly the same bytes as in 0.3.0. The program that applies
+it is the one of darkfix-ds1 0.2.0-beta.11:
+
+- It never reads or writes outside the game folder, also not through a link
+  in `darkfix-backup/` (#160).
+- `--status` marks what is applied now and refuses a folder that does not
+  exist (#172). `--reapply` names fixes that a new release no longer has.
+- `--verify` from a newer release checks the files by their recorded hashes
+  and no longer fails because that release patches differently (#161).
+- An unexplained copy in `darkfix-backup/`, a damaged
+  `darkfix-applied.json`, a broken fix script or a full disk stops it with a
+  message that says what to do (#160).
+
+Coming from an older release, add `--reapply`:
+`python3 apply.py "/path/to/Dark Sun 2" --reapply`.
+
+## verify-install v0.5.1 (2027-01-01): Keep backups inside the game folder
+
+- `--repair` and `--rollback` refuse links inside `__verify-install-backup/`.
+  A linked folder there could send backups outside the game folder, or bring
+  in files from outside (#162).
+- A repair no longer writes through a broken link, which created a file under
+  the link's target name. It names the link and stops (#162).
+- Save and settings files are recognised whatever their case. A lowercase
+  `charsave.gff` was listed as an extra (#162).
+- `--summary` with `--repair` or `--rollback` describes the game afterwards.
+  It used to say "run with --repair" just before repairing (#172).
+- `--capture` writes valid TOML for names with quotes or backslashes, and
+  replaces the output file only when it is complete (#162).
+- Installer names can start with a dash, and an unreadable file gives a
+  message with exit code 2, not a Python error (#162).
+
+## Release tooling (2027-01-01): Check every fix before a release
+
+- The applier's selftest loads every fix of its own patch, those that are off
+  by default too. CI and `just gate` used to miss a broken one until its zip
+  was built (#163).
+- The release workflow handles a pushed tag and a manual run for it one after
+  the other, and names the exact zip it uploads (#163).
+- `publish-release.sh` stops before it creates a release if the zip is
+  missing or GitHub cannot be reached, and replaces an older zip hash in the
+  notes. `build-release.sh` never leaves half a zip (#163).
+- The fix scripts hold data only: the `apply()` functions that nothing called
+  are gone, and so are their helpers in `darkfix.patcher` (#178).
+
 ## font-extract v0.1.3 (2026-12-30): Refresh the thiserror dependency
 
 - Rebuild with `thiserror` and `thiserror-impl` 2.0.27 (previously 2.0.21), a patch-level error-derive update. No tool interface or game-format changes.

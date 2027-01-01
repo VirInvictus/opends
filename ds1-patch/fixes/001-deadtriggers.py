@@ -4,8 +4,6 @@ own working handler. See 001-deadtriggers.md for the full analysis
 and the authoring pipeline that produced these bytes.
 """
 
-from darkfix.patcher import apply_gpl_repairs
-
 ID = "fix.ds1.deadtriggers"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "405fdadcf703b9ac15d05735e0a74cb41419e9178c6aced9f02538314dd6eb04"
@@ -46,7 +44,3 @@ REPAIRS = [
         "replace": "66038900cb",
     },  # GPL-203@0x406 looktrigger -1209 -> GPL-203 entry 0x389
 ]
-
-
-def apply(source_path, dest_path):
-    apply_gpl_repairs(source_path, dest_path, REPAIRS)

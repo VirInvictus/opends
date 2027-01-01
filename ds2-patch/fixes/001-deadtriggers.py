@@ -4,8 +4,6 @@ object's own working handler. See 001-deadtriggers.md for the full
 analysis and the authoring pipeline that produced these bytes.
 """
 
-from darkfix.patcher import apply_bytes
-
 ID = "fix.ds2.deadtriggers"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "be5efb2b76a5f77b9858b9583bd34c452ea86869f0c866436cf8e298ad96fbb8"
@@ -208,7 +206,3 @@ EDITS = [
         "replace": "00010062",
     },  # GPL-98@0x6b6 usewith (-4419,-4407) -> GPL-98@1 (attested by GPL-114)
 ]
-
-
-def apply(source_path, dest_path):
-    apply_bytes(source_path, dest_path, EDITS)

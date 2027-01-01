@@ -11,7 +11,7 @@ This is the headline patch: *Wake of the Ravager* shipped with
 game-breaking bugs that even SSI's 1.10 patch did not
 fully resolve.
 
-Status: v0.3.0 ships `fix.ds2.deadtriggers`
+Status: v0.3.1 ships `fix.ds2.deadtriggers`
 (37 dead-trigger registrations repointed to their objects' working
 handlers; the 2 provably handlerless pickup rows are documented as
 left; see [`fixes/001-deadtriggers.md`](fixes/001-deadtriggers.md)).
@@ -35,7 +35,7 @@ self-contained, everything specific to a game comes from its
 - `fixes/`: one markdown writeup + one applier script per fix.
   Each fix has a stable identifier (`fix.ds2.<short-name>`).
 - `scripts/apply.py`: the umbrella applier.
-- `scripts/darkfix/`: the engine the applier and fix scripts share.
+- `scripts/darkfix/`: the engine behind the applier.
 
 ## Player install
 

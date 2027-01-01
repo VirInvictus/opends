@@ -24,8 +24,6 @@ community/2026-11-24-opends-darkfix-beta-qa.md; reproduced with
 our own gpl-disasm before the fix).
 """
 
-from darkfix.patcher import apply_gpl_repairs
-
 ID = "fix.ds1.tracking"
 TARGET = "GPLDATA.GFF"
 SOURCE_SHA256 = "405fdadcf703b9ac15d05735e0a74cb41419e9178c6aced9f02538314dd6eb04"
@@ -69,7 +67,3 @@ REPAIRS = [
         "replace": "18e28c528f14e1da8204",
     },
 ]
-
-
-def apply(source_path, dest_path):
-    apply_gpl_repairs(source_path, dest_path, REPAIRS)
