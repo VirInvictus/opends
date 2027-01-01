@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::FourCC;
-use image_extract::{Frame, FrameType, RowOrder, encode_bitmap_rle_in, is_bitmap_kind};
+use image_extract::{
+    Frame, FrameType, MAX_RLE_HEIGHT, MAX_RLE_WIDTH, RowOrder, encode_bitmap_rle_in, is_bitmap_kind,
+};
 
 /// Encode palette-indexed PNGs as a Dark Sun bitmap chunk
 /// (`BMP `, `PORT`, `ICON`, `BMAP`, `OMAP`, or `TILE` shape; the
@@ -119,10 +121,19 @@ fn read_png_indexed(path: &Path) -> Result<Frame> {
             info.bit_depth,
         ));
     }
-    let width = u16::try_from(info.width)
-        .map_err(|_| anyhow!("{}: width {} exceeds u16", path.display(), info.width))?;
-    let height = u16::try_from(info.height)
-        .map_err(|_| anyhow!("{}: height {} exceeds u16", path.display(), info.height))?;
+    // Before the pixels are read: the header alone can ask for 4 GiB.
+    let side = |n: u32, max: u16| u16::try_from(n).ok().filter(|n| (1..=max).contains(n));
+    let (Some(width), Some(height)) = (
+        side(info.width, MAX_RLE_WIDTH),
+        side(info.height, MAX_RLE_HEIGHT),
+    ) else {
+        return Err(anyhow!(
+            "{}: {}x{} pixels; a frame can be at most {MAX_RLE_WIDTH}x{MAX_RLE_HEIGHT}",
+            path.display(),
+            info.width,
+            info.height
+        ));
+    };
 
     // png 0.18: output_buffer_size is Option (None only when the output
     // format is still ambiguous); an already-validated indexed 8-bit PNG

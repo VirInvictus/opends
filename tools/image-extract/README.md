@@ -21,8 +21,8 @@ writes a DS1 RLE-encoded bitmap chunk. The chunk
 format is universal across `BMP `, `PORT`, `ICON`, `BMAP`,
 `OMAP`, `TILE`; the engine reads PLNR and PLAN too, so DS1 RLE
 output works for any of them. Dimensions above the format's
-own limits are refused with a named error, not silently
-corrupted: DS1 RLE row numbers are a u8 with 0xFF reserved as
+own limits are refused with a named error before the pixels are
+read, not silently corrupted: DS1 RLE row numbers are a u8 with 0xFF reserved as
 the frame terminator (so height <= 255) and span columns are
 9-bit (so width <= 512); the decoder likewise rejects PLNR
 frames whose `bits_per_symbol` is outside 1..=8.
@@ -152,7 +152,7 @@ image-extract RESOURCE.GFF --kind ICON --id 100 \
 
 CLI defaults:
 
-- `--kind BMP` (FOURCC; pads `BMP` → `"BMP "`).
+- `--kind BMP` (FOURCC in any case; pads `BMP` → `"BMP "`).
 - `--palette <id>` takes the `PAL ` chunk with that id, or the
   `CPAL` chunk if there is no such `PAL `; with `--palette-kind`
   (also pads) it takes only that kind. If `--palette` isn't given,
@@ -164,8 +164,9 @@ Single-frame mode: `-o` is a file path (defaults to
 `<KIND>-<ID>-<FRAME>.png` in the cwd if omitted).
 
 `--all` mode: `-o` is a directory; each frame writes as
-`<KIND>-<ID>-<FRAME>.png` under it. Errors per-frame are
-logged to stderr; the run continues. It cannot be combined with
+`<KIND>-<ID>-<FRAME>.png` under it. A frame that cannot be decoded
+is logged to stderr and the run continues; a file that cannot be
+written ends it with an error. It cannot be combined with
 `--id`, `--frame`, `--frames-all` or `--gif`.
 
 `--frames-all --gif`: after writing the frame PNGs, bundles
@@ -176,7 +177,9 @@ pixel-art colours stay exact). `--gif-fps` sets the frame rate
 (default 8, at least 1). The frame PNGs are kept; delete them if
 you only want the GIF. Before writing, `--frames-all` deletes that
 chunk's `<KIND>-<ID>-frame-<N>.png` files from an earlier run, so
-keep edited frames somewhere else. A missing `ffmpeg` is an error
+keep edited frames somewhere else. If no frame can be decoded, that is
+an error and the old files stay. An old GIF is replaced only once the
+new one is complete. A missing `ffmpeg` is an error
 before anything is written. Needs at least 2 decodable frames; frames
 that cannot be decoded are left out of the GIF. APNG output stays
 deferred; ffmpeg's `-f apng` muxer is the obvious route if it is

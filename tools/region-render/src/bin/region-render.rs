@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use gff_edit::{FourCC, Gff};
 use image_extract::gif::{assemble_gif, find_ffmpeg, remove_stale_frames};
-use image_extract::{PALETTE_CHUNK_LEN, Palette};
+use image_extract::{PALETTE_CHUNK_LEN, Palette, Pixels, write_pixels};
 use region_render::{PaletteCycle, RegionMap, ds1_region_palette, inline_palette, overlay};
 
 #[derive(Parser)]
@@ -180,6 +180,12 @@ fn main() -> Result<()> {
             "--gif requires --animate-entities or --animate-palette"
         ));
     }
+    if cli.gif && cli.output.is_dir() {
+        return Err(anyhow!(
+            "{} is a folder; with --gif, -o names the GIF file",
+            cli.output.display()
+        ));
+    }
 
     if cli.animate_entities || cli.animate_palette {
         let mut cycle = cli.animate_palette.then(PaletteCycle::ds1_boot_defaults);
@@ -311,11 +317,11 @@ fn main() -> Result<()> {
                 &region.entities,
             );
         }
-        annotate::write_rgb_png(
+        write_pixels(
             &cli.output,
-            &rgb,
             region_render::REGION_PIXEL_WIDTH as u32,
             region_render::REGION_PIXEL_HEIGHT as u32,
+            Pixels::Rgb(&rgb),
         )
         .with_context(|| format!("writing annotated PNG to {}", cli.output.display()))?;
     } else {
@@ -554,7 +560,7 @@ fn load_palette_spec(files: &mut GffFiles, spec: &str) -> Result<Palette> {
     let id: i32 = id_str
         .parse()
         .with_context(|| format!("parsing palette id in {spec:?}"))?;
-    let kind = FourCC::parse_padded(kind_str)?;
+    let kind = FourCC::parse_padded(&kind_str.to_ascii_uppercase())?;
     let path = PathBuf::from(path_str);
     let gff = files.open(&path, "palette GFF ")?;
     let bytes = gff
@@ -653,23 +659,6 @@ mod annotate {
             draw_outlined_text(&mut image, x + 3, y - 6, &i.to_string());
         }
         image
-    }
-
-    pub fn write_rgb_png(
-        path: &std::path::Path,
-        pixels: &[u8],
-        width: u32,
-        height: u32,
-    ) -> anyhow::Result<()> {
-        use std::io::BufWriter;
-        let file = std::fs::File::create(path)?;
-        let writer = BufWriter::new(file);
-        let mut encoder = png::Encoder::new(writer, width, height);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(pixels)?;
-        Ok(())
     }
 }
 

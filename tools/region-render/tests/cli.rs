@@ -210,8 +210,10 @@ fn one_palette_source_at_a_time() {
     fs::write(dir.0.join("raw.pal"), palette(7)).unwrap();
     let (image, _) = dir.render("RGN06.GFF --palette-file raw.pal");
     assert_eq!(image.at(0, 0), grey(1, 7));
-    let (image, _) = dir.render("RGN06.GFF --palette RESOURCE.GFF:CPAL:200");
-    assert_eq!(image.at(0, 0), grey(1, 20));
+    for kind in ["CPAL", "cpal"] {
+        let (image, _) = dir.render(&format!("RGN06.GFF --palette RESOURCE.GFF:{kind}:200"));
+        assert_eq!(image.at(0, 0), grey(1, 20));
+    }
 }
 
 /// opends #139: the region number is that of the map that is drawn.
@@ -268,4 +270,32 @@ fn a_missing_ffmpeg_stops_before_the_first_frame() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("ffmpeg"));
     assert_eq!(dir.names(), before);
+}
+
+/// opends #164: no ffmpeg needed, the check comes first.
+#[test]
+fn a_gif_over_a_folder_stops_before_the_first_frame() {
+    let dir = Dir::new("render-gif-folder");
+    install(&dir, UPPER);
+    fs::create_dir(dir.0.join("out")).unwrap();
+    let before = dir.names();
+    let out = dir.run("RGN06.GFF --animate-palette --gif -o out");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("out is a folder"), "{stderr}");
+    assert_eq!(dir.names(), before);
+}
+
+/// opends #164.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_an_error() {
+    let dir = Dir::new("render-full");
+    install(&dir, UPPER);
+    for mode in ["", "--annotate"] {
+        let out = dir.run(&format!("RGN06.GFF {mode} -o /dev/full"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{mode}: {stderr}");
+        assert!(stderr.contains("No space left"), "{mode}: {stderr}");
+    }
 }

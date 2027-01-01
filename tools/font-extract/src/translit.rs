@@ -96,16 +96,6 @@ fn display_to_game(rules: &[Rule]) -> HashMap<char, char> {
     map
 }
 
-fn game_to_display(rules: &[Rule]) -> HashMap<char, char> {
-    let mut map = HashMap::new();
-    for rule in rules {
-        if rule.from != rule.to {
-            map.insert(rule.from, rule.to);
-        }
-    }
-    map
-}
-
 /// Map display characters back to game glyph codes. Characters not
 /// covered by a rule are left untouched; non-7-bit leftovers are
 /// reported by the string encoder when the text is packed.
@@ -114,22 +104,6 @@ pub fn encode_to_game_charset(input: &str, rules: &[Rule]) -> String {
         return input.to_string();
     }
     let map = display_to_game(rules);
-    if map.is_empty() {
-        return input.to_string();
-    }
-    input
-        .chars()
-        .map(|c| map.get(&c).copied().unwrap_or(c))
-        .collect()
-}
-
-/// Map game glyph codes to the characters they display. Useful for
-/// previews; translation editing uses [`encode_to_game_charset`].
-pub fn decode_to_display(input: &str, rules: &[Rule]) -> String {
-    if rules.is_empty() {
-        return input.to_string();
-    }
-    let map = game_to_display(rules);
     if map.is_empty() {
         return input.to_string();
     }
@@ -174,12 +148,6 @@ mod tests {
     fn encode_maps_display_to_game() {
         let rules = parse_rules(SAMPLE).unwrap();
         assert_eq!(encode_to_game_charset("ЦАЩ", &rules), "XA%");
-    }
-
-    #[test]
-    fn decode_maps_game_to_display() {
-        let rules = parse_rules(SAMPLE).unwrap();
-        assert_eq!(decode_to_display("XA%", &rules), "ЦАЩ");
     }
 
     #[test]

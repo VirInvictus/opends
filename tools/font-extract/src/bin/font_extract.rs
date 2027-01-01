@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use font_extract::{FontGlyph, FontResource, GLYPH_COUNT, GLYPH_HEIGHT, parse, translit};
 use gff_edit::{FourCC, Gff};
+use image_extract::{Pixels, write_pixels};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -136,14 +137,8 @@ fn write_glyph_pngs(out: &Path, font: &FontResource) -> Result<()> {
 /// Grayscale PNG writer shared by glyphs, previews, and text
 /// renders. Pixel value 0 reads as background.
 fn write_gray_png(path: &Path, pixels: &[u8], width: u32, height: u32) -> Result<()> {
-    let file = fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Grayscale);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().context("png header")?;
-    writer.write_image_data(pixels).context("png data")?;
-    writer.finish().context("png finish")?;
-    Ok(())
+    write_pixels(path, width, height, Pixels::Gray(pixels))
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 /// Largest image to draw, in pixels: far past any readable preview.

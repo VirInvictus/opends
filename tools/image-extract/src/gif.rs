@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use gff_edit::write_atomic;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -27,6 +28,8 @@ pub enum GifError {
     TempDir { dir: String, source: io::Error },
     #[error("collecting the frames in {dir}: {source}")]
     Frames { dir: String, source: io::Error },
+    #[error("writing {path}: {source}")]
+    Write { path: String, source: io::Error },
 }
 
 /// The `<stem>-frame-<number>.png` files in `dir`, with their numbers.
@@ -98,6 +101,8 @@ fn assemble_with(
     // would otherwise complain that it does not match the sequence.
     let temp = PrivateDir::create(temp_root)?;
     let palette = temp.0.join("palette.png");
+    // ffmpeg would leave a broken file at `output` if it failed.
+    let finished = temp.0.join("out.gif");
     let pattern = sequence(&temp.0, frames_dir, stem).map_err(|source| GifError::Frames {
         dir: frames_dir.display().to_string(),
         source,
@@ -139,10 +144,18 @@ fn assemble_with(
             palette.into(),
             "-filter_complex".into(),
             "[0:v][1:v]paletteuse=dither=none".into(),
-            plain_path(output).into(),
+            finished.clone().into(),
         ],
     )?;
-    Ok(std::fs::metadata(output).map(|m| m.len()).unwrap_or(0))
+    let write = || {
+        let gif = std::fs::read(&finished)?;
+        write_atomic(output, &gif)?;
+        Ok(gif.len() as u64)
+    };
+    write().map_err(|source| GifError::Write {
+        path: output.display().to_string(),
+        source,
+    })
 }
 
 /// The pattern of a sequence without gaps. ffmpeg stops at the first
@@ -284,20 +297,25 @@ mod tests {
         let dir = scratch("fail");
         // Writes its last argument, then fails: a half-written palette.
         let stub = dir.join("ffmpeg");
-        std::fs::write(
-            &stub,
-            "#!/bin/sh\nfor a; do :; done\n: > \"$a\"\necho no >&2\nexit 3\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let got = assemble_with(&stub, &dir.join("tmp"), &dir, "a", &dir.join("a.gif"), 8);
-        match got {
-            Err(GifError::Ffmpeg { pass, stderr, .. }) => {
-                assert_eq!((pass, stderr.as_str()), ("palettegen", "no"));
+        let gif = dir.join("a.gif");
+        std::fs::write(&gif, b"the old GIF").unwrap();
+        // In the second pass it is a half-written GIF (opends #173).
+        for (fails, want) in [("*", "palettegen"), ("*.gif", "paletteuse")] {
+            let script = format!(
+                "#!/bin/sh\nfor a; do :; done\n: > \"$a\"\n\
+                 case $a in {fails}) echo no >&2; exit 3;; esac\n"
+            );
+            std::fs::write(&stub, script).unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            match assemble_with(&stub, &dir.join("tmp"), &dir, "a", &gif, 8) {
+                Err(GifError::Ffmpeg { pass, stderr, .. }) => {
+                    assert_eq!((pass, stderr.as_str()), (want, "no"));
+                }
+                other => panic!("expected an ffmpeg failure, got {other:?}"),
             }
-            other => panic!("expected an ffmpeg failure, got {other:?}"),
+            assert!(is_empty(&dir.join("tmp")));
+            assert_eq!(std::fs::read(&gif).unwrap(), b"the old GIF");
         }
-        assert!(is_empty(&dir.join("tmp")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -127,16 +127,10 @@ pub fn parse(data: &[u8]) -> Result<FontResource, FontError> {
                 expected,
             });
         }
-        let mut pixels = Vec::with_capacity(width * GLYPH_HEIGHT);
-        for y in 0..GLYPH_HEIGHT {
-            for x in 0..width {
-                pixels.push(data[start + 2 + y * width + x]);
-            }
-        }
         glyphs.push(FontGlyph {
             code: i,
             width,
-            pixels,
+            pixels: data[start + 2..end].to_vec(),
         });
     }
 

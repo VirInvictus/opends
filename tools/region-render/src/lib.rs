@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gff_edit::{FourCC, Gff};
-use image_extract::{Bitmap, ImageError, Palette, RowOrder};
+use image_extract::{Bitmap, ImageError, Palette, Pixels, RowOrder, write_pixels};
 use thiserror::Error;
 
 pub mod overlay;
@@ -82,9 +82,7 @@ pub enum RegionError {
     #[error("decoding inline palette: {0}")]
     Palette(#[from] ImageError),
     #[error("png write: {0}")]
-    Png(#[from] png::EncodingError),
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
+    Png(#[source] ImageError),
 }
 
 pub type Result<T> = std::result::Result<T, RegionError>;
@@ -740,21 +738,12 @@ impl RegionMap {
         out
     }
 
-    /// Write the rendered animation frame `frame_idx` to `path`,
-    /// same encoder as `write_png` but using
-    /// `render_indexed_frame(frame_idx)`.
-    pub fn write_png_frame(&self, path: &Path, frame_idx: usize) -> Result<()> {
-        self.write_png_frame_with_palette(path, frame_idx, &self.palette)
-    }
-
-    /// Like [`write_png_frame`], but encodes with an explicit
-    /// palette instead of the region's own. The animated-palette
-    /// path steps a [`PaletteCycle`] between frames and writes
-    /// each frame with its rotated palette; the indexed pixel
-    /// data is unchanged (palette cycling recolours, it does not
+    /// Write the rendered animation frame `frame_idx` to `path` with
+    /// an explicit palette instead of the region's own. The
+    /// animated-palette path steps a [`PaletteCycle`] between frames
+    /// and writes each frame with its rotated palette; the indexed
+    /// pixel data is unchanged (palette cycling recolours, it does not
     /// re-index).
-    ///
-    /// [`write_png_frame`]: RegionMap::write_png_frame
     pub fn write_png_frame_with_palette(
         &self,
         path: &Path,
@@ -788,15 +777,13 @@ impl RegionMap {
 
 /// Write a region-sized buffer of palette indices as an indexed PNG.
 fn write_indexed_png(path: &Path, pixels: &[u8], palette: &Palette) -> Result<()> {
-    let file = std::fs::File::create(path)?;
-    let w = std::io::BufWriter::new(file);
-    let mut encoder = png::Encoder::new(w, REGION_PIXEL_WIDTH as u32, REGION_PIXEL_HEIGHT as u32);
-    encoder.set_color(png::ColorType::Indexed);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_palette(palette.as_rgb_bytes().to_vec());
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(pixels)?;
-    Ok(())
+    write_pixels(
+        path,
+        REGION_PIXEL_WIDTH as u32,
+        REGION_PIXEL_HEIGHT as u32,
+        Pixels::Indexed(pixels, palette),
+    )
+    .map_err(RegionError::Png)
 }
 
 /// The palette DS1 loads for a region: the `PAL ` chunk in

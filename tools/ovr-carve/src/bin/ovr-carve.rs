@@ -107,9 +107,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             let pristine =
                 std::fs::read(&exe).with_context(|| format!("reading {}", exe.display()))?;
-            let map = load_map(&exe, &map, &ovr_map)?;
-            let carved = ovr_carve::carve(&pristine, &map, load_segment)?;
-
             let out_path = output.unwrap_or_else(|| {
                 let stem = exe
                     .file_stem()
@@ -117,13 +114,22 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     .unwrap_or_else(|| "output".into());
                 exe.with_file_name(format!("{stem}.ovrflat.exe"))
             });
-            if out_path.exists() && !force {
+            // Before ovr-map runs, and even with --force: the result is not
+            // a program that runs.
+            if out_path.canonicalize().ok() == Some(exe.canonicalize()?) {
+                bail!("{} is the input; choose another output", out_path.display());
+            }
+            // A dangling symlink is in the way too.
+            if out_path.symlink_metadata().is_ok() && !force {
                 bail!(
                     "{} already exists; pass --force to overwrite",
                     out_path.display()
                 );
             }
-            std::fs::write(&out_path, &carved.output)
+            let map = load_map(&exe, &map, &ovr_map)?;
+            let carved = ovr_carve::carve(&pristine, &map, load_segment)?;
+
+            gff_edit::write_atomic(&out_path, &carved.output)
                 .with_context(|| format!("writing {}", out_path.display()))?;
 
             if json {

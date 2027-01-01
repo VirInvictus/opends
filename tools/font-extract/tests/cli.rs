@@ -166,3 +166,36 @@ fn pack_checks_the_manifest_height() {
     assert!(!run.status.success());
     assert!(String::from_utf8_lossy(&run.stderr).contains("glyph height of 8"));
 }
+
+/// opends #173: what can be known without the glyph PNGs comes first.
+#[test]
+fn pack_checks_the_manifest_and_the_font_before_the_glyphs() {
+    let (root, gff) = setup("font-manifest");
+    let out = root.join("out");
+    assert!(extract(&gff, &out, &[]).status.success());
+    // Reading any glyph would now fail.
+    std::fs::remove_dir_all(out.join("glyphs")).unwrap();
+    let path = out.join("manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for (key, value, want) in [
+        ("code", 256, "manifest lists glyph 256"),
+        ("code", 4, "manifest lists glyph 4"),
+        ("width", 65536, "manifest gives glyph 3 a width of 65536"),
+    ] {
+        let mut changed = manifest.clone();
+        changed["glyphs"][3][key] = value.into();
+        std::fs::write(&path, changed.to_string()).unwrap();
+        let run = pack(&out, &gff);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(1));
+        assert!(stderr.contains(want), "{stderr}");
+    }
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_font-pack"))
+        .args([&out, &gff])
+        .args(["--id", "101"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&run.stderr).contains("no FONT chunk with id 101"));
+}

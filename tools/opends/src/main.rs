@@ -3,9 +3,8 @@
 //! A small dispatcher that reads file magic and shells out to the
 //! right tool. The single entry point a new contributor can run
 //! without first picking the right tool by name. Auto-detects
-//! `BMP` / `PORT` / `ICON` / etc. inside a GFF, palette-indexed
-//! PNG (already-extracted sprite), DARKRUN-shaped save GFFs, and
-//! plain GPL bytecode chunks.
+//! GFF containers, palette-indexed PNG (already-extracted sprite) and
+//! save files (by name).
 //!
 //! Never reimplements logic; always shells to the underlying tool.
 
@@ -120,6 +119,13 @@ fn run(cli: Cli) -> Result<()> {
 fn cmd_inspect(path: &Path) -> Result<()> {
     if !path.exists() {
         return Err(anyhow!("{} does not exist", path.display()));
+    }
+    // Before the name decides: a folder can be called DARKRUN.GFF.
+    if path.is_dir() {
+        return Err(anyhow!(
+            "{} is a folder; opends inspects one file at a time",
+            path.display()
+        ));
     }
     let kind = detect(path)?;
     match kind {

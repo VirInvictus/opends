@@ -62,6 +62,35 @@ fn main() -> Result<()> {
         );
     }
 
+    let mut seen = [false; GLYPH_COUNT];
+    for row in &manifest.glyphs {
+        if seen.get(row.code) != Some(&false) {
+            anyhow::bail!(
+                "manifest lists glyph {}; it needs each code from 0 to {} once",
+                row.code,
+                GLYPH_COUNT - 1
+            );
+        }
+        seen[row.code] = true;
+        if row.width > u16::MAX as usize {
+            anyhow::bail!("manifest gives glyph {} a width of {}", row.code, row.width);
+        }
+    }
+
+    let gff_bytes = fs::read(&cli.gff).with_context(|| format!("reading {}", cli.gff.display()))?;
+    let gff =
+        Gff::from_bytes(gff_bytes).with_context(|| format!("parsing {}", cli.gff.display()))?;
+    let chunk = gff
+        .find(FourCC(*b"FONT"), cli.id)
+        .with_context(|| format!("no FONT chunk with id {} found", cli.id))?;
+    let original = gff.read_chunk(chunk);
+
+    // The original header must survive round-trips through the
+    // packed output: edits are glyph edits, the header (including
+    // the height byte and whatever the opaque fields mean) is
+    // carried over from the shipped chunk.
+    let header = parse(original)?.header;
+
     let mut glyphs = Vec::with_capacity(GLYPH_COUNT);
     for row in &manifest.glyphs {
         // Zero-width glyphs have no PNG (see font-extract): the
@@ -79,19 +108,6 @@ fn main() -> Result<()> {
         });
     }
 
-    let gff_bytes = fs::read(&cli.gff).with_context(|| format!("reading {}", cli.gff.display()))?;
-    let gff =
-        Gff::from_bytes(gff_bytes).with_context(|| format!("parsing {}", cli.gff.display()))?;
-    let chunk = gff
-        .find(FourCC(*b"FONT"), cli.id)
-        .with_context(|| format!("no FONT chunk with id {} found", cli.id))?;
-    let original = gff.read_chunk(chunk);
-
-    // The original header must survive round-trips through the
-    // packed output: edits are glyph edits, the header (including
-    // the height byte and whatever the opaque fields mean) is
-    // carried over from the shipped chunk.
-    let header = parse(original)?.header;
     let packed = build(&FontResource {
         header: header.clone(),
         glyphs,

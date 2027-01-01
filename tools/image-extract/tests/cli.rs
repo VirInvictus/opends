@@ -180,3 +180,101 @@ fn palette_kind_is_honoured() {
     assert_eq!(shade(&["--palette", "2", "--palette-kind", "PAL"]), None);
     assert_eq!(shade(&["--palette", "1", "--palette-kind", "XXXX"]), None);
 }
+
+/// opends #164: the header alone must not decide how much is allocated.
+#[test]
+fn a_png_the_format_cannot_hold_is_refused_by_its_header() {
+    let dir = scratch("pack-size");
+    let png = dir.join("a.png");
+    let write = |width, height| {
+        let mut encoder = png::Encoder::new(std::fs::File::create(&png).unwrap(), width, height);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_palette(vec![0; 768]);
+        let mut writer = encoder.write_header().unwrap();
+        // Not the pixels the header promises.
+        writer.write_chunk(png::chunk::IDAT, &[0x78, 1]).unwrap();
+    };
+    for (width, height) in [(65535, 65535), (513, 1), (1, 256), (70000, 1)] {
+        write(width, height);
+        let ran = pack(&[png.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success() && ran.stdout.is_empty());
+        let want = format!("{width}x{height} pixels; a frame can be at most 512x255");
+        assert!(stderr.contains(&want), "{stderr}");
+    }
+    write(512, 255);
+    let ran = pack(&[png.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(stderr.contains("reading PNG pixels"), "{stderr}");
+}
+
+/// opends #164.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_an_error() {
+    let dir = scratch("full");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 2);
+    let gff_s = gff.to_str().unwrap();
+    for extra in [&["--id", "1"][..], &["--id", "1", "--spritesheet"]] {
+        let ran = extract(&[&[gff_s, "-o", "/dev/full"][..], extra].concat());
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(1), "{extra:?}: {stderr}");
+        assert!(stderr.contains("writing /dev/full"), "{stderr}");
+    }
+    // One of several files.
+    for (args, name) in [
+        (&["--all"][..], "BMP-1-1.png"),
+        (&["--all", "--spritesheet"], "BMP-1-spritesheet.png"),
+    ] {
+        let out = dir.join(args.concat());
+        std::fs::create_dir(&out).unwrap();
+        let in_the_way = out.join(name);
+        std::fs::create_dir(&in_the_way).unwrap();
+        let ran = extract(&[&[gff_s, "-o", out.to_str().unwrap()][..], args].concat());
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(name), "{args:?}: {stderr}");
+    }
+}
+
+/// opends #164.
+#[test]
+fn a_damaged_chunk_keeps_the_frames_of_the_last_run() {
+    let dir = scratch("damaged");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 2);
+    let out = dir.join("out");
+    let args = [
+        gff.to_str().unwrap(),
+        "--id",
+        "1",
+        "--frames-all",
+        "-o",
+        out.to_str().unwrap(),
+    ];
+    assert!(extract(&args).status.success());
+    // Two frames that lie outside the chunk, then none at all.
+    let outside = [&[14, 0, 0, 0, 2, 0][..], &[0xFF; 8]].concat();
+    for chunk in [outside, vec![6, 0, 0, 0, 0, 0]] {
+        let mut builder = GffBuilder::new();
+        builder.add_chunk(BMP, 1, chunk);
+        builder.add_chunk(FourCC(*b"PAL "), 1, vec![7u8; 768]);
+        std::fs::write(&gff, builder.build().unwrap()).unwrap();
+        let ran = extract(&args);
+        assert_eq!(ran.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&ran.stderr).contains("no decodable frames"));
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn the_kind_may_be_lowercase() {
+    let dir = scratch("lowercase");
+    let gff = dir.join("a.gff");
+    write_gff(&gff, 1);
+    let out = dir.join("a.png");
+    let args = [gff.to_str().unwrap(), "--kind", "bmp", "--id", "1", "-o"];
+    let ran = extract(&[&args[..], &[out.to_str().unwrap()]].concat());
+    assert!(ran.status.success() && out.is_file(), "{ran:?}");
+}

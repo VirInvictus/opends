@@ -242,7 +242,7 @@ fn glyph(c: char) -> u16 {
 
 /// Write `text` in white with its top-left pixel at (`x`, `y`), in a
 /// 3x5 font that has hex digits, `@` and `-`.
-pub fn draw_text(image: &mut [u8], x: i32, y: i32, text: &str) {
+fn draw_text(image: &mut [u8], x: i32, y: i32, text: &str) {
     for (c, x) in text.chars().zip((x..).step_by(4)) {
         for bit in 0..15 {
             if glyph(c) & (1 << (14 - bit)) != 0 {
@@ -252,7 +252,7 @@ pub fn draw_text(image: &mut [u8], x: i32, y: i32, text: &str) {
     }
 }
 
-/// [`draw_text`] with a one-pixel black outline, for text that has no
+/// The same font with a one-pixel black outline, for text that has no
 /// box behind it.
 pub fn draw_outlined_text(image: &mut [u8], x: i32, y: i32, text: &str) {
     for (c, x) in text.chars().zip((x..).step_by(4)) {

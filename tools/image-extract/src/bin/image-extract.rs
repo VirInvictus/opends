@@ -18,8 +18,8 @@ struct Cli {
     /// Path to a GFF file containing bitmap and palette chunks.
     file: PathBuf,
     /// FOURCC of the bitmap chunk to extract. Defaults to `BMP `.
-    /// Accepts 3- or 4-character forms; 3-char inputs are padded
-    /// with a trailing space (DOS convention).
+    /// Accepts 3- or 4-character forms in any case; 3-char inputs are
+    /// padded with a trailing space (DOS convention).
     #[arg(long, default_value = "BMP")]
     kind: String,
     /// Resource id of the chunk. Required unless `--all` is set.
@@ -112,6 +112,7 @@ fn main() -> Result<()> {
             };
             if cli.spritesheet {
                 let (frames, per_chunk_skipped) = decode_all_or_warn(&bmp, c.kind, c.id);
+                let frames: Vec<Frame> = frames.into_iter().map(|(_, f)| f).collect();
                 frames_skipped += per_chunk_skipped;
                 if frames.is_empty() {
                     continue;
@@ -128,37 +129,21 @@ fn main() -> Result<()> {
                 };
                 let name = format!("{}-{}-spritesheet.png", c.kind.filename_stem(), c.id);
                 let path = out_dir.join(&name);
-                if let Err(e) = write_png(&path, &strip, &palette) {
-                    eprintln!("warn: {} write failed: {}", path.display(), e);
-                    frames_skipped += 1;
-                } else {
-                    sheets_written += 1;
-                    frames_written += frames.len();
-                }
+                write_png(&path, &strip, &palette)
+                    .with_context(|| format!("writing {}", path.display()))?;
+                sheets_written += 1;
+                frames_written += frames.len();
                 continue;
             }
-            for frame_id in 0..bmp.frame_count as usize {
-                let order = RowOrder::for_chunk_kind(c.kind.as_bytes());
-                match bmp.decode_frame_in(frame_id, order) {
-                    Ok(frame) => {
-                        let name = format!("{}-{}-{}.png", c.kind.filename_stem(), c.id, frame_id);
-                        let path = out_dir.join(&name);
-                        if let Err(e) = write_png(&path, &frame, &palette) {
-                            eprintln!("warn: {} write failed: {}", path.display(), e);
-                            frames_skipped += 1;
-                        } else {
-                            frames_written += 1;
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "warn: {} {} frame {} decode failed: {}",
-                            c.kind, c.id, frame_id, e
-                        );
-                        frames_skipped += 1;
-                    }
-                }
+            let (frames, per_chunk_skipped) = decode_all_or_warn(&bmp, c.kind, c.id);
+            frames_skipped += per_chunk_skipped;
+            for (frame_id, frame) in &frames {
+                let name = format!("{}-{}-{}.png", c.kind.filename_stem(), c.id, frame_id);
+                let path = out_dir.join(&name);
+                write_png(&path, frame, &palette)
+                    .with_context(|| format!("writing {}", path.display()))?;
             }
+            frames_written += frames.len();
         }
         if cli.spritesheet {
             eprintln!(
@@ -177,7 +162,7 @@ fn main() -> Result<()> {
     let id = cli
         .id
         .ok_or_else(|| anyhow!("--id is required (or pass --all)"))?;
-    let kind = FourCC::parse_padded(&cli.kind)?;
+    let kind = FourCC::parse_padded(&cli.kind.to_ascii_uppercase())?;
     let bytes = gff
         .read(kind, id)
         .ok_or_else(|| anyhow!("no chunk '{}' id={} in {}", kind, id, cli.file.display()))?;
@@ -185,15 +170,8 @@ fn main() -> Result<()> {
         .with_context(|| format!("parsing bitmap header for {} {}", kind, id))?;
 
     if cli.spritesheet {
-        let (frames, skipped) = decode_all_or_warn(&bmp, kind, id);
-        if frames.is_empty() {
-            return Err(anyhow!(
-                "no decodable frames in {} {} ({} skipped)",
-                kind,
-                id,
-                skipped
-            ));
-        }
+        let (frames, skipped) = decodable_frames(&bmp, kind, id)?;
+        let frames: Vec<Frame> = frames.into_iter().map(|(_, f)| f).collect();
         let strip = composite_horizontal_strip(&frames)
             .ok_or_else(|| anyhow!("spritesheet composite returned empty"))?;
         let out = cli.output.unwrap_or_else(|| {
@@ -218,38 +196,19 @@ fn main() -> Result<()> {
         if cli.gif && bmp.frame_count > 1 {
             find_ffmpeg()?;
         }
+        // Decoded first: a damaged chunk must not cost the old frames.
+        let (frames, skipped) = decodable_frames(&bmp, kind, id)?;
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
         let stem = format!("{}-{}", kind.filename_stem(), id);
         remove_stale_frames(&out_dir, &stem)
             .with_context(|| format!("clearing old frames in {}", out_dir.display()))?;
-        let mut written = 0usize;
-        let mut skipped = 0usize;
-        let order = RowOrder::for_chunk_kind(kind.as_bytes());
-        for (frame_id, result) in (0..bmp.frame_count as usize)
-            .map(|i| bmp.decode_frame_in(i, order))
-            .enumerate()
-        {
-            match result {
-                Ok(frame) => {
-                    let name = format!("{stem}-frame-{frame_id}.png");
-                    let path = out_dir.join(&name);
-                    if let Err(e) = write_png(&path, &frame, &palette) {
-                        eprintln!("warn: {} write failed: {}", path.display(), e);
-                        skipped += 1;
-                    } else {
-                        written += 1;
-                    }
-                }
-                Err(e) => {
-                    eprintln!(
-                        "warn: {} {} frame {} decode failed: {}",
-                        kind, id, frame_id, e
-                    );
-                    skipped += 1;
-                }
-            }
+        for (frame_id, frame) in &frames {
+            let path = out_dir.join(format!("{stem}-frame-{frame_id}.png"));
+            write_png(&path, frame, &palette)
+                .with_context(|| format!("writing {}", path.display()))?;
         }
+        let written = frames.len();
         eprintln!(
             "wrote {written} frames ({skipped} skipped) into {}",
             out_dir.display()
@@ -289,28 +248,34 @@ fn main() -> Result<()> {
 
 /// Decode every frame with the chunk kind's row order; emit a warn
 /// line for any per-frame decode failure and return the
-/// successfully-decoded ones plus a skipped count. Used by both
-/// `--spritesheet` paths.
-fn decode_all_or_warn(bmp: &Bitmap<'_>, kind: FourCC, id: i32) -> (Vec<Frame>, usize) {
+/// successfully-decoded ones, with their numbers, plus a skipped
+/// count.
+fn decode_all_or_warn(bmp: &Bitmap<'_>, kind: FourCC, id: i32) -> (Vec<(usize, Frame)>, usize) {
     let order = RowOrder::for_chunk_kind(kind.as_bytes());
     let mut frames = Vec::with_capacity(bmp.frame_count as usize);
-    let mut skipped = 0usize;
-    for (frame_id, result) in (0..bmp.frame_count as usize)
-        .map(|i| bmp.decode_frame_in(i, order))
-        .enumerate()
-    {
-        match result {
-            Ok(f) => frames.push(f),
-            Err(e) => {
-                eprintln!(
-                    "warn: {} {} frame {} decode failed: {}",
-                    kind, id, frame_id, e
-                );
-                skipped += 1;
-            }
+    for frame_id in 0..bmp.frame_count as usize {
+        match bmp.decode_frame_in(frame_id, order) {
+            Ok(frame) => frames.push((frame_id, frame)),
+            Err(e) => eprintln!("warn: {kind} {id} frame {frame_id} decode failed: {e}"),
         }
     }
+    let skipped = bmp.frame_count as usize - frames.len();
     (frames, skipped)
+}
+
+/// [`decode_all_or_warn`] for a single chunk, which needs a frame.
+fn decodable_frames(
+    bmp: &Bitmap<'_>,
+    kind: FourCC,
+    id: i32,
+) -> Result<(Vec<(usize, Frame)>, usize)> {
+    let (frames, skipped) = decode_all_or_warn(bmp, kind, id);
+    if frames.is_empty() {
+        return Err(anyhow!(
+            "no decodable frames in {kind} {id} ({skipped} skipped)"
+        ));
+    }
+    Ok((frames, skipped))
 }
 
 fn load_palette(gff: &Gff, kind: Option<&str>, id: Option<i32>) -> Result<Palette> {

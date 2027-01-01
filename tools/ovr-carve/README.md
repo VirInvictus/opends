@@ -59,7 +59,7 @@ annotation.
 | Flag | Meaning |
 |---|---|
 | `-o, --output <FILE>` | Output path (default `<stem>.ovrflat.exe` beside the input) |
-| `--force` | Overwrite an existing output |
+| `--force` | Replace an existing output, but never the input |
 | `--map <FILE>` | Pre-generated `ovr-map --json` instead of running ovr-map; not with `--ovr-map` |
 | `--ovr-map <PATH>` | Path to `ovr-map.py` (default: the repo-tree sibling; `$OVR_MAP_PY` overrides) |
 | `--load-segment <N>` | MZ load segment the rewritten words assume (default `0x1000`) |

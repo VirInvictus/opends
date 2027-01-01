@@ -4,6 +4,50 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## image-extract v0.8.0 (2027-01-01): Refuse oversized PNGs and report failed writes
+
+- `image-pack` refuses a PNG over 512x255, or an empty one, by its header. A
+  small file could make it ask for 4 GiB first (#164).
+- A full disk is an error. The last block of a PNG could get lost with exit
+  code 0. With `--all` and `--frames-all`, a file that cannot be written now
+  ends the run; it was only a warning (#164).
+- `--frames-all` decodes before it deletes the old frames. A chunk without a
+  single good frame is an error and the old frames stay (#164).
+- `--kind` can be lowercase (#164).
+- `--gif` replaces an old GIF only when the new one is complete (#173).
+- Library: new `write_pixels`, which writes every PNG of our tools (#177).
+
+## region-render v0.13.0 (2027-01-01): Report failed writes and check the output first
+
+- A full disk is an error. The last block of a PNG could get lost with exit
+  code 0 (#164).
+- `--gif` with a folder as `-o` stops before it renders anything, and an old
+  GIF is replaced only when the new one is complete (#164, #173).
+- The kind in `--palette FILE:KIND:ID` can be lowercase (#164).
+- Library: `write_png_frame` is gone and `overlay::draw_text` is private;
+  nothing used them (#178). `RegionError::Png` holds an `ImageError`, and
+  `RegionError::Io` is gone.
+
+## font-extract v0.2.0 (2027-01-01): Check the manifest before reading glyphs
+
+- `font-pack` checks the glyph codes and widths in `manifest.json`, and that the
+  GFF has the font, before it reads 256 pictures (#173).
+- Library: `translit::decode_to_display` is gone; nothing used it (#178).
+
+## ovr-carve v0.1.5 (2027-01-01): Never overwrite the input program
+
+- `-o` may not name the input, not even with `--force` or through a link: the
+  result does not run as a game (#166).
+- An existing output is refused before the slow part starts, and a link that
+  leads nowhere counts as one (#166).
+- With `--force`, the old output is replaced only when the new one is
+  complete (#166).
+
+## opends v0.2.1 (2027-01-01): Refuse folders with a clear message
+
+- `opends inspect` on a folder says so. A folder called `DARKRUN.GFF` was passed
+  on as a saved game (#166).
+
 ## gpl-text v0.4.0 (2027-01-01): Translate object and spell names
 
 - New: `gpl-text names-export` and `names-import`. They put the names of

@@ -48,6 +48,7 @@ opends find "Magnolia" .games/ds2/GPLDATA.GFF
 | PNG signature, ColorType Indexed       | indexed PNG | inline summary + `image-pack` pointer |
 | PNG signature, other ColorType         | non-indexed PNG | inline summary + conversion hint |
 | Anything else                          | unknown     | prints magic bytes, exits |
+| A folder, whatever its name            | none        | an error |
 
 Other subcommands are thin wrappers:
 

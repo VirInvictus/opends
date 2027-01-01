@@ -90,6 +90,15 @@ pub type Result<T> = std::result::Result<T, ImageError>;
 /// 4 GiB (opends #142).
 pub const MAX_FRAME_PIXELS: usize = 1 << 24;
 
+/// Largest frame that DS1 RLE can hold. Row numbers are u8 and 0xFF is
+/// the reserved frame terminator: a height of 256 would emit row 255 as
+/// 0xFF and silently truncate the frame at the row before last, and
+/// anything taller wraps modulo 256, duplicating row headers. Span
+/// columns are 9-bit (0..=511 via the startx high flag), so a wider row
+/// wraps columns onto earlier ones.
+pub const MAX_RLE_WIDTH: u16 = 512;
+pub const MAX_RLE_HEIGHT: u16 = 255;
+
 /// One RGB color entry. 8-bit channels after the 6-bit → 8-bit
 /// `INTENSITY_MULTIPLIER` scaling that libgff applies on load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,9 +289,6 @@ impl<'a> Bitmap<'a> {
         })
     }
 
-    /// Decode a single frame into palette indices. Returns
-    /// `(Frame, used_palette_or_none)`. Frames whose type is
-    /// `PLAN` or otherwise unknown return `UnsupportedFrameType`.
     /// Decode a single frame with the world-class row order (the
     /// libgff historical behavior). UI chunk classes (`BMP `,
     /// `PORT`, `ICON`) must instead use [`Bitmap::decode_frame_in`]
@@ -328,46 +334,26 @@ impl<'a> Bitmap<'a> {
             self.bytes[frame_offset + 7],
             self.bytes[frame_offset + 8],
         ];
-        let frame_type = match &type_bytes {
-            b"PLNR" => FrameType::Plnr,
-            b"PLAN" => FrameType::Plan,
-            _ => FrameType::Ds1Rle,
+        let (frame_type, indices) = match &type_bytes {
+            b"PLNR" => (
+                FrameType::Plnr,
+                decode_plnr(self.bytes, frame_offset, width, height)?,
+            ),
+            b"PLAN" => (
+                FrameType::Plan,
+                decode_plan(self.bytes, frame_offset, width, height)?,
+            ),
+            _ => (
+                FrameType::Ds1Rle,
+                decode_ds1_rle_in(self.bytes, frame_offset + 4, width, height, row_order)?,
+            ),
         };
-
-        match frame_type {
-            FrameType::Ds1Rle => {
-                let indices =
-                    decode_ds1_rle_in(self.bytes, frame_offset + 4, width, height, row_order)?;
-                Ok(Frame {
-                    width,
-                    height,
-                    frame_type,
-                    indices,
-                })
-            }
-            FrameType::Plnr => {
-                let indices = decode_plnr(self.bytes, frame_offset, width, height)?;
-                Ok(Frame {
-                    width,
-                    height,
-                    frame_type,
-                    indices,
-                })
-            }
-            FrameType::Plan => {
-                let indices = decode_plan(self.bytes, frame_offset, width, height)?;
-                Ok(Frame {
-                    width,
-                    height,
-                    frame_type,
-                    indices,
-                })
-            }
-            FrameType::Unknown(bytes) => Err(ImageError::UnsupportedFrameType {
-                frame: frame_id,
-                kind: String::from_utf8_lossy(&bytes).into_owned(),
-            }),
-        }
+        Ok(Frame {
+            width,
+            height,
+            frame_type,
+            indices,
+        })
     }
 }
 
@@ -812,22 +798,22 @@ pub fn encode_bitmap_rle_in(frames: &[Frame], row_order: RowOrder) -> Result<Vec
                 kind: "STRP".to_string(),
             });
         }
-        // DS1 RLE row numbers are u8 and 0xFF is the reserved frame
-        // terminator: a height of 256 would emit row 255 as 0xFF and
-        // silently truncate the frame at the row before last, and
-        // anything taller wraps modulo 256, duplicating row headers.
-        // Span columns are 9-bit (0..=511 via the startx high flag),
-        // so a wider row wraps columns onto earlier ones.
-        if f.height > 255 {
+        if f.height > MAX_RLE_HEIGHT {
             return Err(ImageError::UnsupportedFrameType {
                 frame: i,
-                kind: format!("DS1 RLE height {} exceeds maximum supported 255", f.height),
+                kind: format!(
+                    "DS1 RLE height {} exceeds maximum supported {MAX_RLE_HEIGHT}",
+                    f.height
+                ),
             });
         }
-        if f.width > 512 {
+        if f.width > MAX_RLE_WIDTH {
             return Err(ImageError::UnsupportedFrameType {
                 frame: i,
-                kind: format!("DS1 RLE width {} exceeds maximum supported 512", f.width),
+                kind: format!(
+                    "DS1 RLE width {} exceeds maximum supported {MAX_RLE_WIDTH}",
+                    f.width
+                ),
             });
         }
     }
@@ -1088,18 +1074,46 @@ impl<'a> BigEndianBitChomper<'a> {
 
 // ---------- PNG writer ----------
 
+/// What [`write_pixels`] can write, 8 bits per sample.
+pub enum Pixels<'a> {
+    Gray(&'a [u8]),
+    Rgb(&'a [u8]),
+    Indexed(&'a [u8], &'a Palette),
+}
+
 /// Write a [`Frame`] to a PNG file at `path`, using the given
 /// palette. The PNG is palette-indexed (8 bits per pixel) for
 /// fidelity with the source format.
 pub fn write_png(path: &Path, frame: &Frame, palette: &Palette) -> Result<()> {
-    let file = std::fs::File::create(path)?;
-    let w = std::io::BufWriter::new(file);
-    let mut encoder = png::Encoder::new(w, frame.width as u32, frame.height as u32);
-    encoder.set_color(png::ColorType::Indexed);
+    let pixels = Pixels::Indexed(&frame.indices, palette);
+    write_pixels(path, frame.width.into(), frame.height.into(), pixels)
+}
+
+/// Write a `width` x `height` PNG to `path`. The PNG writers of all our
+/// tools end here, so that none of them misses a full disk (opends #164).
+pub fn write_pixels(path: &Path, width: u32, height: u32, pixels: Pixels<'_>) -> Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut encoder = png::Encoder::new(file, width, height);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_palette(palette.as_rgb_bytes().to_vec());
+    let samples = match pixels {
+        Pixels::Gray(samples) => {
+            encoder.set_color(png::ColorType::Grayscale);
+            samples
+        }
+        Pixels::Rgb(samples) => {
+            encoder.set_color(png::ColorType::Rgb);
+            samples
+        }
+        Pixels::Indexed(samples, palette) => {
+            encoder.set_color(png::ColorType::Indexed);
+            encoder.set_palette(palette.as_rgb_bytes().to_vec());
+            samples
+        }
+    };
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(&frame.indices)?;
+    writer.write_image_data(samples)?;
+    // Dropping the writer would hide an error in the last block.
+    writer.finish()?;
     Ok(())
 }
 

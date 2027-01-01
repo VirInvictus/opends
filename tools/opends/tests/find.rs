@@ -202,6 +202,20 @@ fn paths_starting_with_a_dash_stay_paths() {
     assert!(String::from_utf8_lossy(&result.stdout).contains("GPL-3"));
 }
 
+/// opends #166.
+#[test]
+fn inspect_refuses_folders_whatever_their_name() {
+    let workspace = Workspace::new("folder");
+    for name in ["DARKRUN.GFF", "SAVE01.SAV", "plain"] {
+        fs::create_dir(workspace.0.join(name)).unwrap();
+        let result = workspace.opends(&["inspect", name]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(stderr.contains(&format!("{name} is a folder")), "{stderr}");
+        assert!(!stderr.contains("dispatching"), "{stderr}");
+    }
+}
+
 #[test]
 fn truncated_png_headers_are_not_a_crash() {
     let workspace = Workspace::new("png");
