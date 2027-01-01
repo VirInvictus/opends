@@ -70,11 +70,10 @@ TEXT_VAR_KINDS = {"gstring", "lstring"}
 # populated by `gpl_string_copy` (0x0A) writes inside each chunk;
 # v0.4.0 tracks those writes path-by-path and resolves reads to
 # the most-recently-written source on the active path.
-RESOLVABLE_VAR_KINDS = {"gstring", "lstring"}
 
-# Number of LSTR slots tracked by the runtime. Matches libgff
-# `include/gff/str.h` `MAXLSTRINGS`.
-MAX_LSTR_SLOTS = 10
+# A chunk file name without its suffix: "GPL-7", or "GPL--1" for a
+# negative id.
+CHUNK_STEM = re.compile(r"(.+?)-(-?[0-9]+)")
 
 # Opcode that writes into an LSTR variable: `gpl_string_copy`
 # (0x0A). `param[0]` is the destination (LSTR variable),
@@ -152,13 +151,16 @@ def run_gpl_disasm(file: Path, gpl_disasm: str, tmpdir: Path) -> list[dict]:
     for p in sorted(tmpdir.iterdir()):
         if p.suffix != ".json":
             continue
-        stem = p.stem  # e.g. "GPL-7" or "MAS-12"
-        kind_prefix, _, id_str = stem.rpartition("-")
-        if not kind_prefix or not id_str.isdigit():
+        named = CHUNK_STEM.fullmatch(p.stem)
+        if not named:
             continue
+        kind_prefix, id_str = named.groups()
         # FOURCC restore: gpl-disasm strips the trailing space.
         kind_full = (kind_prefix + " ") if len(kind_prefix) == 3 else kind_prefix
-        disasm = json.loads(p.read_text())
+        try:
+            disasm = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise RuntimeError(f"gpl-disasm wrote bad JSON in {p.name}: {e}") from None
         out.append(
             {
                 "chunk_kind": kind_full,
@@ -185,17 +187,15 @@ def load_text_chunks(resource_gff: Path, gff_cat: str) -> dict[int, str]:
                 f"gff-cat failed (exit {result.returncode}): {result.stderr.strip()}"
             )
         for p in sorted(Path(tmpdir).iterdir()):
-            if not p.stem.startswith("TEXT-"):
-                continue
-            id_str = p.stem.split("-", 1)[1]
-            if not id_str.isdigit():
+            named = CHUNK_STEM.fullmatch(p.stem)
+            if not named or named[1] != "TEXT":
                 continue
             raw = p.read_bytes()
             # Trailing CRLF is the chunk terminator; strip and
             # normalise any internal CRLF to LF for JSON cleanliness.
             text = raw.rstrip(b"\r\n").decode("latin-1", errors="replace")
             text = text.replace("\r\n", "\n")
-            texts[int(id_str)] = text
+            texts[int(named[2])] = text
     return texts
 
 
@@ -1398,21 +1398,40 @@ def load_speakers(path: Path) -> dict[int, dict[str, Any]]:
         name     = "Iniya"
         notes    = "..."
 
-    Missing file is OK (returns empty dict). The transcript and
-    HTML emitters fall back to `"GPL chunk N"` when no row
-    matches.
+    The ids are those of GPL chunks. The transcript and HTML
+    emitters fall back to `"GPL chunk N"` when no row matches.
+    Raises `OSError` or `ValueError` on a file it cannot use.
     """
-    if not path.is_file():
-        return {}
     import tomllib  # stdlib in 3.11+
 
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    rows = data.get("speaker", [])
+    try:
+        rows = tomllib.loads(path.read_text(encoding="utf-8")).get("speaker", [])
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise ValueError(f"{path}: `speaker` must be [[speaker]] tables")
     out: dict[int, dict[str, Any]] = {}
     for row in rows:
-        if "chunk_id" in row and "name" in row:
-            out[int(row["chunk_id"])] = row
+        if "chunk_id" not in row or "name" not in row:
+            continue
+        texts = (row["name"], row.get("notes", ""))
+        if type(row["chunk_id"]) is not int or not all(
+            isinstance(t, str) for t in texts
+        ):
+            raise ValueError(
+                f"{path}: a speaker needs an integer chunk_id, and text for"
+                f" name and notes: {row}"
+            )
+        out[row["chunk_id"]] = row
     return out
+
+
+def speaker_of(
+    chunk: dict[str, Any], speakers: dict[int, dict[str, Any]]
+) -> dict[str, Any]:
+    """The speakers.toml row for a chunk. GPL and MAS chunks share their
+    numbers, and only GPL chunks have speakers."""
+    return speakers.get(chunk["id"], {}) if chunk["kind"] == "GPL " else {}
 
 
 def render_transcript(
@@ -1422,7 +1441,7 @@ def render_transcript(
 
     One section per GPL chunk that has at least one string. Each
     section header pairs the chunk id with the curated speaker
-    name (or `"GPL chunk N"` if no curation row). Lines are
+    name (or `"GPL chunk N"` / `"MAS chunk N"` if there is none). Lines are
     emitted in source-byte order with the speaker label and the
     decoded string.
 
@@ -1444,15 +1463,15 @@ def render_transcript(
         strings = c.get("strings", [])
         if not strings:
             continue
-        cid = c["id"]
-        speaker = speakers.get(cid, {}).get("name") if isinstance(cid, int) else None
+        speaker_row = speaker_of(c, speakers)
+        speaker = speaker_row.get("name")
         header = f"## {c['chunk']}: {speaker}" if speaker else f"## {c['chunk']}"
         out.append(header)
-        if speaker and (notes := speakers.get(cid, {}).get("notes")):
+        if speaker and (notes := speaker_row.get("notes")):
             out.append(f"  ({notes})")
         out.append("")
         for s in strings:
-            label = speaker or f"GPL chunk {cid}"
+            label = speaker or f"{c['kind'].strip()} chunk {c['id']}"
             value = (s.get("value") or "").strip()
             if s.get("unresolved"):
                 out.append(f"  [unresolved] {label}: ?")
@@ -1534,17 +1553,14 @@ def render_html(summary: dict[str, Any], speakers: dict[int, dict[str, Any]]) ->
         strings = c.get("strings", [])
         if not strings:
             continue
-        cid = c["id"]
-        speaker_row = speakers.get(cid, {}) if isinstance(cid, int) else {}
+        speaker_row = speaker_of(c, speakers)
         speaker = speaker_row.get("name")
         chunk_label = _html_escape(c["chunk"])
         header = f"{chunk_label}: {_html_escape(speaker)}" if speaker else chunk_label
         parts.append(f"<details><summary>{header} ({len(strings)} lines)</summary>")
         if notes := speaker_row.get("notes"):
             parts.append(f'<p class="notes">{_html_escape(notes)}</p>')
-        speaker_label = (
-            _html_escape(speaker) if speaker else f"GPL chunk {_html_escape(str(cid))}"
-        )
+        speaker_label = _html_escape(speaker or f"{c['kind'].strip()} chunk {c['id']}")
         for s in strings:
             unresolved = bool(s.get("unresolved"))
             cls = "line unresolved" if unresolved else "line"
@@ -1710,7 +1726,11 @@ def selftest() -> int:
                 "dash = sys.argv.index('--')\n"
                 "if sys.argv[dash + 1] == 'broken.gff': sys.exit('bad file')\n"
                 "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                "if sys.argv[dash + 1] == 'cut.gff':\n"
+                "    sys.exit((out / 'GPL-1.json').write_text('{') - 1)\n"
                 f"for k, v in json.load(open({str(fixture)!r})).items():\n"
+                "    if sys.argv[dash + 1] == 'negative.gff':\n"
+                "        k = k.replace('-', '--')\n"
                 "    (out / (k + '.json')).write_text(json.dumps(v))\n",
                 100,
             )
@@ -1720,10 +1740,12 @@ def selftest() -> int:
                 "assert sys.argv[-2] == '--'\n"
                 "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
                 "(out / 'TEXT-5.bin').write_bytes(b'Shared\\r\\ntext\\r\\n')\n"
+                "(out / 'TEXT--5.bin').write_bytes(b'Below zero')\n"
                 "(out / 'GPL-5.bin').write_bytes(b'x')\n",
                 100,
             )
-            for name in ("-game.gff", "text.gff", "broken.gff"):
+            inputs = ("-game.gff", "text.gff", "broken.gff", "cut.gff", "negative.gff")
+            for name in inputs:
                 Path(name).touch()
 
             code, out, err = run("--text-source", "text.gff", "--", "-game.gff")
@@ -1762,6 +1784,16 @@ def selftest() -> int:
             # A kind-2 string is shown as the original engine reads it.
             check(block["lines"][-1]["sub_type"], "uncompressed", "kind-2 string")
 
+            texts = load_text_chunks(
+                Path("text.gff"), str(target / "debug" / "gff-cat")
+            )
+            check(texts, {5: "Shared\ntext", -5: "Below zero"}, "TEXT chunks")
+            code, out, _ = run("negative.gff")
+            got = [(c["chunk"], c["kind"], c["id"]) for c in json.loads(out)["chunks"]]
+            want = [("GPL--1", "GPL ", -1), ("GPL--2", "GPL ", -2)]
+            want += [("MAS--1", "MAS ", -1), ("MAS--2", "MAS ", -2)]
+            check((code, got), (0, want), "negative chunk ids")
+
             code, out, _ = run("text.gff", "--grep", "^Magnolia$")
             got = [c["chunk"] for c in json.loads(out)["chunks"]]
             check((code, got), (0, ["MAS-1"]), "--grep")
@@ -1780,6 +1812,9 @@ def selftest() -> int:
                 "  [unresolved] A <b>: ?",
                 "## GPL-2",
                 "  GPL chunk 2: From the caller",
+                # Chunk 1's speaker is GPL-1's, not MAS-1's (#168).
+                "## MAS-1",
+                "  MAS chunk 1: Magnolia",
             ):
                 check(line in out.splitlines(), True, f"transcript line {line!r}")
             code, _, _ = run(*common, "html", "-o", "page.html")
@@ -1789,6 +1824,26 @@ def selftest() -> int:
             check("A &lt;b&gt;:" in page, True, "HTML speaker")
             check("<Hail>" in page or "<b>" in page, False, "raw markup in HTML")
             check("(unresolved reference)" in page, True, "HTML unresolved line")
+            check("MAS chunk 1:</span> Magnolia" in page, True, "HTML MAS label")
+            check("<summary>MAS-1 (" in page, True, "HTML MAS heading")
+
+            for name, text in (
+                ("absent.toml", None),
+                ("syntax.toml", "[[speaker"),
+                ("table.toml", "[speaker]\nchunk_id = 1"),
+                ("id.toml", '[[speaker]]\nchunk_id = "1"\nname = "A"'),
+                ("name.toml", "[[speaker]]\nchunk_id = 1\nname = 2"),
+            ):
+                if text is not None:
+                    Path(name).write_text(text)
+                code, out, err = run("text.gff", "--format", "html", "--speakers", name)
+                check((code, out), (2, ""), f"--speakers {name}")
+                check(err.startswith("error: ") and name in err, True, f"{name}: {err}")
+            check(run("text.gff", "--format", "html")[0], 0, "no default speakers")
+            code, _, err = run("cut.gff")
+            check((code, "GPL-1.json" in err), (2, True), f"cut JSON: {err}")
+            code, _, err = run("text.gff", "-o", "absent/out.json")
+            check((code, err[:7]), (2, "error: "), f"unwritable -o: {err}")
 
             check(run()[0], 2, "no file")
             check(run("absent.gff")[0], 2, "missing file")
@@ -1877,7 +1932,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--speakers",
         type=Path,
-        default=HERE / "syms" / "speakers.toml",
+        default=None,
         help="curated chunk-id → NPC name TOML (default: "
         "tools/dialog-extract/syms/speakers.toml). Transcript / "
         "HTML emitters use it to label speakers.",
@@ -1908,14 +1963,26 @@ def main(argv: list[str] | None = None) -> int:
             return missing_binary("gff-cat", args.gff_cat)
         try:
             text_chunks = load_text_chunks(args.text_source, gff_cat)
-        except RuntimeError as e:
+        except (RuntimeError, OSError) as e:
             print(f"error: loading text source: {e}", file=sys.stderr)
+            return 2
+
+    speakers: dict[int, dict[str, Any]] = {}
+    speakers_path = args.speakers
+    if speakers_path is None:
+        default = HERE / "syms" / "speakers.toml"
+        speakers_path = default if default.is_file() else None
+    if args.format != "json" and speakers_path is not None:
+        try:
+            speakers = load_speakers(speakers_path)
+        except (OSError, ValueError) as e:
+            print(f"error: loading speakers: {e}", file=sys.stderr)
             return 2
 
     try:
         with tempfile.TemporaryDirectory(prefix="dialog-extract-disasm-") as tmpdir:
             disasm_results = run_gpl_disasm(args.file, gpl_disasm, Path(tmpdir))
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
@@ -1939,17 +2006,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.format == "json":
         indent = 2 if args.pretty else None
         text = json.dumps(summary, indent=indent, ensure_ascii=False)
+    elif args.format == "transcript":
+        text = render_transcript(summary, speakers)
     else:
-        speakers = load_speakers(args.speakers)
-        if args.format == "transcript":
-            text = render_transcript(summary, speakers)
-        else:
-            text = render_html(summary, speakers)
+        text = render_html(summary, speakers)
 
     if args.output is None:
         sys.stdout.write(text + "\n")
     else:
-        args.output.write_text(text + "\n", encoding="utf-8")
+        try:
+            args.output.write_text(text + "\n", encoding="utf-8")
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     # v0.5.0: print LSTR-resolution stats to stderr so a corpus
     # run shows the v0.4 -> v0.5 improvement at a glance.
     stats = summary.get("lstr_stats") or {}

@@ -201,6 +201,132 @@ def check_short_and_unknown_chunks(root):
                 raise AssertionError(f"{key} accepted {value}")
 
 
+def check_raw_hex_edits(root):
+    """Opaque chunks take an edit of either hex field (#171)."""
+    save, dump, out = (root / f"raw.{ext}" for ext in ("gff", "json", "out"))
+    long = bytes(range(200))
+    kinds = ("SAVE", "ETAB", "SPST", "CACT", "PREF", "GREQ", "GMAP")
+    chunks = [(k, n, body) for k in kinds for n, body in ((1, b"abcd"), (2, long))]
+    save.write_bytes(save_inspect.write_gff(HEADER, chunks))
+    shown = save_inspect.summarise(save_inspect.parse_gff(save))
+    for i, (kind, n, body) in enumerate(chunks):
+        assert save_inspect.encode_chunk(shown["chunks"][i]) == body, (kind, n)
+        full_key = "_full_raw_hex" if kind == "GMAP" else "_raw_bytes_hex"
+        for key in ("raw_hex", full_key):
+            edited = json.loads(json.dumps(shown))
+            if key not in edited["chunks"][i]:
+                continue  # a short unknown chunk has no full copy
+            edited["chunks"][i][key] = "01020304"
+            dump.write_text(json.dumps(edited), encoding="utf-8")
+            save_inspect.save_edit(dump, save, out, take_backup=False, dry_run=False)
+            got = [c["bytes"] for c in save_inspect.parse_gff(out)["chunks"]]
+            want = [b for _, _, b in chunks]
+            want[i] = b"\1\2\3\4"
+            assert got == want, (kind, n, key)
+
+    # The bytes after a PSIN's seven types have a full copy too.
+    save.write_bytes(save_inspect.write_gff(HEADER, [("PSIN", 1, long)]))
+    edited = save_inspect.summarise(save_inspect.parse_gff(save))
+    edited["chunks"][0]["_full_trailing_hex"] = "0102"
+    dump.write_text(json.dumps(edited), encoding="utf-8")
+    save_inspect.save_edit(dump, save, out, take_backup=False, dry_run=False)
+    (got,) = save_inspect.parse_gff(out)["chunks"]
+    assert got["bytes"] == long[:7] + b"\1\2", got
+    save.write_bytes(save_inspect.write_gff(HEADER, chunks))
+
+    # Without the full copy the preview of a short chunk is enough.
+    edited = json.loads(json.dumps(shown))
+    del edited["chunks"][0]["_raw_bytes_hex"]
+    assert save_inspect.encode_chunk(edited["chunks"][0]) == b"abcd"
+
+    def refused(edit):
+        dump.write_text(json.dumps(edit), encoding="utf-8")
+        rc, text = quiet(
+            save_inspect.main, ["save-edit", str(dump), str(save), "-o", str(out)]
+        )
+        assert rc == 2 and text.startswith("error: "), (edit, text)
+
+    for bad in ([], ["chunks"], {"chunks": 1}, {"chunks": [1] * len(chunks)}):
+        refused(bad)
+    for key, value in (("raw_hex", 5), ("raw_hex", "xyz"), ("raw_hex", ["01"])):
+        edited = json.loads(json.dumps(shown))
+        edited["chunks"][0][key] = value
+        refused(edited)
+
+
+def check_duplicate_ids(root):
+    """Two chunks with one kind and id keep their own bytes (#171)."""
+    path, out = root / "twice.gff", root / "twice.out"
+    chunks = [("TEST", 1, b"first"), ("TEST", 1, b"2nd"), ("TEST", 2, b"third")]
+    path.write_bytes(save_inspect.write_gff(HEADER, chunks))
+    got = save_inspect.parse_gff(path)["chunks"]
+    assert [(c["kind"], c["id"], c["bytes"]) for c in got] == chunks, got
+
+    def char(name):
+        combat = bytearray(58)
+        combat[40 : 40 + len(name)] = name
+        return b"".join(
+            struct.pack("<bbhhhh", action, 2, 0, 0, 0, len(body)) + body
+            for action, body in ((1, bytes(combat)), (1, bytes(72)), (-1, b""))
+        )
+
+    chunks = [("CHAR", 1, char(b"Anna")), ("CHAR", 1, char(b"Bert"))]
+    path.write_bytes(save_inspect.write_gff(HEADER, chunks))
+    rc, text = quiet(
+        save_inspect.main,
+        ["edit-pc", str(path), "--pc", "1", "--hp", "9", "-o", str(out)],
+    )
+    assert rc == 0, text
+    first, second = (c["bytes"] for c in save_inspect.parse_gff(out)["chunks"])
+    assert first == chunks[0][2], "the other PC with this id was replaced"
+    assert b"Bert" in second and second[10:12] == b"\x09\0"
+
+
+def check_cut_items_and_bad_paths(root):
+    """Cut-off items and unusable paths end in a message (#171)."""
+    path = root / "cutitem.gff"
+    char = b"".join(
+        struct.pack("<bbhhhh", action, 3, 1, 0, 0, len(body)) + body
+        for action, body in (
+            (1, bytes(58)),
+            (1, bytes(72)),
+            (2, b"\x05"),
+            (-1, b""),
+        )
+    )
+    path.write_bytes(save_inspect.write_gff(HEADER, [("CHAR", 1, char)]))
+    rc, text = quiet(save_inspect.main, ["list-items", str(path), "--pc", "0"])
+    assert rc == 0 and "1 item(s)" in text and " ? " in text, text
+    rc, text = quiet(save_inspect.main, ["find-empty-slots", str(path)])
+    assert rc == 1 and "no quantity-0 slots" in text, text
+    rc, text = quiet(
+        save_inspect.main, ["edit-pc", str(path), "--pc", "0", "--hp", "1"]
+    )
+    assert rc == 2 and "malformed or missing field" in text, text
+
+    good, folder, nowhere = str(path), str(root), str(root / "absent" / "x")
+    semantic = load_script("save-semantic-diff.py")
+    fields = root / "fields.toml"
+    fields.write_text("[[field]\n")
+    for fn, argv in (
+        (save_inspect.main, [folder]),
+        (save_inspect.main, [good, "-o", nowhere]),
+        (save_inspect.main, ["diff", folder, good]),
+        (save_inspect.main, ["diff", good, good, "-o", nowhere]),
+        (save_inspect.main, ["save-diff", good, folder]),
+        (save_inspect.main, ["save-diff", good, good, "-o", nowhere]),
+        (save_inspect.main, ["roundtrip", folder]),
+        (save_inspect.main, ["list-pcs", folder]),
+        (save_inspect.main, ["list-items", folder, "--pc", "0"]),
+        (save_inspect.main, ["find-empty-slots", folder]),
+        (save_inspect.main, ["edit-pc", folder, "--pc", "0", "--hp", "1"]),
+        (semantic.main, [good, good, "--fields", nowhere]),
+        (semantic.main, [good, good, "--fields", str(fields)]),
+    ):
+        rc, text = quiet(fn, argv)
+        assert rc == 2 and text.startswith("error: "), (argv, rc, text)
+
+
 def check_dry_run_parity(root):
     """A dry run refuses whatever the real run would (#93)."""
 
@@ -346,12 +472,41 @@ def check_party_edit(root):
     link.unlink()
     assert sorted(root.iterdir()) == files, "a refused edit left a backup"
 
+    # A failed second file leaves neither half an edit nor half a backup.
+    real_write = party.SI.write_atomic
+
+    def no_save01(path, data):
+        if path == save01:
+            raise OSError("disk full")
+        real_write(path, data)
+
+    for argv in (("edit", "0", "--hp", "5"), ("restore",)):
+        before = darkrun.read_bytes(), save01.read_bytes()
+        with patch.object(party.SI, "write_atomic", no_save01):
+            rc, text = run(*argv)
+        assert rc == 2 and "disk full" in text, text
+        assert "restored" not in text, text
+        assert (darkrun.read_bytes(), save01.read_bytes()) == before, argv
+    files = sorted(root.iterdir())
+    try:
+        party.backup_pair([darkrun, root / "absent.sav"])
+    except OSError:
+        pass
+    else:
+        raise AssertionError("backed up a missing file")
+    assert sorted(root.iterdir()) == files, "a partial backup was left"
+
     refuses("--str", "999")
     refuses("--hp", "40000")
     write(save01, 8, name=b"Other")
     refuses("--hp", "5")
     write(save01, 8, char_len=40)
     refuses("--xp", "5")
+    write(darkrun, 8, name=b"")
+    for who in ("0", "hero"):
+        rc, text = run("show", who)
+        assert rc != 0 and "no party PCs" in text, text
+    write(darkrun, 8)
     save01.write_bytes(save01.read_bytes()[:-20])
     refuses("--hp", "5")
 
@@ -372,6 +527,9 @@ def main():
         check_game_specific_save_annotations(save, out)
         check_corrupt_inputs(root)
         check_short_and_unknown_chunks(root)
+        check_raw_hex_edits(root)
+        check_duplicate_ids(root)
+        check_cut_items_and_bad_paths(root)
         check_dry_run_parity(root)
         check_atomic_write(root)
         check_multi_record_clusters()

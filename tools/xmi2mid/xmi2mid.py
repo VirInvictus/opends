@@ -36,13 +36,16 @@ Conversion policy (documented, deliberate):
 
 Stdlib-only. Inputs are raw payload files (what audio-extract dumps
 as *.xmi). Exit codes: 0 ok, 1 per-file conversion errors recorded,
-2 bad input paths.
+2 a file that cannot be read or written.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import os
 import struct
 import sys
 from collections import Counter
@@ -568,6 +571,21 @@ def selftest() -> int:
         assert (out / "theme-audio.mid").is_file()
         assert (out / "theme-audio-2.mid").is_file()
 
+        # A bare name belongs to the current folder (#169).
+        cwd = Path.cwd()
+        os.chdir(root / "A" / "audio")
+        try:
+            bare = _output_stems([Path("theme.xmi"), Path("sub/theme.xmi")])
+        finally:
+            os.chdir(cwd)
+        assert bare == ["theme-audio", "theme-sub"], bare
+
+        for blocked in (root / inputs[0], root / inputs[0] / "sub"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = main([str(root / inputs[1]), "--out", str(blocked)])
+            assert rc == 2 and err.getvalue().startswith("error: "), err.getvalue()
+
     print(f"xmi2mid {VERSION} selftest ok")
     return 0
 
@@ -577,7 +595,7 @@ def _output_stems(files: list[Path]) -> list[str]:
     preferred = [
         path.stem
         if counts[path.stem.casefold()] == 1
-        else f"{path.stem}-{path.parent.name}"
+        else f"{path.stem}-{path.parent.resolve().name}"
         for path in files
     ]
     # Reserve natural names and preferred names before allocating suffixes.
@@ -622,6 +640,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: not a file: {f}", file=sys.stderr)
             return 2
 
+    try:
+        return _convert_all(args)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _convert_all(args: argparse.Namespace) -> int:
     stems = _output_stems(args.files)
     args.out.mkdir(parents=True, exist_ok=True)
     had_errors = False
@@ -636,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
         midi_path = args.out / f"{stem}.mid"
         json_path = args.out / f"{stem}.xmi.json"
         midi_path.write_bytes(midi)
-        json_path.write_text(json.dumps(sidecar, indent=2) + "\n")
+        json_path.write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
         print(
             f"{f.name}: {sidecar['total_ticks']} ticks ({sidecar['duration_s']} s),"
             f" {len(sidecar['rbrn_branches'])} branches,"

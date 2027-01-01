@@ -14,6 +14,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -25,7 +26,8 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -88,6 +90,11 @@ def session_dir(target_game: str, session_name: str) -> Path:
     return state_root() / f"play-{target_game}-{check_name(session_name, 'session')}"
 
 
+def setup_target(dst: str) -> PurePosixPath:
+    """A `setup.copy_files` dst as a path below the C: overlay."""
+    return PurePosixPath(dst.replace("\\", "/").lstrip("/"))
+
+
 def dos_quote(path: Path) -> str:
     """Quote a host path for a DOSBox `-c` command, or refuse it.
 
@@ -133,10 +140,9 @@ class BugFixture:
         toml_path = bug_dir / "bug.toml"
         if not toml_path.exists():
             raise HarnessError(f"missing {toml_path}")
-        with toml_path.open("rb") as f:
-            data = tomllib.load(f)
-
         try:
+            with toml_path.open("rb") as f:
+                data = tomllib.load(f)
             return cls(
                 id=str(data["id"]),
                 target_game=str(data["target_game"]),
@@ -157,6 +163,8 @@ class BugFixture:
             )
         except KeyError as e:
             raise HarnessError(f"{toml_path} missing required field {e}") from None
+        except (AttributeError, TypeError, ValueError) as e:
+            raise HarnessError(f"{toml_path} is not a valid fixture: {e}") from None
 
     def validate(self) -> None:
         check_name(self.id, "fixture id")
@@ -173,6 +181,21 @@ class BugFixture:
             and self.min_runtime_seconds > self.timeout_seconds
         ):
             raise HarnessError("min_runtime_seconds cannot exceed timeout_seconds")
+        for i, entry in enumerate(self.copy_files):
+            what = f"setup.copy_files[{i}]"
+            if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(key), str) for key in ("src", "dst")
+            ):
+                raise HarnessError(f"{what} needs a src and a dst string")
+            if ".." in setup_target(entry["dst"]).parts:
+                raise HarnessError(f"{what}: dst {entry['dst']!r} leaves drive C:")
+        for i, entry in enumerate(self.keystrokes):
+            what = f"trigger.keystrokes[{i}]"
+            if not isinstance(entry, dict) or not isinstance(entry.get("send"), str):
+                raise HarnessError(f"{what} needs a send string")
+            at = entry.get("at_seconds")
+            if type(at) not in (int, float) or not 0 <= at < math.inf:
+                raise HarnessError(f"{what}: at_seconds must be a number >= 0")
 
 
 @dataclass
@@ -270,7 +293,7 @@ def stage_setup_files(fixture: BugFixture, overlay_dir: Path) -> None:
     """
     for entry in fixture.copy_files:
         src = fixture.bug_dir / entry["src"]
-        dst = overlay_dir / entry["dst"].replace("\\", "/").lstrip("/")
+        dst = overlay_dir / setup_target(entry["dst"])
         if not src.exists():
             raise HarnessError(f"setup source {src} missing")
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -393,7 +416,8 @@ class VideoRecorder:
 
     If the user has explicit GNOME-Wayland-only needs (no
     XWayland), this falls back gracefully: ffmpeg errors land
-    in the log and the run continues without video.
+    in `ffmpeg.log` beside the video, the last ones also in the
+    automation log, and the run continues without video.
     """
 
     def __init__(
@@ -401,6 +425,7 @@ class VideoRecorder:
     ) -> None:
         self.ffmpeg_bin = ffmpeg_bin
         self.output_path = output_path
+        self.log_path = output_path.with_name("ffmpeg.log")
         self.log_lines = log_lines
         self.proc: subprocess.Popen | None = None
 
@@ -427,16 +452,18 @@ class VideoRecorder:
             str(self.output_path),
         ]
         try:
-            self.proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-            )
+            # A file, not a pipe: a full pipe that nobody reads stops ffmpeg.
+            with self.log_path.open("wb") as log_file:
+                self.proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log_file,
+                )
             self.log_lines.append(
                 f"ffmpeg started (pid {self.proc.pid}) -> {self.output_path}"
             )
-        except FileNotFoundError as e:
+        except OSError as e:
             self.log_lines.append(f"ffmpeg not launchable: {e}")
             self.proc = None
 
@@ -456,6 +483,8 @@ class VideoRecorder:
         rc = self.proc.returncode
         size = self.output_path.stat().st_size if self.output_path.exists() else 0
         self.log_lines.append(f"ffmpeg stopped (rc={rc}, output size={size} bytes)")
+        messages = self.log_path.read_text(errors="replace").splitlines()
+        self.log_lines += [f"ffmpeg: {line}" for line in messages[-5:]]
 
 
 def run_dosbox(
@@ -561,6 +590,11 @@ def evaluate(fixture: BugFixture, result: RunResult) -> tuple[bool, list[str]]:
     """Check each expected-criterion. Returns (passed, reasons)."""
     reasons: list[str] = []
     ok = True
+
+    # After a timeout the code is that of the harness's own SIGTERM.
+    if not result.timed_out and result.exit_code != 0:
+        ok = False
+        reasons.append(f"DOSBox ended with an error (rc={result.exit_code})")
 
     if fixture.min_runtime_seconds is not None:
         if result.elapsed_seconds + 1e-3 < fixture.min_runtime_seconds:
@@ -798,6 +832,19 @@ def interpret_delta(report: dict) -> tuple[int, str]:
     )
 
 
+def new_diff_dir(bug_id: str) -> Path:
+    """A folder of its own for one --diff run, also within one second."""
+    base = f"diff-{bug_id}-{time.strftime('%Y%m%d-%H%M%S')}"
+    n = 1
+    while True:
+        parent = state_root() / (base if n == 1 else f"{base}-{n}")
+        try:
+            parent.mkdir(parents=True)
+            return parent
+        except FileExistsError:
+            n += 1
+
+
 def run_diff(
     fixture: "BugFixture",
     config_path: Path,
@@ -827,9 +874,7 @@ def run_diff(
         )
         return EXIT_HARNESS_ERROR
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    parent = state_root() / f"diff-{fixture.id}-{stamp}"
-    parent.mkdir(parents=True, exist_ok=True)
+    parent = new_diff_dir(fixture.id)
     print(f"=== {fixture.id} (differential capture) ===")
     print(f"  patch source : {patch_source}")
     print(f"  output       : {parent}")
@@ -945,6 +990,68 @@ def _selftest_mounts(check) -> None:
     check(refused(fixture.validate), "a fixture id with a path must refuse")
 
 
+def _selftest_fixtures(check) -> None:
+    """Fixture checks and verdicts (#170)."""
+    toml = """
+id = "demo"
+target_game = "ds1"
+[setup]
+copy_files = [{ src = "a", dst = '\\SUB\\A.CFG' }]
+[trigger]
+commands = ["dsun"]
+keystrokes = [{ at_seconds = 1.5, send = "Return" }]
+[expected]
+timeout_seconds = 5
+"""
+
+    def load(text: str) -> BugFixture | str:
+        (bug / "bug.toml").write_text(text)
+        try:
+            fixture = BugFixture.load(bug)
+            fixture.validate()
+        except HarnessError as e:
+            return str(e)
+        return fixture
+
+    with tempfile.TemporaryDirectory() as td:
+        bug, overlay = Path(td) / "bug", Path(td) / "overlay"
+        bug.mkdir()
+        (bug / "a").write_text("staged")
+        fixture = load(toml)
+        check(isinstance(fixture, BugFixture), f"a valid fixture: {fixture}")
+        stage_setup_files(fixture, overlay)
+        check((overlay / "SUB" / "A.CFG").is_file(), "setup files go below C:")
+
+        for old, new, want in (
+            ("\\SUB\\A.CFG", "..\\A.CFG", "leaves drive C:"),
+            ("\\SUB\\A.CFG", "/SUB/../../A.CFG", "leaves drive C:"),
+            ('src = "a", ', "", "needs a src and a dst"),
+            ("dst = '\\SUB\\A.CFG'", "dst = 1", "needs a src and a dst"),
+            ("at_seconds = 1.5, ", "", "at_seconds must be"),
+            ("at_seconds = 1.5", "at_seconds = inf", "at_seconds must be"),
+            ("at_seconds = 1.5", 'at_seconds = "1"', "at_seconds must be"),
+            ("at_seconds = 1.5", "at_seconds = -1", "at_seconds must be"),
+            (', send = "Return"', "", "needs a send string"),
+            ('{ at_seconds = 1.5, send = "Return" }', "1", "needs a send string"),
+            ('commands = ["dsun"]', "", "missing required field 'commands'"),
+            ("[trigger]", "[trigger", "not a valid fixture"),
+            ("timeout_seconds = 5", 'timeout_seconds = "x"', "not a valid fixture"),
+        ):
+            check(old in toml, f"fixture text {old!r}")
+            got = load(toml.replace(old, new))
+            check(isinstance(got, str) and want in got, f"{new!r}: {got}")
+
+        for rc, timed_out, want in (
+            (0, False, True),
+            (1, False, False),
+            (127, False, False),
+            (-15, True, True),
+        ):
+            result = RunResult(1.0, rc, timed_out, Path(td), [])
+            passed, reasons = evaluate(fixture, result)
+            check(passed is want, f"DOSBox rc {rc}, timeout {timed_out}: {reasons}")
+
+
 def _selftest_runs(check) -> None:
     """Whole runs with stand-ins for dosbox, ydotool and ffmpeg."""
 
@@ -981,6 +1088,15 @@ def _selftest_runs(check) -> None:
             f"--diff with an empty folder must be a harness error: {rc} {text}",
         )
         check(not any(state.iterdir()), "a refused --diff must leave nothing behind")
+        for argv, want in (
+            (("--diff", str(empty), "--play"), "--diff"),
+            (("--diff", str(empty), "--session", "x"), "--diff"),
+        ):
+            rc, text = run(*argv)
+            check(
+                rc == EXIT_HARNESS_ERROR and "cannot go with" in text,
+                f"{argv} must be refused: {rc} {text}",
+            )
 
         for dosbox_rc, want in ((0, EXIT_PASS), (42, EXIT_HARNESS_ERROR)):
             script(bin_dir / "dosbox", f"print('started'); sys.exit({dosbox_rc})")
@@ -995,6 +1111,27 @@ def _selftest_runs(check) -> None:
                 f"--play must keep the session and log after rc {dosbox_rc}",
             )
 
+        # Cleaning up needs neither DOSBox nor the game (#170).
+        session = state / "opends-repro" / "play-ds1-s0"
+        reset = [sys.executable, str(REPRO_DIR / "repro.py")]
+        reset += ["ds1-smoke", "--games-dir", str(empty), "--reset-session", "s0"]
+        for answer, kept in (("no", True), ("yes", False)):
+            res = subprocess.run(
+                reset,
+                env={**env, "PATH": str(empty)},
+                input=answer + "\n",
+                capture_output=True,
+                text=True,
+            )
+            check(session.is_dir() is kept, f"--reset-session {answer}: {res}")
+        res = subprocess.run(
+            [*reset[:2], "../bugs/ds1-smoke"], env=env, capture_output=True, text=True
+        )
+        check(
+            res.returncode == EXIT_HARNESS_ERROR and "bug id" in res.stderr,
+            f"a bug id with a path must refuse: {res}",
+        )
+
         log = root / "dosbox.log"
         rc, elapsed, timed_out = run_dosbox([str(bin_dir / "dosbox")], 30, log)
         check(
@@ -1006,6 +1143,12 @@ def _selftest_runs(check) -> None:
         script(
             bin_dir / "ydotool", f"open({str(keys)!r}, 'a').write(repr(sys.argv[1:]))"
         )
+        # More than a pipe holds, so an unread one would stop it.
+        script(
+            bin_dir / "ffmpeg",
+            "sys.stderr.write('x' * 200_000 + '\\nno display\\n')\n"
+            "open(sys.argv[-1], 'w').write('video')",
+        )
         schedule = [
             {"at_seconds": 0, "send": "Return"},
             {"at_seconds": 0, "send": "16:1 16:0"},
@@ -1014,9 +1157,33 @@ def _selftest_runs(check) -> None:
         old = os.environ["PATH"]
         os.environ["PATH"] = str(bin_dir)
         try:
-            run_dosbox([str(bin_dir / "dosbox")], 30, log, keystrokes=schedule)
+            run_dosbox(
+                [str(bin_dir / "dosbox")],
+                30,
+                log,
+                keystrokes=schedule,
+                video_path=root / "repro.mp4",
+                automation_log_path=root / "automation.log",
+            )
         finally:
             os.environ["PATH"] = old
+        check((root / "repro.mp4").is_file(), "ffmpeg must not wait for a reader")
+        text = (root / "automation.log").read_text()
+        check("ffmpeg: no display" in text, "the log must say why ffmpeg failed")
+        check((root / "ffmpeg.log").stat().st_size > 200_000, "the whole ffmpeg log")
+
+        old_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = str(state)
+        try:
+            with patch.object(time, "strftime", return_value="now"):
+                names = [new_diff_dir("demo").name for _ in range(3)]
+        finally:
+            if old_state is None:
+                del os.environ["XDG_STATE_HOME"]
+            else:
+                os.environ["XDG_STATE_HOME"] = old_state
+        want_names = ["diff-demo-now", "diff-demo-now-2", "diff-demo-now-3"]
+        check(names == want_names, f"--diff folders in one second: {names}")
         want = "['key', '28:1', '28:0']['key', '16:1', '16:0']['type', '--', 'a b']"
         got = keys.read_text() if keys.exists() else ""
         check(got == want, f"ydotool arguments: {got}")
@@ -1082,6 +1249,7 @@ def selftest() -> int:
         )
 
     _selftest_mounts(check)
+    _selftest_fixtures(check)
     _selftest_runs(check)
 
     smoke = REPRO_DIR / "bugs" / "ds1-smoke"
@@ -1225,7 +1393,10 @@ def _main(argv: list[str] | None = None) -> int:
 
     if not args.bug_id:
         ap.error("bug_id is required (or pass --list / --list-sessions)")
+    if args.diff is not False and (args.play or args.session is not None):
+        ap.error("--diff cannot go with --play or --session")
 
+    check_name(args.bug_id, "bug id")
     bug_dir = args.bugs_dir / args.bug_id
     if not bug_dir.is_dir():
         print(f"harness error: no bug fixture at {bug_dir}", file=sys.stderr)
@@ -1233,6 +1404,11 @@ def _main(argv: list[str] | None = None) -> int:
 
     fixture = BugFixture.load(bug_dir)
     fixture.validate()
+
+    if args.reset_session is not None:
+        # --reset-session needs the target_game (resolved from
+        # the bug fixture). Run the prompt and exit.
+        return reset_session(fixture.target_game, args.reset_session)
 
     config_path = args.configs_dir / f"{fixture.target_game}.conf"
     if not config_path.exists():
@@ -1261,11 +1437,6 @@ def _main(argv: list[str] | None = None) -> int:
         # to the fixture's own patched/ subdirectory.
         patch_source = Path(args.diff) if args.diff else fixture.bug_dir / "patched"
         return run_diff(fixture, config_path, game_dir, patch_source)
-
-    if args.reset_session is not None:
-        # --reset-session needs the target_game (resolved from
-        # the bug fixture). Run the prompt and exit.
-        return reset_session(fixture.target_game, args.reset_session)
 
     # Session continuity: `--play --session foo` lives at the
     # stable XDG state path so saves persist between runs.

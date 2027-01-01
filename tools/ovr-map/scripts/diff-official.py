@@ -24,14 +24,17 @@ are overridable. Stdlib-only; needs `ndisasm` (nasm) for excerpts.
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import contextlib
+import io
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
-HERE = Path(__file__).resolve().parent
-TOOL_DIR = HERE.parent
+from load_ovr_map import load_ovr_map
+
 
 OLD_DEFAULT = Path(".games/archive-org/cd10-extracted/DSUN.EXE")
 NEW_DEFAULT = Path(".games/ds2/DSUN.EXE")
@@ -39,16 +42,6 @@ NEW_DEFAULT = Path(".games/ds2/DSUN.EXE")
 # Differing bytes closer than this are one fix; 16 covers the 14-byte
 # runs survey 8 observed in the low-cluster segments.
 CLUSTER_GAP = 16
-
-
-def load_ovr_map():
-    """Import the ovr-map tool (hyphenated filename) for its parser."""
-    spec = importlib.util.spec_from_file_location("ovr_map", TOOL_DIR / "ovr-map.py")
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot import {TOOL_DIR / 'ovr-map.py'}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def segment_signature(seg: dict) -> tuple | None:
@@ -97,7 +90,7 @@ def pair_segments(
     for i, s in enumerate(segs_old):
         if i in used_old or s["empty"]:
             continue
-        if i < len(segs_new) and i not in used_new:
+        if i < len(segs_new) and i not in used_new and not segs_new[i]["empty"]:
             pairs.append((s, segs_new[i], "unverified"))
             used_old.add(i)
             used_new.add(i)
@@ -169,6 +162,85 @@ def ndisasm_excerpt(data: bytes, seg: dict, start: int, end: int) -> str:
     return f"    ({tag})\n" + "\n".join(lines)
 
 
+def segment_list(text: str) -> set[int]:
+    return {int(part) for part in text.split(",")}
+
+
+def selftest() -> int:
+    """Pairing, clusters and the report on ovr-map's synthetic EXE."""
+
+    def seg(index: int, size: int, *entries: int) -> dict:
+        stubs = [{"entry_offset": e} for e in entries]
+        return {"index": index, "size": size, "empty": not size, "entries": stubs}
+
+    def paired(old: list[dict], new: list[dict]) -> list[tuple]:
+        def index(seg: dict | None) -> int | None:
+            return None if seg is None else seg["index"]
+
+        return [(index(a), index(b), why) for a, b, why in pair_segments(old, new)]
+
+    a, b, c = seg(0, 16, 0, 4), seg(1, 8, 0), seg(2, 0)
+    assert paired([a, b], [seg(0, 8, 0), seg(1, 16, 0, 4)]) == [
+        (1, 0, "identical-geometry"),
+        (0, 1, "identical-geometry"),
+    ]
+    # An empty slot is no partner (#167).
+    assert paired([a, c, b], [a, c, c]) == [
+        (0, 0, "identical-geometry"),
+        (1, None, "old-only"),
+    ]
+    assert paired([a, c], [seg(0, 15, 0), b]) == [
+        (0, 0, "unverified"),
+        (None, 1, "new-only"),
+    ]
+    assert paired([a], []) == [(0, None, "old-only")]
+
+    blank = bytes(60)
+    changed = bytearray(blank)
+    for at in (3, 3 + CLUSTER_GAP, 4 + 2 * CLUSTER_GAP):
+        changed[at] = 1
+    last = 4 + 2 * CLUSTER_GAP
+    assert diff_clusters(blank, changed) == [(3, 4 + CLUSTER_GAP), (last, last + 1)]
+    assert diff_clusters(blank, blank) == []
+
+    exe = load_ovr_map().synthetic_exe()
+    new = bytearray(exe)
+    new[0xF6] ^= 1  # segment 0, two bytes after its entry at 4
+    with tempfile.TemporaryDirectory(prefix="diff-official-selftest-") as tmp:
+        paths = [Path(tmp) / name for name in ("old.exe", "new.exe", "bad.exe")]
+        for path, data in zip(paths, (exe, new, b"MZ")):
+            path.write_bytes(data)
+
+        def run(old: Path, new: Path, *flags: str) -> tuple[int, str]:
+            out = io.StringIO()
+            argv = ["--old", str(old), "--new", str(new), *flags]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try:
+                    rc = main(argv)
+                except SystemExit as e:
+                    rc = int(e.code or 0)
+            return rc, out.getvalue()
+
+        rc, text = run(paths[0], paths[1], "--summary-only")
+        assert rc == 0 and "identical: 1   changed: 1 " in text, text
+        assert "segment  0: 1 clusters, 1 differing bytes" in text, text
+        with (
+            patch.object(shutil, "which", return_value="ndisasm"),
+            patch.dict(globals(), ndisasm_excerpt=lambda *_: "    (excerpt)"),
+        ):
+            rc, text = run(paths[0], paths[1], "--clusters", "0,1")
+            assert rc == 0 and "after entry cs:0x0004 +2" in text, text
+            assert "old 0xf6..0xf7" in text and text.count("(excerpt)") == 2, text
+            assert "(excerpt)" not in run(paths[0], paths[1], "--clusters", "1")[1]
+        for flags in (["--clusters", "0,x"], ["--clusters", ""]):
+            rc, text = run(paths[0], paths[1], *flags)
+            assert rc == 2 and "invalid segment_list value" in text, text
+        rc, text = run(paths[0], paths[2], "--summary-only")
+        assert rc == 1 and text.startswith("error: "), text
+    print("diff-official selftest ok")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -183,12 +255,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--clusters",
         metavar="SEG[,SEG...]",
+        type=segment_list,
         help="per-cluster excerpts for these segments only (default: all)",
     )
     ap.add_argument(
         "--summary-only", action="store_true", help="survey-8-style table, no excerpts"
     )
+    ap.add_argument(
+        "--selftest", action="store_true", help="synthetic checks, no game files"
+    )
     args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest()
 
     for p in (args.old, args.new):
         if not p.is_file():
@@ -217,8 +295,10 @@ def main(argv: list[str] | None = None) -> int:
 
     identical = changed = unverified = 0
     changed_segments: list[tuple[dict, dict, str]] = []
+    unpaired: dict[str, list[str]] = {}
     for old, new, status in pairs:
         if old is None or new is None:
+            unpaired.setdefault(status, []).append(str((old or new)["index"]))
             continue
         a = data_old[old["file_start"] : old["file_end"]]
         b = data_new[new["file_start"] : new["file_end"]]
@@ -239,12 +319,11 @@ def main(argv: list[str] | None = None) -> int:
         "  pairing is signature-checked (size + entry-offset sequence); "
         "[UNVERIFIED] rows may be misaligned by an insertion."
     )
+    for status, indexes in unpaired.items():
+        print(f"  {status} segments: {', '.join(indexes)}")
     print()
 
-    want = None
-    if args.clusters:
-        want = {int(x) for x in args.clusters.split(",")}
-
+    want = args.clusters
     for old, new, status in sorted(changed_segments, key=lambda p: p[0]["index"]):
         a = data_old[old["file_start"] : old["file_end"]]
         b = data_new[new["file_start"] : new["file_end"]]

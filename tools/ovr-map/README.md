@@ -34,6 +34,10 @@ python3 ovr-map.py .games/ds1/DSUN.EXE
   area covered    93.13%
 ```
 
+One mode per run: `--verify`, `--disasm`, `--callgraph`, `--ghidra` and
+`--ghidra-rename` exclude each other, and an option that does nothing in
+the chosen mode is refused (exit 2).
+
 ### Full map as JSON
 
 ```sh
@@ -186,7 +190,9 @@ it runnable from this checkout, is in `docs/reference/re-tooling.md`.
 - `diff-official.py`: the cluster-annotated official-patch
   differ: signature-checked segment pairing, per-cluster offsets in
   both binaries, nearest-entry ndisasm excerpts (CD 1.0 vs GOG
-  1.10 by default).
+  1.10 by default). Segments that only one binary has are listed.
+
+Each script has a `--selftest` that needs no game files.
 
 ### Self-test
 

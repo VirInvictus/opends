@@ -49,7 +49,8 @@ from __future__ import annotations
 
 import argparse
 import collections
-import importlib.util
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -58,8 +59,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-TOOL_DIR = HERE.parent
+from load_ovr_map import TOOL_DIR, load_ovr_map
+
 REPO = TOOL_DIR.parent.parent
 
 # ndisasm renders a far call as `call word 0xSEG:word 0xOFF` (some builds
@@ -71,16 +72,6 @@ FAR_CALL = re.compile(
 )
 
 CONFIDENCE = ("verified", "probable", "provisional")
-
-
-def load_ovr_map():
-    """Import the ovr-map tool (hyphenated filename) for its parser/loader."""
-    spec = importlib.util.spec_from_file_location("ovr_map", TOOL_DIR / "ovr-map.py")
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot import {TOOL_DIR / 'ovr-map.py'}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def parse_symbols(path: Path) -> tuple[dict[str, int], dict[str, int]]:
@@ -210,11 +201,10 @@ def source_file_strings(
     return out
 
 
-def load_catalogued(syms_path: Path) -> dict[tuple, str]:
+def load_catalogued(ovr_map, syms_path: Path) -> dict[tuple, str]:
     """Already-catalogued (segment, offset) -> name, via ovr-map's loader."""
     if not syms_path.is_file():
         return {}
-    ovr_map = load_ovr_map()
     lookup = ovr_map.load_syms(syms_path)
     return {key: row["name"] for key, row in lookup.items()}
 
@@ -307,7 +297,7 @@ def render_anchors(path: Path, named: dict[tuple, str]) -> str:
     with path.open("rb") as fh:
         data = tomllib.load(fh)
     anchors = data.get("anchor", [])
-    if not anchors:
+    if not anchors or not isinstance(anchors, list):
         raise ValueError(f"{path}: no [[anchor]] rows found")
     out = [
         f"# Symbol-catalogue proposals rendered from {path}.",
@@ -319,6 +309,8 @@ def render_anchors(path: Path, named: dict[tuple, str]) -> str:
     kept = skipped = 0
     for i, row in enumerate(anchors):
         where = f"{path}:anchor[{i}]"
+        if not isinstance(row, dict):
+            raise ValueError(f"{where}: not a table")
         name = row.get("name")
         seg = row.get("segment")
         off = row.get("offset")
@@ -326,6 +318,14 @@ def render_anchors(path: Path, named: dict[tuple, str]) -> str:
         evidence = row.get("evidence", "")
         if not name or seg is None or off is None:
             raise ValueError(f"{where}: name, segment and offset are required")
+        # type(), because True is an int too.
+        if seg != "resident" and (type(seg) is not int or seg < 0):
+            raise ValueError(f'{where}: segment must be "resident" or an index')
+        if type(off) is not int or off < 0:
+            raise ValueError(f"{where}: offset must be a non-negative integer")
+        for key in ("name", "evidence", "dso_source", "notes"):
+            if not isinstance(row.get(key, ""), str):
+                raise ValueError(f"{where}: {key} must be a string")
         if conf not in CONFIDENCE:
             raise ValueError(f"{where}: confidence {conf!r} not one of {CONFIDENCE}")
         key = (seg, off)
@@ -335,11 +335,7 @@ def render_anchors(path: Path, named: dict[tuple, str]) -> str:
         kept += 1
         out.append("[[function]]")
         out.append(f'name = "{toml_text(name)}"')
-        out.append(
-            f'segment = "{toml_text(seg)}"'
-            if isinstance(seg, str)
-            else f"segment = {seg}"
-        )
+        out.append('segment = "resident"' if seg == "resident" else f"segment = {seg}")
         out.append(f"offset = 0x{off:x}")
         out.append(f'confidence = "{conf}"')
         out.append(f'evidence = "{toml_text(evidence)}"')
@@ -405,6 +401,31 @@ def selftest() -> int:
     with tempfile.TemporaryDirectory(prefix="propose-selftest-") as tmp:
         path = Path(tmp) / "anchors.toml"
         path.write_text(text)
+        good = {"name": '"f"', "segment": "1", "offset": "2"}
+        for key, value in (
+            ("offset", "-1"),
+            ("offset", "true"),
+            ("offset", '"2"'),
+            ("segment", "-1"),
+            ("segment", "false"),
+            ("segment", '"elsewhere"'),
+            ("evidence", "1"),
+        ):
+            bad = Path(tmp) / "bad.toml"
+            row_text = "\n".join(f"{k} = {v}" for k, v in {**good, key: value}.items())
+            bad.write_text(f"[[anchor]]\n{row_text}\n")
+            try:
+                render_anchors(bad, {})
+            except ValueError as e:
+                assert f": {key} must be" in str(e), e
+            else:
+                raise AssertionError(f"accepted {key} = {value}")
+        exe = Path(tmp) / "DSUN.EXE"
+        exe.write_bytes(b"MZ")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = main(["--exe", str(exe), "--census"])
+        assert rc == 1 and err.getvalue().startswith("error: "), err.getvalue()
         (got,) = tomllib.loads(render_anchors(path, {(4, 1): "known"}))["function"]
     assert got["offset"] == 16 and got["segment"] == 3
     assert got["dso_source"] == "DSO::" + row["dso_source"]
@@ -445,9 +466,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     ovr_map = load_ovr_map()
-    report = ovr_map.build(exe)
-    data = exe.read_bytes()
-    named = load_catalogued(TOOL_DIR / "syms" / f"{args.game}.toml")
+    try:
+        report = ovr_map.build(exe)
+        data = exe.read_bytes()
+        named = load_catalogued(ovr_map, TOOL_DIR / "syms" / f"{args.game}.toml")
+    except (ovr_map.OvrError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     # A stub's resident-image position is its descriptor-table offset;
     # entry["file_offset"] is the code address inside the overlay segment
     # and can never be a far-call target.
@@ -519,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             print(render_anchors(args.anchors, named))
-        except (ValueError, tomllib.TOMLDecodeError) as e:
+        except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
         return 0

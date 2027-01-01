@@ -17,6 +17,8 @@ python:
     python3 -m compileall -q tools ds1-patch ds2-patch
     diff -r --exclude=__pycache__ ds1-patch/scripts ds2-patch/scripts
     python3 tools/ovr-map/ovr-map.py --selftest
+    python3 tools/ovr-map/scripts/diff-official.py --selftest
+    python3 tools/ovr-map/scripts/gpl-xref.py --selftest
     python3 tools/ovr-map/scripts/propose-exe-symbols.py --selftest
     python3 tools/ovr-map/scripts/xref-string.py --selftest
     python3 tools/exe-patch/exe-patch.py --selftest

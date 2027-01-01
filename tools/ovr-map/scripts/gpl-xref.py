@@ -40,14 +40,16 @@ from __future__ import annotations
 
 import argparse
 import collections
-import importlib.util
+import contextlib
+import io
 import json
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-TOOL_DIR = HERE.parent
+from load_ovr_map import TOOL_DIR, load_ovr_map
+
 
 # id-push encodings: pattern -> (offset of immediate after pattern, size
 # of immediate, confidence). `66 6A imm8` pushes a sign-extended dword;
@@ -61,15 +63,6 @@ ID_ENCODINGS = {
 
 LOAD_CALL_WINDOW = 24  # bytes between FOURCC push and the loader call
 ID_LOOKBACK = 12
-
-
-def load_ovr_map():
-    spec = importlib.util.spec_from_file_location("ovr_map", TOOL_DIR / "ovr-map.py")
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot import {TOOL_DIR / 'ovr-map.py'}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def find_id_immediate(body: bytes, push_at: int) -> dict | None:
@@ -109,7 +102,7 @@ def find_id_immediate(body: bytes, push_at: int) -> dict | None:
 
 def find_load_call(body: bytes, push_at: int, header: int) -> dict | None:
     """First far call after the FOURCC push, within the window."""
-    for i in range(push_at + 6, min(len(body) - 5, push_at + LOAD_CALL_WINDOW)):
+    for i in range(push_at + 6, min(len(body) - 4, push_at + LOAD_CALL_WINDOW)):
         if body[i] != 0x9A:
             continue
         call_off, call_seg = struct.unpack_from("<HH", body, i + 1)
@@ -139,7 +132,7 @@ def collect_push_sites(data: bytes, report: dict) -> list[dict]:
         base = 0 if seg is None else seg["file_start"]
         body = data[base : base + size]
         i = 0
-        while i < len(body) - 6:
+        while i <= len(body) - 6:
             if body[i] != 0x66 or body[i + 1] != 0x68:
                 i += 1
                 continue
@@ -175,7 +168,7 @@ def collect_push_sites(data: bytes, report: dict) -> list[dict]:
 
 
 def load_gpl_inventory(path: Path) -> dict:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     nodes = data.get("nodes", [])
     inventory = [
         {
@@ -195,6 +188,69 @@ def load_gpl_inventory(path: Path) -> dict:
     }
 
 
+def selftest() -> int:
+    """The scan on ovr-map's synthetic EXE and on a push that ends it."""
+    push = b"\x66\x68GPLI"
+    body = b"\x66\x6a\x05" + push + b"\x9a\x08\x00\x01\x00"
+    call = find_load_call(body, 3, 0x40)
+    # The call is the last instruction of the segment (#167).
+    assert call and call["target_file_offset"] == 0x40 + 0x10 + 8, call
+    assert find_load_call(body[:-1], 3, 0x40) is None
+    far = push + bytes(LOAD_CALL_WINDOW - len(push)) + b"\x9a\0\0\0\0"
+    assert find_load_call(far, 0, 0) is None
+    for before, want in (
+        (b"\x66\x6a\x05", (5, "high")),
+        (b"\x66\x68\x2c\x01\0\0", (300, "high")),
+        (b"\x6a\x07", (7, "medium")),
+        (b"\x6a\x07\x66\x6a\x05", (5, "high")),
+        (b"\x6a\x87", None),
+        (b"", None),
+    ):
+        got = find_id_immediate(before + push, len(before))
+        assert (got and (got["id"], got["confidence"])) == want, (before, got)
+
+    exe = bytearray(load_ovr_map().synthetic_exe())
+    exe[0xD0:0xE0] = bytes(2) + body  # up to the end of the resident image
+    exe[0x112:0x118] = push  # and of overlay segment 1
+    with tempfile.TemporaryDirectory(prefix="gpl-xref-selftest-") as tmp:
+        path = Path(tmp) / "DSUN.EXE"
+        path.write_bytes(exe)
+        cfg = Path(tmp) / "cfg.json"
+        nodes = [
+            {"kind": "GPL ", "chunk_id": 1, "inbound_calls": 1},
+            {"kind": "MAS ", "chunk_id": 2},
+        ]
+        cfg.write_text(json.dumps({"nodes": nodes, "edges": [{}]}))
+
+        def run(*argv: object) -> tuple[int, str]:
+            out = io.StringIO()
+            args = ["--exe", str(path), *map(str, argv)]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                rc = main(args)
+            return rc, out.getvalue()
+
+        rc, text = run("--json", "--global-cfg", cfg)
+        index = json.loads(text)
+        sites = index["push_sites"]
+        assert [s["file_offset"] for s in sites] == [0xD5, 0x112], sites
+        assert sites[0]["id_immediate"]["id"] == 5 and "load_call" in sites[0]
+        assert sites[1]["nearest_entry"] == {"entry_offset": 0, "distance": 2}
+        boots = index["gpl_inventory"]["boot_candidates"]
+        assert rc == 0 and [c["chunk_id"] for c in boots] == [2], text
+        rc, text = run("--global-cfg", cfg)
+        assert rc == 0 and "| `GPLI` | 5 (imm8-dword) | 0xd5 | resident |" in text
+        assert "zero inbound): 1 script chunks" in text, text
+        for bad in ("{", "[]", '{"nodes": [{}]}', '{"nodes": [1]}'):
+            cfg.write_text(bad)
+            rc, text = run("--global-cfg", cfg)
+            assert rc == 1 and text.startswith("error: "), (bad, text)
+        path.write_bytes(b"MZ")
+        rc, text = run()
+        assert rc == 1 and text.startswith("error: "), text
+    print("gpl-xref selftest ok")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -208,7 +264,12 @@ def main(argv: list[str] | None = None) -> int:
         help="gpl-disasm --global-cfg --json output for the game's GPLDATA.GFF",
     )
     ap.add_argument("--json", action="store_true", help="emit the index as JSON")
+    ap.add_argument(
+        "--selftest", action="store_true", help="synthetic checks, no game files"
+    )
     args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest()
 
     exe = args.exe or Path(".games") / args.game / "DSUN.EXE"
     if not exe.is_file():
@@ -216,15 +277,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     ovr_map = load_ovr_map()
-    report = ovr_map.build(exe)
-    data = exe.read_bytes()
+    syms_path = TOOL_DIR / "syms" / f"{args.game}.toml"
+    try:
+        report = ovr_map.build(exe)
+        data = exe.read_bytes()
+        catalogue = ovr_map.load_syms(syms_path) if syms_path.is_file() else {}
+    except (ovr_map.OvrError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     sites = collect_push_sites(data, report)
 
     # Catalogue names: flag load calls that hit a catalogued function.
-    syms_path = TOOL_DIR / "syms" / f"{args.game}.toml"
-    named = {}
-    if syms_path.is_file():
-        named = {key: row["name"] for key, row in ovr_map.load_syms(syms_path).items()}
+    named = {key: row["name"] for key, row in catalogue.items()}
     for site in sites:
         call = site.get("load_call")
         if not call:
@@ -239,7 +303,18 @@ def main(argv: list[str] | None = None) -> int:
         if not args.global_cfg.is_file():
             print(f"error: no global-cfg file at {args.global_cfg}", file=sys.stderr)
             return 2
-        inventory = load_gpl_inventory(args.global_cfg)
+        try:
+            inventory = load_gpl_inventory(args.global_cfg)
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            print(
+                f"error: {args.global_cfg} is not from gpl-disasm --global-cfg "
+                f"--json: {e!r}",
+                file=sys.stderr,
+            )
+            return 1
 
     if args.json:
         print(

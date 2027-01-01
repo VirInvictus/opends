@@ -30,11 +30,15 @@ Output layout under `--out`:
 <out>/audio-inventory.json            # every chunk: id, offset, length, rate, duration
 ```
 
+If a file has the same kind and id twice, the second one is named
+`<KIND>-<id>-copy2`.
+
 `--no-wav` and `--no-payloads` produce an inventory-only run;
 `--kinds BVOC,GSEQ` narrows the extraction. `--json` prints the
 inventory on stdout and moves the summary to stderr. A file or chunk
 that cannot be read is listed under `errors`; the rest is still
-extracted, and the exit code is 1.
+extracted, and the exit code is 1. If the output cannot be written,
+the run ends with exit code 2.
 
 ## What it verifies
 

@@ -46,7 +46,7 @@ running), and the issue queue:
 
 - needs the game running: #18 (the QA that gates 0.2.0 final);
 - bugs from the late-December review, being released since
-  January 1: #167 to #171;
+  January 1: #168, #170;
 - enhancements and proposals: #174, #176 to #178;
 - community threads: #13, #14, #49, #66.
 

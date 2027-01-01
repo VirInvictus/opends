@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -75,18 +76,17 @@ def run_disasm(gff: Path, binary: str, tmpdir: Path) -> list[dict]:
     for p in sorted(tmpdir.iterdir()):
         if p.suffix != ".json":
             continue
-        stem = p.stem  # e.g. "GPL-7" or "MAS-12"
-        kind_prefix, _, id_str = stem.rpartition("-")
-        if not kind_prefix or not id_str.isdigit():
+        # "GPL-7", or "GPL--1" for a negative id.
+        named = re.fullmatch(r"(.+?)-(-?[0-9]+)", p.stem)
+        if not named:
             continue
+        kind_prefix, id_str = named.groups()
         kind_full = (kind_prefix + " ") if len(kind_prefix) == 3 else kind_prefix
-        out.append(
-            {
-                "chunk_kind": kind_full,
-                "chunk_id": int(id_str),
-                "disasm": json.loads(p.read_text()),
-            }
-        )
+        try:
+            disasm = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise RuntimeError(f"gpl-disasm wrote bad JSON in {p.name}: {e}") from None
+        out.append({"chunk_kind": kind_full, "chunk_id": int(id_str), "disasm": disasm})
     return out
 
 
@@ -186,16 +186,19 @@ def summarize(inv: dict) -> str:
 
 
 # Stands in for gpl-disasm: one script that asks for sound 7. It takes a
-# path only behind `--`, and fails on a file that says "bad".
+# path only behind `--`, and fails on a file that says "bad". A file that
+# says "cut" gives broken JSON, and "negative" a script with id -4.
 FAKE_DISASM = """
 import json, pathlib, sys
 argv, (path,) = sys.argv[: sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1 :]
-if pathlib.Path(path).read_text() == "bad":
+text = pathlib.Path(path).read_text()
+if text == "bad":
     sys.exit("bad file")
 params = [[{"kind": "immediate14", "value": 7}]]
 ins = {"opcode": 0x5D, "offset": 3, "params": params}
 out = pathlib.Path(argv[argv.index("-o") + 1])
-(out / "GPL-4.json").write_text(json.dumps({"instructions": [ins]}))
+name = "MAS--4.json" if text == "negative" else "GPL-4.json"
+(out / name).write_text("{" if text == "cut" else json.dumps({"instructions": [ins]}))
 """
 
 
@@ -206,7 +209,8 @@ def selftest() -> int:
         disasm.write_text(f"#!{sys.executable}\n{FAKE_DISASM}")
         disasm.chmod(0o755)
         (root / "-good.gff").write_text("good")
-        (root / "bad.gff").write_text("bad")
+        for name in ("bad", "cut", "negative"):
+            (root / f"{name}.gff").write_text(name)
 
         def run(*argv: str) -> subprocess.CompletedProcess:
             script = [sys.executable, str(Path(__file__).resolve())]
@@ -231,6 +235,16 @@ def selftest() -> int:
         failed = run("bad.gff")
         assert failed.returncode == 1 and not failed.stdout, failed
         assert failed.stderr.startswith("error: gpl-disasm failed"), failed.stderr
+
+        (cue,) = json.loads(run("negative.gff").stdout)["files"][0]["cues"]
+        assert (cue["chunk_kind"], cue["chunk_id"]) == ("MAS ", -4), cue
+        for argv, why in (
+            (("cut.gff",), "bad JSON in GPL-4.json"),
+            (("-o", "absent/cues.json", "--", "-good.gff"), "No such file"),
+        ):
+            failed = run(*argv)
+            assert failed.returncode == 1 and not failed.stdout, failed
+            assert why in failed.stderr and "Traceback" not in failed.stderr, failed
     print("audio-cue-sweep selftest ok")
     return 0
 
@@ -261,12 +275,13 @@ def main(argv: list[str] | None = None) -> int:
     binary = locate_gpl_disasm(args.gpl_disasm)
     try:
         inv = sweep(args.files, binary)
-    except RuntimeError as e:
+        if args.output:
+            args.output.write_text(json.dumps(inv, indent=2) + "\n")
+    except (RuntimeError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(summarize(inv), file=sys.stdout if args.output else sys.stderr)
     if args.output:
-        args.output.write_text(json.dumps(inv, indent=2) + "\n")
         print(f"\ninventory: {args.output}", file=sys.stderr)
     else:
         print(json.dumps(inv, indent=2))

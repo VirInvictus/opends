@@ -149,6 +149,8 @@ def find_party_records(path: Path) -> list[dict]:
 def find_pc(pcs: list[dict], who: str) -> dict:
     """Resolve --pc by index (numeric) or by name (case-insensitive
     substring match)."""
+    if not pcs:
+        raise SystemExit("this save has no party PCs")
     if who.isdigit():
         idx = int(who)
         if 0 <= idx < len(pcs):
@@ -248,7 +250,7 @@ def edit(args: argparse.Namespace) -> int:
     pc = find_pc(find_party_records(args.darkrun), args.pc)
     # Each file is patched at the offsets its own TOC gives: the two
     # drift apart as soon as the engine writes one without the other.
-    outputs: list[tuple[Path, bytes, bytes]] = []
+    outputs: list[tuple[Path, bytes]] = []
     print(f"PC {pc['index']}: {pc['name']}")
     for path in (args.darkrun, args.save01):
         records = find_party_records(path)
@@ -259,8 +261,7 @@ def edit(args: argparse.Namespace) -> int:
                 f"{path} has {found} in party slot {i}, not {pc['name']};"
                 " the two files are from different saves. Nothing written."
             )
-        original = path.read_bytes()
-        buf = bytearray(original)
+        buf = bytearray(path.read_bytes())
         print(f"{path.name}:")
         for record, off, new, label in edits:
             base = records[i][f"{record}_abs"]
@@ -272,35 +273,47 @@ def edit(args: argparse.Namespace) -> int:
             at = base + off
             print(f"  {label}: {buf[at : at + len(new)].hex(' ')} -> {new.hex(' ')}")
             buf[at : at + len(new)] = new
-        outputs.append((path, original, bytes(buf)))
+        outputs.append((path, bytes(buf)))
 
     if args.dry_run:
         print("\ndry-run: no file written.")
         return 0
 
-    backups = [] if args.no_backup else backup_pair([p for p, _, _ in outputs])
-    done: list[tuple[Path, bytes]] = []
-    try:
-        for path, original, new in outputs:
-            SI.write_atomic(path, new)
-            done.append((path, original))
-    except OSError:
-        # One edited file and one not is the state a reload undoes.
-        for path, original in done:
-            SI.write_atomic(path, original)
-        raise
+    backups = [] if args.no_backup else backup_pair([p for p, _ in outputs])
+    write_pair(outputs)
     print()
-    for path, _, _ in outputs:
+    for path, _ in outputs:
         print(f"wrote {path}")
     for backup in backups:
         print(f"backup: {backup}")
     return 0
 
 
+def write_pair(outputs: list[tuple[Path, bytes]]) -> None:
+    """Replace every file or none.
+
+    One new file and one old is the state a reload undoes.
+    """
+    done: list[tuple[Path, bytes | None]] = []
+    try:
+        for path, new in outputs:
+            original = path.read_bytes() if path.exists() else None
+            SI.write_atomic(path, new)
+            done.append((path, original))
+    except OSError:
+        for path, original in done:
+            if original is None:
+                path.unlink()
+            else:
+                SI.write_atomic(path, original)
+        raise
+
+
 def backup_pair(paths: list[Path]) -> list[Path]:
     """Copy every path to <name>.bak.ds1-party-edit.<stamp>[.<n>].
 
     All copies share one stamp, and no existing backup is replaced.
+    If one copy fails, none is left behind.
     """
     base = str(int(time.time()))
     stamp, n = base, 0
@@ -310,9 +323,16 @@ def backup_pair(paths: list[Path]) -> list[Path]:
             break
         n += 1
         stamp = f"{base}.{n}"
-    for path, target in zip(paths, targets, strict=True):
-        with target.open("xb") as out:
-            out.write(path.read_bytes())
+    made: list[Path] = []
+    try:
+        for path, target in zip(paths, targets, strict=True):
+            with target.open("xb") as out:
+                made.append(target)
+                out.write(path.read_bytes())
+    except OSError:
+        for target in made:
+            target.unlink()
+        raise
     return targets
 
 
@@ -337,12 +357,11 @@ def restore(args: argparse.Namespace) -> int:
         )
         return 1
     latest = max(shared)
+    backups = darkrun[latest], save01[latest]
+    paths = args.darkrun, args.save01
+    write_pair([(p, b.read_bytes()) for p, b in zip(paths, backups, strict=True)])
     print("restored from:")
-    for path, backup in (
-        (args.darkrun, darkrun[latest]),
-        (args.save01, save01[latest]),
-    ):
-        SI.write_atomic(path, backup.read_bytes())
+    for backup in backups:
         print(f"  {backup}")
     return 0
 

@@ -25,7 +25,6 @@ Stdlib-only; needs ndisasm for the excerpt.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import shutil
 import struct
 import subprocess
@@ -33,20 +32,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-TOOL_DIR = HERE.parent
+from load_ovr_map import load_ovr_map
+
 
 # opcodes whose immediate operand can carry a DS-relative offset
 REF_OPCODES = (0x68, 0xB8, 0xB9, 0xBA, 0xBB, 0xBE, 0xBF)
-
-
-def load_ovr_map():
-    spec = importlib.util.spec_from_file_location("ovr_map", TOOL_DIR / "ovr-map.py")
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot import {TOOL_DIR / 'ovr-map.py'}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def discover_dgroup(data: bytes, mz: dict) -> int:

@@ -67,8 +67,10 @@ name = "Iniya"
 notes = "DS1 starting cell-block; the imprisoned mage NPC."
 ```
 
-Curated. Missing rows fall back to `"GPL chunk N"` as the
-speaker label; the renderer doesn't invent attribution. Add
+Curated. `chunk_id` is the number of a GPL chunk; master scripts
+(MAS chunks) have no speaker. Missing rows fall back to
+`"GPL chunk N"` or `"MAS chunk N"` as the speaker label; the
+renderer doesn't invent attribution. Add
 rows only after confirming the speaker from the chunk's
 dialog content.
 
@@ -101,7 +103,8 @@ Other options:
 - `--quick-resolve` lists as possible writers of a string variable only
   the same chunk and its direct callers.
 - `--speakers <file>` uses another speaker list than
-  `syms/speakers.toml`.
+  `syms/speakers.toml`. A file that is missing or malformed is an
+  error.
 - `--selftest` checks the tool itself; it needs no game files.
 
 `--grep <regex>` filters output to chunks whose strings match

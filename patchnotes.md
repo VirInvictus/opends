@@ -4,6 +4,79 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## exe-patch v0.1.3 (2027-01-01): Write patched programs safely and refuse conflicting options
+
+- The patched file is complete or not there at all. A failed write used to leave
+  a cut-off `DSUN.EXE` (#167).
+- Options that do nothing in the chosen mode, such as `-o` with `--verify`, are
+  refused; they were silently ignored (#167).
+- Programs whose name starts with `-` work, and missing files and malformed
+  patch scripts give a clear error (#167).
+
+## ovr-map v0.4.4 (2027-01-01): Refuse conflicting modes and test every script
+
+- `--verify`, `--disasm`, `--callgraph`, `--ghidra` and `--ghidra-rename`
+  exclude each other, and options without effect are refused. The extra ones
+  were silently ignored (#167).
+- `--limit 0` shows no instruction; it showed one. Java keywords are refused as
+  the name of a Ghidra script (#167).
+- `diff-official.py` lists the segments that only one program has. It compared a
+  segment with an empty one and called that no difference (#167).
+- `gpl-xref.py` finds a match in the last bytes of a segment. The index for both
+  games stays the same (#167).
+- `propose-exe-symbols.py --anchors` refuses offsets, segments and texts that
+  would give a broken catalogue (#167).
+- `diff-official.py` and `gpl-xref.py` have a `--selftest`, and CI runs both. The
+  scripts share one loader (#167, #177).
+
+## dialog-extract v0.7.4 (2027-01-01): Stop naming master scripts after characters
+
+- Lines of a master script are labelled `MAS chunk N`. They got the label, and
+  the speaker, of the GPL chunk with the same number (#168).
+- Chunks with negative numbers are read correctly (#168).
+- A missing or malformed `--speakers` file is an error, and so is an output that
+  cannot be written (#168).
+
+## audio-extract v0.1.4 (2027-01-01): Check old-format sound headers and keep every chunk
+
+- Sounds with the older extended header are refused if their rate or channel
+  count is impossible; they gave WAV files with 256 channels (#169).
+- Two chunk lists of the same kind are both read, and two chunks with the same
+  number get a file each (#169).
+- Files without sound no longer leave an empty folder (#169).
+- `audio-cue-sweep.py` reads chunks with negative numbers correctly (#168).
+- Files that cannot be read or written give a clear error (#169).
+
+## xmi2mid v0.1.3 (2027-01-01): Name files from the current folder correctly
+
+- `theme.xmi` from the current folder next to `sub/theme.xmi` is named after its
+  folder. It became `theme-.mid` (#169).
+- Files that cannot be read or written give a clear error (#169).
+
+## repro v0.5.3 (2027-01-01): Fail when DOSBox fails
+
+- A run fails if DOSBox ends with an error code. Without a minimum runtime in the
+  fixture, that was a pass (#170).
+- Messages from ffmpeg are kept in `ffmpeg.log`. Many of them could stop the
+  recording (#170).
+- A fixture may not put files outside drive C:, and malformed fixtures give a
+  clear error (#170).
+- `--reset-session` works without DOSBox and the game. `--diff` refuses `--play`
+  and `--session`, and two runs in one second no longer share a folder (#170).
+
+## save-inspect v0.9.12 (2027-01-01): Keep raw edits and duplicate chunks
+
+- `save-edit` uses an edited `raw_hex` of `SAVE`, `ETAB`, `SPST`, `CACT`, `PREF`
+  and `GREQ` chunks. It silently kept the old bytes (#171).
+- Two chunks with the same kind and number keep their own bytes. The second took
+  the place of the first when the file was written (#171).
+- `list-items` shows an item that is cut off, and `find-empty-slots` no longer
+  offers it as an empty slot (#171).
+- Malformed JSON and files that cannot be read or written give a clear error
+  (#171).
+- `ds1-party-edit.py restore` restores both files or none, and a failed backup
+  leaves nothing behind (#171).
+
 ## image-extract v0.8.0 (2027-01-01): Refuse oversized PNGs and report failed writes
 
 - `image-pack` refuses a PNG over 512x255, or an empty one, by its header. A

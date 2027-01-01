@@ -176,33 +176,6 @@ def _name_enum(value: int, names: dict[int, str]) -> dict[str, Any]:
     return out
 
 
-def _longest_ascii_run(body: bytes, min_len: int = 4) -> tuple[str | None, int]:
-    """Find the longest printable-ASCII run of length >= `min_len`.
-    Used as a fallback heuristic for spotting a character name
-    inside a sub-block whose layout we haven't fully decoded.
-    """
-    best: tuple[int, int] | None = None
-    start: int | None = None
-    for i, b in enumerate(body):
-        if 0x20 <= b <= 0x7E:
-            if start is None:
-                start = i
-        else:
-            if start is not None:
-                length = i - start
-                if length >= min_len and (best is None or length > best[1] - best[0]):
-                    best = (start, i)
-                start = None
-    if start is not None:
-        length = len(body) - start
-        if length >= min_len and (best is None or length > best[1] - best[0]):
-            best = (start, len(body))
-    if best is None:
-        return None, -1
-    s = body[best[0] : best[1]].decode("latin-1", errors="replace")
-    return s, best[0]
-
-
 def _decode_combat_ds2(body: bytes) -> dict[str, Any]:
     """Decode the DS2 49-byte combat sub-block.
 
@@ -899,10 +872,21 @@ def add_hex(out: dict[str, Any], key: str, payload: bytes, limit: int) -> None:
         out[f"_full_{key}"] = payload.hex()
 
 
-def _pack_shown_hex(chunk: dict[str, Any], key: str, limit: int, ctx: str) -> bytes:
+# Keys that show a payload, and where its full copy is if there is one.
+SHOWN_HEX = (
+    ("raw_hex", "_raw_bytes_hex"),
+    ("raw_hex", "_full_raw_hex"),
+    ("trailing_hex", "_full_trailing_hex"),
+)
+
+
+def _pack_shown_hex(
+    chunk: dict[str, Any], key: str, limit: int, ctx: str, full_key: str | None = None
+) -> bytes:
     """Reverse add_hex. An edited preview counts, not the full copy."""
-    if f"_full_{key}" in chunk:
-        full = _pack_hex(chunk[f"_full_{key}"], None, f"{ctx}/_full_{key}")
+    full_key = full_key or f"_full_{key}"
+    if full_key in chunk:
+        full = _pack_hex(chunk[full_key], None, f"{ctx}/{full_key}")
         if chunk.get(key) in (None, hex_preview(full, limit)):
             return full
     return _pack_hex(chunk[key], None, f"{ctx}/{key}")
@@ -1384,6 +1368,26 @@ def encode_char_body(body: dict[str, Any], ctx: str) -> bytes:
 
 
 def encode_chunk(chunk: dict[str, Any]) -> bytes:
+    """`_encode_chunk`, with every malformed field an `EncodeError`."""
+    try:
+        return _encode_chunk(chunk)
+    except EncodeError:
+        raise
+    except (
+        AttributeError,
+        LookupError,
+        OverflowError,
+        TypeError,
+        ValueError,
+        struct.error,
+    ) as e:
+        raise EncodeError(
+            f"chunk {chunk.get('kind')}/{chunk.get('id')}: malformed or missing"
+            f" field: {e!r}"
+        ) from e
+
+
+def _encode_chunk(chunk: dict[str, Any]) -> bytes:
     """Inverse of `decode_chunk`: produce the bytes for a single
     chunk's payload. Handles every kind that has a structured
     decoder; falls back to `raw_hex` for everything else.
@@ -1445,33 +1449,15 @@ def encode_chunk(chunk: dict[str, Any]) -> bytes:
                 f"{ctx}: STXT name + null exceeds length_total ({len(name) + 1} > {total})"
             )
         return name + b"\x00" * (total - len(name))
-    if kind == "SAVE":
-        # v0.7.0 surface is opaque hex. The encoder uses the full
-        # bytes (`_raw_bytes_hex`) so SAVE chunks larger than the
-        # 128-byte preview cap round-trip correctly.
-        if "_raw_bytes_hex" in chunk:
-            return _pack_hex(chunk["_raw_bytes_hex"], None, f"{ctx}/_raw_bytes_hex")
-        return _pack_hex(chunk.get("raw_hex", ""), None, f"{ctx}/raw_hex")
     if kind == "ETME":
         # ETME is plain text; reverse the LF-normalisation.
         text = chunk.get("text", "")
         return text.replace("\n", "\r\n").encode("latin-1", errors="replace")
-    if kind == "ETAB":
-        if "_raw_bytes_hex" in chunk:
-            return _pack_hex(chunk["_raw_bytes_hex"], None, f"{ctx}/_raw_bytes_hex")
-        return _pack_hex(chunk.get("raw_hex", ""), None, f"{ctx}/raw_hex")
-    if kind in ("SPST", "CACT", "PREF", "GREQ"):
-        # Prefer the full _raw_bytes_hex; fall back to the truncated
-        # raw_hex (which may fail with `bad hex string` if the chunk
-        # was over 128 bytes and got the "...(N more bytes)" suffix).
-        if "_raw_bytes_hex" in chunk:
-            return _pack_hex(chunk["_raw_bytes_hex"], None, f"{ctx}/_raw_bytes_hex")
-        return _pack_hex(chunk.get("raw_hex", ""), None, f"{ctx}/raw_hex")
-    # Unknown kind: rely on raw_hex.
+    # Opaque hex: SAVE, ETAB, SPST, CACT, PREF, GREQ and unknown kinds.
     if "_raw_bytes_hex" in chunk:
-        return _pack_hex(chunk["_raw_bytes_hex"], None, f"{ctx}/_raw_bytes_hex")
+        return _pack_shown_hex(chunk, "raw_hex", 128, ctx, "_raw_bytes_hex")
     if "raw_hex" not in chunk:
-        raise EncodeError(f"{ctx}: no raw_hex; cannot encode unknown kind")
+        raise EncodeError(f"{ctx}: no raw_hex to encode")
     return _pack_shown_hex(chunk, "raw_hex", 128, ctx)
 
 
@@ -1506,10 +1492,11 @@ def write_gff(
 
     # Lay out chunk bodies contiguously starting at data_location.
     cursor = data_location
-    placements: dict[tuple[str, int], tuple[int, int, bytes]] = {}
+    # One offset per chunk: a kind may hold the same id twice.
+    offsets: dict[str, list[int]] = {kind: [] for kind in kind_order}
     for kind in kind_order:
-        for cid, body in by_kind[kind]:
-            placements[(kind, cid)] = (cursor, len(body), body)
+        for _, body in by_kind[kind]:
+            offsets[kind].append(cursor)
             cursor += len(body)
     data_end = cursor
 
@@ -1532,9 +1519,8 @@ def write_gff(
             raise EncodeError(f"chunk kind {kind!r} is not 4 bytes")
         toc_buf.extend(kind_bytes)
         toc_buf.extend(struct.pack("<I", len(by_kind[kind])))  # no segmented flag
-        for cid, body in by_kind[kind]:
-            offset, length, _ = placements[(kind, cid)]
-            toc_buf.extend(struct.pack("<iII", cid, offset, length))
+        for (cid, body), offset in zip(by_kind[kind], offsets[kind], strict=True):
+            toc_buf.extend(struct.pack("<iII", cid, offset, len(body)))
 
     free_list_offset = len(toc_buf)
     struct.pack_into("<I", toc_buf, 4, free_list_offset)
@@ -2041,7 +2027,7 @@ def save_edit(
     parsed = parse_gff(original)
     summary = summarise(parsed)
     incoming = json.loads(json_path.read_text(encoding="utf-8"))
-    if "chunks" not in incoming:
+    if not isinstance(incoming, dict) or not isinstance(incoming.get("chunks"), list):
         raise EncodeError("input JSON has no top-level `chunks` array")
     if len(incoming["chunks"]) != len(summary["chunks"]):
         raise EncodeError(
@@ -2057,11 +2043,18 @@ def save_edit(
     for orig, raw, edited in zip(
         summary["chunks"], parsed["chunks"], incoming["chunks"], strict=True
     ):
+        if not isinstance(edited, dict):
+            raise EncodeError(f"chunk {orig['kind']}/{orig['id']} is not an object")
         if orig["kind"] != edited.get("kind") or orig["id"] != edited.get("id"):
             raise EncodeError(
                 f"chunk mismatch: original {orig['kind']}/{orig['id']} "
                 f"vs input {edited.get('kind')}/{edited.get('id')}"
             )
+        for key, full_key in SHOWN_HEX:
+            # If only the full copy was edited, the preview is stale.
+            full = edited.get(full_key)
+            if full not in (None, orig.get(full_key)) and edited.get(key) == orig[key]:
+                edited = {**edited, key: None}
         body = encode_chunk(edited)
         rebuilds.append((orig["kind"], orig["id"], body))
         per_chunk.append(
@@ -2173,7 +2166,7 @@ def _build_list_pcs_parser() -> argparse.ArgumentParser:
 def cmd_list_pcs(args: argparse.Namespace) -> int:
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2253,7 +2246,7 @@ def _build_list_items_parser() -> argparse.ArgumentParser:
 def cmd_list_items(args: argparse.Namespace) -> int:
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2315,7 +2308,8 @@ def cmd_list_items(args: argparse.Namespace) -> int:
         if iid is not None and iid not in catalogue:
             unknown_ids.add(iid)
         print(
-            f"  {slot_idx:>4} {iid:>6} {d.get('quantity', 0):>4} "
+            f"  {slot_idx:>4} {'?' if iid is None else iid:>6} "
+            f"{d.get('quantity', 0):>4} "
             f"{d.get('charges', 0):>4} {slot_kind:10} {name}"
         )
     if unknown_ids:
@@ -2399,21 +2393,25 @@ def _apply_pc_edits(
 def _rewrite_save_with_edits(
     parsed: dict[str, Any],
     summary: dict[str, Any],
-    edited_chunks_by_key: dict[tuple[str, int], dict[str, Any]],
+    pc: dict[str, Any],
 ) -> bytes:
     """Encode every chunk (modified or not) and run write_gff.
 
-    `edited_chunks_by_key`: keyed `(kind, id)` -> the chunk dict
-    (from summary.chunks) AS MUTATED by the editor. Chunks not
-    in the dict use their original summary entry (which encodes
-    back byte-identically per the v0.8.0 round-trip property).
+    `pc`: an `_enumerate_pcs` entry AS MUTATED by the editor. It
+    takes the place of the CHAR chunk at its `pc_index`; ids may
+    repeat. The other chunks use their original summary entry
+    (which encodes back byte-identically per the v0.8.0
+    round-trip property).
     """
     rebuilds: list[tuple[str, int, bytes]] = []
+    pc_index = 0
     for c in summary["chunks"]:
-        key = (c["kind"], int(c["id"]))
-        source = edited_chunks_by_key.get(key, c)
-        body = encode_chunk(source)
-        rebuilds.append((c["kind"], int(c["id"]), body))
+        source = c
+        if c["kind"] == "CHAR":
+            if pc_index == pc["pc_index"]:
+                source = pc
+            pc_index += 1
+        rebuilds.append((c["kind"], int(c["id"]), encode_chunk(source)))
     return write_gff(parsed, rebuilds)
 
 
@@ -2497,7 +2495,7 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
 
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2525,9 +2523,7 @@ def cmd_edit_pc(args: argparse.Namespace) -> int:
     # same way. The pc dict (mutated) is one of the summary['chunks']
     # entries; other chunks pass through.
     try:
-        new_bytes = _rewrite_save_with_edits(
-            parsed, summary, {(pc["kind"], int(pc["id"])): pc}
-        )
+        new_bytes = _rewrite_save_with_edits(parsed, summary, pc)
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
@@ -2613,7 +2609,7 @@ def cmd_edit_item(args: argparse.Namespace) -> int:
 
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2657,9 +2653,7 @@ def cmd_edit_item(args: argparse.Namespace) -> int:
         print(f"  {line}")
 
     try:
-        new_bytes = _rewrite_save_with_edits(
-            parsed, summary, {(pc["kind"], int(pc["id"])): pc}
-        )
+        new_bytes = _rewrite_save_with_edits(parsed, summary, pc)
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
@@ -2774,7 +2768,7 @@ def _build_give_item_parser() -> argparse.ArgumentParser:
 def cmd_give_item(args: argparse.Namespace) -> int:
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2924,9 +2918,7 @@ def cmd_give_item(args: argparse.Namespace) -> int:
     print(f"  combat.blocknum: {old_combat_bn} -> {old_combat_bn + 1}")
 
     try:
-        new_bytes = _rewrite_save_with_edits(
-            parsed, summary, {(pc["kind"], int(pc["id"])): pc}
-        )
+        new_bytes = _rewrite_save_with_edits(parsed, summary, pc)
     except EncodeError as e:
         print(f"error: encode failed: {e}", file=sys.stderr)
         return 2
@@ -2975,7 +2967,7 @@ def _build_find_empty_slots_parser() -> argparse.ArgumentParser:
 def cmd_find_empty_slots(args: argparse.Namespace) -> int:
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     summary = summarise(parsed)
@@ -2987,7 +2979,8 @@ def cmd_find_empty_slots(args: argparse.Namespace) -> int:
         items = [b for b in blocks if b.get("role") == "item"]
         for slot_idx, b in enumerate(items):
             d = b.get("decoded", {})
-            if int(d.get("quantity", 0)) == 0:
+            # A record cut off before its quantity is not an empty slot.
+            if d.get("quantity") == 0:
                 empties.append(
                     {
                         "pc_index": pc["pc_index"],
@@ -3160,6 +3153,19 @@ def save_chunk_diff(
     }
 
 
+def emit(text: str, output: Path | None) -> int:
+    """Write a report to `output`, or stdout for None and `-`."""
+    if output is None or str(output) == "-":
+        sys.stdout.write(text + "\n")
+        return 0
+    try:
+        output.write_text(text + "\n", encoding="utf-8")
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # Manual dispatch: if the first arg is a known subcommand,
@@ -3170,7 +3176,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             sa = summarise(parse_gff(diff_args.a))
             sb = summarise(parse_gff(diff_args.b))
-        except (FileNotFoundError, ValueError) as e:
+        except (OSError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         out = diff_summaries(sa, sb)
@@ -3178,16 +3184,12 @@ def main(argv: list[str] | None = None) -> int:
         out["b"] = str(diff_args.b)
         indent = 2 if diff_args.pretty else None
         text = json.dumps(out, indent=indent, ensure_ascii=False)
-        if diff_args.output is None or str(diff_args.output) == "-":
-            sys.stdout.write(text + "\n")
-        else:
-            diff_args.output.write_text(text + "\n", encoding="utf-8")
-        return 0
+        return emit(text, diff_args.output)
     if argv and argv[0] == "roundtrip":
         rt_args = _build_roundtrip_parser().parse_args(argv[1:])
         try:
             report = roundtrip_gff(rt_args.file)
-        except (FileNotFoundError, ValueError) as e:
+        except (OSError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         indent = 2 if rt_args.pretty else None
@@ -3232,7 +3234,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             pa = parse_gff(sd_args.a)
             pb = parse_gff(sd_args.b)
-        except (FileNotFoundError, ValueError) as e:
+        except (OSError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         out = save_chunk_diff(pa, pb, only_save=not sd_args.all_chunks)
@@ -3240,17 +3242,13 @@ def main(argv: list[str] | None = None) -> int:
         out["b"] = str(sd_args.b)
         indent = 2 if sd_args.pretty else None
         text = json.dumps(out, indent=indent, ensure_ascii=False)
-        if sd_args.output is None or str(sd_args.output) == "-":
-            sys.stdout.write(text + "\n")
-        else:
-            sd_args.output.write_text(text + "\n", encoding="utf-8")
-        return 0
+        return emit(text, sd_args.output)
 
     args = _build_inspect_parser().parse_args(argv)
 
     try:
         parsed = parse_gff(args.file)
-    except (FileNotFoundError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
@@ -3258,12 +3256,7 @@ def main(argv: list[str] | None = None) -> int:
     indent = 2 if args.pretty else None
     text = json.dumps(summary, indent=indent, ensure_ascii=False)
 
-    if args.output is None or str(args.output) == "-":
-        sys.stdout.write(text + "\n")
-    else:
-        args.output.write_text(text + "\n", encoding="utf-8")
-
-    return 0
+    return emit(text, args.output)
 
 
 if __name__ == "__main__":

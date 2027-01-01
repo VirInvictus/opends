@@ -195,10 +195,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         a_map = chunk_map(si.parse_gff(args.a))
         b_map = chunk_map(si.parse_gff(args.b))
-    except ValueError as e:
+        rows = load_hypotheses(args.fields)
+    except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    rows = load_hypotheses(args.fields)
     if args.game:
         rows = [r for r in rows if r.get("game") in (None, args.game)]
 

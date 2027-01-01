@@ -25,7 +25,7 @@ normal quit and 2 if DOSBox ended with an error; the session and its
 Saves are kept between runs in a session. `--session <name>` picks one
 (the default is the fixture id), `--list-sessions` shows them, and
 `--reset-session <name>` deletes one after asking; it needs the fixture
-id too. Sessions live under
+id too, but neither DOSBox nor the game. Sessions live under
 `${XDG_STATE_HOME:-~/.local/state}/opends-repro/`.
 
 `--bugs-dir`, `--configs-dir` and `--games-dir` point the harness at
@@ -127,6 +127,8 @@ In addition to `dosbox.log`, v0.4.0 adds:
   recorder's lifecycle messages.
 - `repro.mp4`: captured video (only when
   `record_video = true` and ffmpeg succeeded).
+- `ffmpeg.log`: what ffmpeg said. Its last lines are also in
+  `automation.log`.
 
 ### Paths DOSBox cannot mount
 
@@ -157,6 +159,9 @@ setting (degraded to no-video when ffmpeg is missing), and both
 scratch trees are kept under
 `${XDG_STATE_HOME:-~/.local/state}/opends-repro/diff-<id>-<stamp>/`
 as `baseline/` and `patched/`.
+
+Two runs in one second get a folder each (`-2`, `-3`). `--diff` cannot
+go with `--play` or `--session`.
 
 `diff-report.json` carries, per run: the pass/fail verdict with
 reasons, the video path, the overlay `DARKRUN.GFF` sha256 +
@@ -280,7 +285,8 @@ If you add a new fixture and see MEL Fatal Errors in
 
 ## What the harness does, step by step
 
-1. Loads `bugs/<id>/bug.toml` and validates the schema.
+1. Loads `bugs/<id>/bug.toml` and validates the schema. A `dst` with
+   `..` and a keystroke without a time or a key are refused (exit 2).
 2. Picks `configs/<target_game>.conf`.
 3. Creates `/tmp/repro-<id>-XXXX/c-overlay/` and `.../d/`.
 4. Copies `<game-dir>/__support/save/*.GFF` into the overlay
@@ -298,7 +304,8 @@ If you add a new fixture and see MEL Fatal Errors in
 7. Enforces `expected.timeout_seconds` with `subprocess.wait`;
    on timeout, SIGTERMs DOSBox (3-second grace, then SIGKILL).
 8. Evaluates `min_runtime_seconds`, `require_files`,
-   `forbid_files`. Globs run against `d/` only.
+   `forbid_files`. Globs run against `d/` only. If DOSBox ended by
+   itself with an error code, the run fails in any case.
 9. Prints PASS / FAIL and tears down the scratch dir unless
    `--keep-scratch` is set.
 

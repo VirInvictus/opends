@@ -100,9 +100,11 @@ and SAVE/6 (character sub-blocks) are verified via
 python3 save-inspect.py roundtrip <file>   # decode -> re-encode -> verify byte-identical
 ```
 
-A chunk of an unknown kind is shown as `raw_hex`. If it is longer than
-128 bytes, that is a preview and `_full_raw_hex` has all of it. To change
-such a chunk, replace `raw_hex` with the full new bytes.
+A chunk without decoded fields (`SAVE`, `ETAB`, `SPST`, `CACT`, `PREF`,
+`GREQ` and unknown kinds) is shown as `raw_hex`. If it is longer than 128
+bytes, that is a preview; all of it is in `_raw_bytes_hex`, or in
+`_full_raw_hex` for an unknown kind. To change such a chunk, replace
+`raw_hex` with the full new bytes.
 
 ## Smoke test
 

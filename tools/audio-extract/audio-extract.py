@@ -26,9 +26,12 @@ written), 2 bad input paths.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import struct
 import sys
+import tempfile
 import wave
 from collections import Counter
 from pathlib import Path
@@ -129,7 +132,7 @@ def parse_gff(data: bytes) -> dict[str, list[Chunk]]:
     cursor = types_offset + 2
 
     indexed: dict[str, list[Chunk]] = {}
-    segmented: dict[str, tuple[int, list[tuple[int, int]]]] = {}
+    segmented: list[tuple[str, int, list[tuple[int, int]]]] = []
 
     for _ in range(num_types):
         if cursor + 8 > len(toc):
@@ -152,7 +155,7 @@ def parse_gff(data: bytes) -> dict[str, list[Chunk]]:
                 num_chunks = _i32(toc, cursor + 4)
                 cursor += 8
                 runs.append((first_id, num_chunks))
-            segmented[kind] = (seg_loc_id, runs)
+            segmented.append((kind, seg_loc_id, runs))
         else:
             count = raw_count & CHUNK_COUNT_MASK
             if cursor + count * 12 > len(toc):
@@ -174,7 +177,7 @@ def parse_gff(data: bytes) -> dict[str, list[Chunk]]:
             indexed.setdefault(kind, []).extend(chunks)
             cursor += count * 12
 
-    for kind, (seg_loc_id, runs) in segmented.items():
+    for kind, seg_loc_id, runs in segmented:
         gffi = indexed.get("GFFI")
         if not gffi:
             raise GffError(f"segmented type {kind} but no GFFI type")
@@ -381,12 +384,18 @@ def decode_voc(data: bytes, name: str) -> VocDecode:
             elif btype == VOC_EXTENDED:
                 if len(body) < 4:
                     raise VocError(f"{name}: short extended block")
-                tc = _u16(body, 0)
-                channels = body[3] + 1
+                tc, pack, mode = struct.unpack_from("<HBB", body, 0)
+                channels = mode + 1
+                if pack != 0:
+                    raise VocError(f"{name}: unsupported extended codec {pack}")
                 # Block 8's time constant clocks the DAC at
                 # channels * rate for stereo, so the channel count
                 # divides out of the sample rate (Creative Voice spec).
                 rate = 256000000 // ((65536 - tc) * channels)
+                if rate > MAX_VOC_RATE or channels not in (1, 2):
+                    raise VocError(
+                        f"{name}: bad extended rate {rate} Hz / {channels} channels"
+                    )
                 if cur and (cur["rate"], cur["channels"]) != (rate, channels):
                     flush()
                 # Width is decided by the following type-1 block.
@@ -473,10 +482,11 @@ def extract_file(
     want_wav: bool,
     want_payload: bool,
 ) -> dict:
-    data = path.read_bytes()
+    data = b""
     try:
+        data = path.read_bytes()
         by_kind = parse_gff(data)
-    except GffError as exc:
+    except (GffError, OSError) as exc:
         return {
             "file": str(path),
             "size": len(data),
@@ -486,7 +496,10 @@ def extract_file(
         }
     stem = dir_name
     file_dir = out_dir / stem
-    file_dir.mkdir(parents=True, exist_ok=True)
+
+    def output(name: str) -> Path:
+        file_dir.mkdir(parents=True, exist_ok=True)
+        return file_dir / name
 
     report: dict = {
         "file": str(path),
@@ -497,7 +510,12 @@ def extract_file(
     }
 
     for kind in kinds:
+        seen: Counter[int] = Counter()
         for chunk in sorted(by_kind.get(kind, []), key=lambda c: c.id):
+            base = f"{kind}-{chunk.id}"
+            seen[chunk.id] += 1
+            if seen[chunk.id] > 1:
+                base += f"-copy{seen[chunk.id]}"
             payload = data[chunk.location : chunk.location + chunk.length]
             entry: dict = {
                 "kind": kind,
@@ -517,11 +535,10 @@ def extract_file(
                         entry["duration_s"] = dec.total_seconds()
                         entry["parts"] = len(dec.parts)
                         if want_wav:
-                            base = f"{kind}-{chunk.id}"
                             written = []
                             for i, part in enumerate(dec.parts):
                                 suffix = "" if len(dec.parts) == 1 else f"-part{i + 1}"
-                                wav_path = file_dir / f"{base}{suffix}.wav"
+                                wav_path = output(f"{base}{suffix}.wav")
                                 write_wav(wav_path, part)
                                 written.append(wav_path.name)
                             entry["wav"] = written
@@ -531,7 +548,7 @@ def extract_file(
                     entry.update(magic_sniff(payload))
                     if want_payload:
                         ext = "xmi" if entry.get("magic") in ("FORM", "CAT") else "bin"
-                        (file_dir / f"{kind}-{chunk.id}.{ext}").write_bytes(payload)
+                        output(f"{base}.{ext}").write_bytes(payload)
             except (VocError, GffError, ValueError) as exc:
                 entry["error"] = str(exc)
                 report["errors"].append(f"{kind}-{chunk.id}: {exc}")
@@ -691,8 +708,6 @@ def selftest() -> int:
     seg5 = next(c for c in by_kind["BVOC"] if c.id == 5)
     assert gff[seg5.location : seg5.location + seg5.length] == b""
 
-    import tempfile
-
     with tempfile.TemporaryDirectory() as tmp:
         wav_path = Path(tmp) / "t.wav"
         write_wav(wav_path, part)
@@ -729,6 +744,7 @@ def selftest() -> int:
     assert part3["_data"] == b"\x01\x02\x03\x04"
 
     _selftest_malformed_voc(voc_block)
+    _selftest_duplicate_types(voc_block)
     _selftest_cli(gff)
 
     names = output_dir_names(
@@ -742,12 +758,40 @@ def selftest() -> int:
     return 0
 
 
+def _selftest_duplicate_types(voc_block) -> None:
+    """Two segmented lists of one kind keep all their chunks (#169)."""
+    sounds = [voc_block(VOC_SOUND_DATA, bytes([131, 0, i])) for i in range(3)]
+    tables_at = 28 + sum(map(len, sounds))
+    # Both lists hold id 1; the second also holds id 2.
+    first = struct.pack("<III", 1, 28, 7)
+    second = struct.pack("<IIIII", 2, 35, 7, 42, 7)
+    toc = struct.pack("<IIH", 8, 0, 3) + struct.pack("<4sI", b"GFFI", 2)
+    toc += struct.pack("<iII", 1, tables_at, len(first))
+    toc += struct.pack("<iII", 2, tables_at + len(first), len(second))
+    for table, count in ((0, 1), (1, 2)):
+        toc += struct.pack("<4sI", b"BVOC", SEGMENTED_FLAG | count)
+        toc += struct.pack("<iiIii", count, table, 1, 1, count)
+    toc_at = tables_at + len(first) + len(second)
+    gff = b"GFFI" + struct.pack("<6I", 0x30000, 28, toc_at, len(toc), 0, 1)
+    gff += b"".join(sounds) + first + second + toc
+    with tempfile.TemporaryDirectory() as tmp:
+        path, out = Path(tmp) / "two.gff", Path(tmp) / "out"
+        path.write_bytes(gff)
+        report = extract_file(path, out, "two", KINDS, False, True)
+        assert not out.exists(), "nothing written, so no folder"
+        assert [c["id"] for c in report["chunks"]] == [1, 1, 2], report
+        report = extract_file(path, out, "two", KINDS, True, True)
+        assert not report["errors"], report
+        pcm = {}
+        for wav in (out / "two").iterdir():
+            with wave.open(str(wav), "rb") as w:
+                pcm[wav.name] = w.readframes(1)
+    want = {"BVOC-1.wav": b"\0", "BVOC-1-copy2.wav": b"\1", "BVOC-2.wav": b"\2"}
+    assert pcm == want, pcm
+
+
 def _selftest_cli(good: bytes) -> None:
     """Bad files are reported, and --json is only JSON (#138)."""
-    import contextlib
-    import io
-    import tempfile
-
     body = struct.pack("<H4sIiII", 1, b"BVOC", 1, 1, 28, 1)
     toc = struct.pack("<II", 8, 8 + len(body)) + body + struct.pack("<H", 0)
     head = b"GFFI" + struct.pack("<6I", 0x30000, 28, 29, len(toc), 0, 1)
@@ -762,6 +806,14 @@ def _selftest_cli(good: bytes) -> None:
             rc = main([*map(str, files), "--out", str(Path(tmp) / "o"), "--json"])
         inventory = json.loads(out.getvalue())
         saved = json.loads((Path(tmp) / "o" / "audio-inventory.json").read_text())
+        for blocked in (files[0], files[0] / "sub"):
+            io_err = io.StringIO()
+            with contextlib.redirect_stdout(io_err), contextlib.redirect_stderr(io_err):
+                blocked_rc = main([str(files[3]), "--out", str(blocked)])
+            assert blocked_rc == 2, io_err.getvalue()
+            assert io_err.getvalue().startswith("error: "), io_err.getvalue()
+        gone = extract_file(Path(tmp) / "gone.gff", Path(tmp), "x", KINDS, True, True)
+        assert "gone.gff" in gone["errors"][0] and gone["size"] == 0, gone
     assert rc == 1 and inventory == saved
     errors = [f["errors"] for f in inventory["files"]]
     assert "no GFFI magic" in errors[0][0] and "TOC" in errors[1][0], errors
@@ -785,6 +837,14 @@ def _selftest_malformed_voc(voc_block) -> None:
     for rate, channels in ((0, 1), (8000, 0), (8000, 3), (0xFFFFFFFF, 1)):
         head = struct.pack("<IBBH", rate, 8, channels, 0)
         refuses(voc_block(VOC_NEW_FORMAT_DATA, head + b"\0" * 4), "bad new-format")
+    # The same limits on the older header (#169): 256 MHz, 3 channels, ADPCM.
+    for tc, pack, mode, why in (
+        (0xFFFF, 0, 0, "bad extended rate 256000000 Hz"),
+        (0xFFFF, 0, 255, "bad extended rate 1000000 Hz / 256 channels"),
+        (0xD000, 0, 2, "/ 3 channels"),
+        (0xD000, 1, 0, "unsupported extended codec 1"),
+    ):
+        refuses(voc_block(VOC_EXTENDED, struct.pack("<HBB", tc, pack, mode)), why)
 
     def loop(count: int, body: bytes) -> bytes:
         start = voc_block(VOC_REPEAT_START, struct.pack("<H", count))
@@ -934,6 +994,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: not a file: {f}", file=sys.stderr)
             return 2
 
+    try:
+        return extract_all(args, kinds)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def extract_all(args: argparse.Namespace, kinds: tuple[str, ...]) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     # Containers in the wild share a stem (three RESOURCE.GFF, two
     # RESFLOP.GFF); disambiguate output dirs so nothing overwrites.

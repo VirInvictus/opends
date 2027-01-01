@@ -15,12 +15,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
+import io
 import json
+import re
 import struct
 import subprocess
 import sys
 import tempfile
 import tomllib
+import unittest.mock
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -253,12 +257,19 @@ def load_syms(
     try:
         with path.open("rb") as fh:
             data = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as e:
+    except OSError as e:
+        raise OvrError(f"cannot read the symbol catalogue: {e}") from e
+    except ValueError as e:
         raise OvrError(f"symbol catalogue {path} is not valid TOML: {e}") from e
 
+    rows = data.get("function", [])
+    if not isinstance(rows, list):
+        raise OvrError(f"{path}: function must be [[function]] tables")
     lookup: dict[tuple[Any, int], dict[str, Any]] = {}
-    for i, row in enumerate(data.get("function", [])):
+    for i, row in enumerate(rows):
         where = f"{path}:function[{i}]"
+        if not isinstance(row, dict):
+            raise OvrError(f"{where}: not a table")
         name = row.get("name")
         if not isinstance(name, str) or not name:
             raise OvrError(f"{where}: name must be a non-empty string")
@@ -498,6 +509,9 @@ def disasm(
     out = list(header)
     count = 0
     for line in proc.stdout.decode(errors="replace").splitlines():
+        if limit is not None and count >= limit:
+            out.append(f"; ... truncated at {limit} lines (--limit)")
+            break
         local = None
         head = line.split(None, 1)[0] if line.strip() else ""
         try:
@@ -514,10 +528,40 @@ def disasm(
             )
         out.append(line)
         count += 1
-        if limit is not None and count >= limit:
-            out.append(f"; ... truncated at {limit} lines (--limit)")
-            break
     return "\n".join(out)
+
+
+JAVA_RESERVED = frozenset(
+    """
+    _ abstract assert boolean break byte case catch char class const continue
+    default do double else enum extends false final finally float for goto if
+    implements import instanceof int interface long native new null package
+    private protected public return short static strictfp super switch
+    synchronized this throw throws transient true try void volatile while
+    """.split()
+)
+
+
+def java_class_name(output: Path | None, default: str) -> str:
+    """Ghidra runs a script only if its class has the name of its file."""
+    name = output.stem if output else default
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name, re.ASCII) or name in JAVA_RESERVED:
+        raise OvrError(f"{name!r} is not a valid Java class name")
+    return name
+
+
+def emit_script(script: str, output: Path | None, note: str) -> int:
+    """Print a generated Ghidra script, or write it to `output`."""
+    if output is None:
+        print(script)
+        return 0
+    try:
+        output.write_text(script, encoding="utf-8")
+    except OSError as e:
+        print(f"ovr-map: {e}", file=sys.stderr)
+        return 1
+    print(f"wrote {output} ({len(script)} bytes, {note})")
+    return 0
 
 
 def java_string(text: str) -> str:
@@ -853,6 +897,9 @@ def selftest(paths: list[Path]) -> int:
         selftest_synthetic_exe()
         checked += 1
         print("OK   synthetic overlaid EXE maps end to end")
+        selftest_command_line()
+        checked += 1
+        print("OK   command line: one mode, and no flag without effect")
     except AssertionError as e:
         failures.append(str(e))
     for path in paths:
@@ -1115,6 +1162,78 @@ def selftest_synthetic_exe() -> None:
     )
 
 
+def selftest_command_line() -> None:
+    """Flags that do not go together, --limit and the written scripts (#167)."""
+
+    def check(cond: bool, msg: str) -> None:
+        if not cond:
+            raise AssertionError(f"command line, {msg}")
+
+    with tempfile.TemporaryDirectory(prefix="ovr-map-selftest-") as tmp:
+        exe = Path(tmp) / "DSUN.EXE"
+        exe.write_bytes(synthetic_exe())
+        syms = Path(tmp) / "syms.toml"
+        syms.write_text('[[function]]\nname = "f"\nsegment = 0\noffset = 4\n')
+
+        def run(*argv: object) -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    rc = main([str(exe), *map(str, argv)])
+                except SystemExit as e:
+                    rc = int(e.code or 0)
+            return rc, out.getvalue(), err.getvalue()
+
+        rename = ("--ghidra-rename", syms)
+        for argv in (
+            ("--disasm", 0, "--callgraph"),
+            ("--verify", "0xF4", "--ghidra"),
+            ("--ghidra", *rename),
+            ("--ghidra", "--json"),
+            (*rename, "--json"),
+            ("--disasm", 0, "--json"),
+            ("--callgraph", "--limit", 3),
+            ("--json", "-o", Path(tmp) / "map.json"),
+            ("--ghidra", "--syms", syms),
+            ("--disasm", 0, "--limit", -1),
+        ):
+            rc, out, _ = run(*argv)
+            check(rc == 2 and not out, f"{argv} must be refused: {rc}")
+        for argv in (
+            ("--json",),
+            ("--callgraph", "--json", "--syms", syms),
+            ("--verify", "0xF4", "--json", "--syms", syms),
+        ):
+            rc, out, err = run(*argv)
+            check(rc == 0 and bool(json.loads(out)), f"{argv}: {rc} {err}")
+
+        listing = b"00000000  90  nop\n00000001  90  nop\n00000002  90  nop\n"
+        done = subprocess.CompletedProcess([], 0, listing, b"")
+        with unittest.mock.patch.object(subprocess, "run", return_value=done):
+            for limit in range(5):
+                _, out, _ = run("--disasm", 0, "--limit", limit)
+                check(out.count("nop") == min(limit, 3), f"--limit {limit}: {out}")
+                check(("truncated" in out) == (limit < 3), f"--limit {limit}: {out}")
+
+        for mode in (("--ghidra",), rename):
+            for bad in (
+                "class.java",
+                "null.java",
+                "_.java",
+                "1x.java",
+                "Caf\u00e9.java",
+            ):
+                path = Path(tmp) / bad
+                rc, _, err = run(*mode, "-o", path)
+                check(rc == 2 and "Java class name" in err, f"{mode} {bad}: {rc}")
+                check(not path.exists(), f"{bad} was written")
+            rc, _, err = run(*mode, "-o", Path(tmp) / "no" / "Map.java")
+            check(rc == 1 and err.startswith("ovr-map: "), f"{mode}: {rc} {err}")
+            path = Path(tmp) / "Map1.java"
+            rc, out, _ = run(*mode, "-o", path)
+            check(rc == 0 and "class Map1" in path.read_text(), f"{mode}: {out}")
+
+
 def human(report: dict[str, Any]) -> str:
     s = report["summary"]
     lines = [
@@ -1142,12 +1261,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("exe", type=Path, nargs="?", help="path to DSUN.EXE")
     ap.add_argument("--json", action="store_true", help="emit the full map as JSON")
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
         "--verify",
         metavar="OFFSET",
         help="report what lives at a file offset (accepts 0x hex)",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--disasm",
         metavar="SEG",
         type=int,
@@ -1156,7 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--limit", metavar="N", type=int, help="cap --disasm output at N lines"
     )
-    ap.add_argument(
+    mode.add_argument(
         "--callgraph",
         action="store_true",
         help="far-call edges targeting entry stubs (deliberately incomplete; reports coverage)",
@@ -1168,19 +1288,19 @@ def main(argv: list[str] | None = None) -> int:
         help="curated symbol catalogue (tools/ovr-map/syms/<game>.toml); "
         "names render in --disasm, --callgraph and --verify",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--ghidra-rename",
         metavar="SYMS",
         type=Path,
         help="emit a Ghidra script applying catalogue SYMS to the imported "
         "program (run after the --ghidra script in the same session)",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--selftest",
         action="store_true",
         help="assert structural invariants against .games/ds1 and .games/ds2, skipping if absent",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--ghidra",
         action="store_true",
         help="emit a Ghidra script that recreates the overlay blocks and labels entries",
@@ -1190,7 +1310,8 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         metavar="FILE",
         type=Path,
-        help="write --ghidra output to FILE (class name follows the stem)",
+        help="write --ghidra or --ghidra-rename output to FILE (class name "
+        "follows the stem)",
     )
     ap.add_argument("--version", action="version", version=f"ovr-map {VERSION}")
     args = ap.parse_args(argv)
@@ -1202,13 +1323,30 @@ def main(argv: list[str] | None = None) -> int:
     if args.exe is None:
         ap.error("exe is required unless --selftest is given")
 
+    offset_mode, disasm_mode = args.verify is not None, args.disasm is not None
+    rename_mode = args.ghidra_rename is not None
+    for flag, given, useful in (
+        ("--limit", args.limit is not None, disasm_mode),
+        ("--output", args.output is not None, args.ghidra or rename_mode),
+        (
+            "--syms",
+            args.syms is not None,
+            offset_mode or disasm_mode or args.callgraph,
+        ),
+        ("--json", args.json, not (disasm_mode or args.ghidra or rename_mode)),
+    ):
+        if given and not useful:
+            ap.error(f"{flag} has no effect here; see --help")
+    if args.limit is not None and args.limit < 0:
+        ap.error("--limit must be at least 0")
+
     if not args.exe.is_file():
         print(f"ovr-map: no such file: {args.exe}", file=sys.stderr)
         return 2
 
     try:
         report = build(args.exe)
-    except OvrError as e:
+    except (OvrError, OSError) as e:
         print(f"ovr-map: {e}", file=sys.stderr)
         return 1
 
@@ -1246,20 +1384,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.ghidra:
-        classname = args.output.stem if args.output else "OvrMap"
-        if not classname.isidentifier():
-            print(
-                f"ovr-map: {classname!r} is not a valid Java class name",
-                file=sys.stderr,
-            )
+        try:
+            classname = java_class_name(args.output, "OvrMap")
+        except OvrError as e:
+            print(f"ovr-map: {e}", file=sys.stderr)
             return 2
         script = ghidra_script(report, classname)
-        if args.output:
-            args.output.write_text(script)
-            print(f"wrote {args.output} ({len(script)} bytes, class {classname})")
-        else:
-            print(script)
-        return 0
+        return emit_script(script, args.output, f"class {classname}")
 
     if args.ghidra_rename is not None:
         if not args.ghidra_rename.is_file():
@@ -1269,32 +1400,23 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         try:
+            classname = java_class_name(args.output, "OvrRename")
+        except OvrError as e:
+            print(f"ovr-map: {e}", file=sys.stderr)
+            return 2
+        try:
             catalogue = load_syms(args.ghidra_rename, report=report)
         except OvrError as e:
             print(f"ovr-map: {e}", file=sys.stderr)
             return 1
-        classname = args.output.stem if args.output else "OvrRename"
-        if not classname.isidentifier():
-            print(
-                f"ovr-map: {classname!r} is not a valid Java class name",
-                file=sys.stderr,
-            )
-            return 2
         script = ghidra_rename_script(
             catalogue,
             report["mz"]["header_size"],
             classname,
             args.ghidra_rename.name,
         )
-        if args.output:
-            args.output.write_text(script)
-            print(
-                f"wrote {args.output} ({len(script)} bytes, class {classname}, "
-                f"{len(catalogue)} rows)"
-            )
-        else:
-            print(script)
-        return 0
+        note = f"class {classname}, {len(catalogue)} rows"
+        return emit_script(script, args.output, note)
 
     if args.callgraph:
         graph = callgraph(args.exe.read_bytes(), report, syms)

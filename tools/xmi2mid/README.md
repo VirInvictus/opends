@@ -30,7 +30,8 @@ already in the MIDI's time base.
 
 Each input gets its own `.mid` and `.xmi.json` pair. Repeated
 stems gain the parent directory name, plus a numeric suffix if
-the batch still contains a collision.
+the batch still contains a collision. A file that cannot be read or
+written ends the run with exit code 2.
 
 ## Conversion policy
 

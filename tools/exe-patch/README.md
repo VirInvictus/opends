@@ -69,6 +69,10 @@ python3 exe-patch.py .games/ds1/DSUN.EXE --verify fix.toml --json
 python3 exe-patch.py --asm "mov ax, 0x4b75; xor cx, cx"
 ```
 
+The output file is complete or not there at all: an existing one is only
+replaced once the new one is written. Options that do nothing in the
+chosen mode, such as `-o` with `--verify`, are refused (exit 2).
+
 `--verify` fails a site which drifts from its fingerprint, straddles a
 segment payload boundary, or lands in the inter-segment padding (or the
 FBOV header, or past EOF). Edits must not overlap. Validation is

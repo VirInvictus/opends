@@ -31,6 +31,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import struct
@@ -40,6 +41,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 VERSION = (HERE / "VERSION").read_text().strip()
@@ -58,7 +60,9 @@ class PatchError(Exception):
     """Raised for script, address, or validation failures."""
 
 
-def parse_hex(field: str, where: str) -> bytes:
+def parse_hex(field: Any, where: str) -> bytes:
+    if not isinstance(field, str):
+        raise PatchError(f"{where}: {field!r} is not a hex byte string")
     cleaned = re.sub(r"\s+", "", field)
     if not cleaned or len(cleaned) % 2 or not re.fullmatch(r"[0-9A-Fa-f]+", cleaned):
         raise PatchError(f"{where}: {field!r} is not a hex byte string")
@@ -77,7 +81,7 @@ def load_map(exe: Path) -> dict[str, Any]:
     if not OVR_MAP.is_file():
         raise PatchError(f"sibling tool not found: {OVR_MAP}")
     proc = subprocess.run(
-        [sys.executable, str(OVR_MAP), str(exe), "--json"],
+        [sys.executable, str(OVR_MAP), "--json", "--", str(exe)],
         capture_output=True,
         check=False,
     )
@@ -88,15 +92,25 @@ def load_map(exe: Path) -> dict[str, Any]:
     return json.loads(proc.stdout)
 
 
+def tables(data: dict[str, Any], key: str, where: str) -> list[dict[str, Any]]:
+    """The `[[key]]` tables, which a script can also get wrong as `key = 1`."""
+    rows = data.get(key, [])
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise PatchError(f"{where}: {key} must be [[{key}]] tables")
+    return rows
+
+
 def load_syms(path: Path) -> dict[str, list[dict[str, Any]]]:
     """A syms catalogue keyed by name; duplicates kept for the ambiguity check."""
     try:
         with path.open("rb") as fh:
             data = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as e:
+    except OSError as e:
+        raise PatchError(f"cannot read the symbol catalogue: {e}") from e
+    except ValueError as e:
         raise PatchError(f"symbol catalogue {path} is not valid TOML: {e}") from e
     by_name: dict[str, list[dict[str, Any]]] = {}
-    for i, row in enumerate(data.get("function", [])):
+    for i, row in enumerate(tables(data, "function", str(path))):
         name = row.get("name")
         seg = row.get("segment")
         off = row.get("offset")
@@ -285,7 +299,9 @@ def validate(
     try:
         with script.open("rb") as fh:
             top = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as e:
+    except OSError as e:
+        raise PatchError(f"cannot read the patch script: {e}") from e
+    except ValueError as e:
         raise PatchError(f"{script} is not valid TOML: {e}") from e
 
     game = top.get("game")
@@ -294,8 +310,8 @@ def validate(
             raise PatchError(f'game = {game!r}: expected "ds1" or "ds2"')
         check_game_hash(game, data)
 
-    edits = top.get("edit")
-    if not edits or not isinstance(edits, list):
+    edits = tables(top, "edit", str(script))
+    if not edits:
         raise PatchError(f"{script}: no [[edit]] entries")
 
     out: dict[str, Any] = {
@@ -393,6 +409,28 @@ def apply_edits(data: bytes, validated: dict[str, Any]) -> bytes:
     if len(buf) != len(data):
         raise PatchError("internal: output length changed; refusing to write")
     return bytes(buf)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace path's contents all at once: the old file or the new one."""
+    path = path.resolve()  # keep a symlink a symlink
+    if path.exists() and not path.is_file():
+        path.write_bytes(data)  # a device
+        return
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        if path.exists():
+            shutil.copymode(path, tmp)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def assemble(insn: str) -> bytes:
@@ -621,6 +659,52 @@ def selftest() -> int:
             f"CLI: --patch with --verify must be refused: {rc} {err!r}",
         )
 
+        # Flags that would do nothing, and files that are not there (#167).
+        for flags, want in (
+            (("--verify", script, "-o", out), "--output has no effect"),
+            (("--verify", script, "--dry-run"), "--dry-run has no effect"),
+            (("--asm", "nop", "--json"), "--json has no effect"),
+            (("--asm", "nop", "--syms", script), "--syms has no effect"),
+            (("--asm", "nop", "-o", out), "--output has no effect"),
+        ):
+            rc, text, err = cli(*flags)
+            check(rc == 2 and want in err, f"CLI: {flags}: {rc} {err!r}")
+        missing = dirp / "missing.toml"
+        for flags in (
+            ("--verify", missing),
+            ("--verify", script, "--syms", missing),
+            ("--verify", dirp),
+        ):
+            rc, _, err = cli(*flags)
+            check(rc == 1 and "cannot read" in err, f"CLI: {flags}: {rc} {err!r}")
+        for text in (
+            "edit = 1",
+            "edit = [1]",
+            '[[edit]]\nat = "0x30"\nbytes_old = 90\nbytes_new = "90"',
+            '[[edit]]\nat = "0x30"\nbytes_old = "90"\nbytes_new = ["90"]',
+        ):
+            rc, _, err = cli("--verify", _write_script(dirp / "odd.toml", text))
+            check(rc == 1, f"CLI: {text!r} must be refused: {rc} {err!r}")
+        syms_odd = _write_script(dirp / "odd-syms.toml", "function = [1]")
+        rc, _, err = cli("--verify", script, "--syms", syms_odd)
+        check(rc == 1 and "[[function]]" in err, f"CLI: odd syms: {rc} {err!r}")
+
+        # A path that looks like an option stays a path.
+        (dirp / "-DSUN.EXE").write_bytes(data)
+        with contextlib.chdir(dirp), contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["--verify", str(script), "--", "-DSUN.EXE"])
+        check(rc == 0, f"CLI: an EXE called -DSUN.EXE: {rc}")
+
+        # A failed write keeps the old output and leaves nothing behind.
+        before, names = out.read_bytes(), sorted(dirp.iterdir())
+        with patch.object(os, "replace", side_effect=OSError("disk full")):
+            rc, _, err = cli("--patch", script, "-o", out)
+        check(
+            (rc, out.read_bytes(), sorted(dirp.iterdir())) == (1, before, names)
+            and "disk full" in err,
+            f"CLI: failed write: {rc} {err!r}",
+        )
+
         # The refusals: padding, straddle, FBOV header, drift, length change,
         # missing fingerprint, overlap, wrong install.
         pad = run('[[edit]]\nat = "ovr:0+0x100"\nbytes_old = "00"\nbytes_new = "90"\n')
@@ -829,6 +913,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.selftest:
         return selftest()
 
+    for mode_flag, ignored in (
+        ("asm", ("json", "output", "syms", "dry_run")),
+        ("verify", ("output", "dry_run")),
+    ):
+        if getattr(args, mode_flag) is None:
+            continue
+        for name in ignored:
+            if getattr(args, name):
+                flag = name.replace("_", "-")
+                ap.error(f"--{flag} has no effect with --{mode_flag}")
+
     if args.asm is not None:
         try:
             print(assemble(args.asm).hex(" "))
@@ -875,11 +970,11 @@ def main(argv: list[str] | None = None) -> int:
                     default = SYMS_DIR / f"{declared}.toml"
                     if default.is_file():
                         syms = load_syms(default)
-            except tomllib.TOMLDecodeError:
-                pass  # let validate() report the bad TOML
+            except (OSError, ValueError):
+                pass  # let validate() report the bad script
 
         validated = validate(script_path, data, report, syms)
-    except PatchError as e:
+    except (PatchError, OSError) as e:
         print(f"exe-patch: {e}", file=sys.stderr)
         return 1
 
@@ -922,7 +1017,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     patched = apply_edits(data, validated)
-    args.output.write_bytes(patched)
+    try:
+        write_atomic(args.output, patched)
+    except OSError as e:
+        print(f"exe-patch: {e}", file=sys.stderr)
+        return 1
     print(
         f"applied {len(validated['edits'])} edit(s) to {args.output} "
         f"({len(patched)} bytes, length unchanged)",
