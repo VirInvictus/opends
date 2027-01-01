@@ -40,7 +40,7 @@ fn request_name(json: &str) -> Option<String> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpl-disasm-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -103,5 +103,95 @@ fn a_kind2_string_ends_where_the_engine_stops() {
         assert_eq!(string["sub_type"], "uncompressed");
         let hello = string["value"].as_str().unwrap().starts_with("Hdlll");
         assert_eq!(hello, start == KIND2[0]);
+    }
+}
+
+/// Run with `args` and expect exit code 2 and a message with `wanted`.
+fn refused(args: &[&str], wanted: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_gpl-disasm"))
+        .args(args)
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+    assert!(err.contains(wanted), "{args:?}: {err}");
+}
+
+#[test]
+fn options_that_would_be_ignored_are_refused() {
+    let dir = scratch("conflicts");
+    let gff = dir.join("t.gff");
+    let mut builder = GffBuilder::new();
+    builder.add_chunk(FourCC(*b"GPL "), 5, CHUNK.to_vec());
+    std::fs::write(&gff, builder.build().unwrap()).unwrap();
+    let (gff, out) = (text(&gff), dir.join("out"));
+    let out = text(&out);
+    for more in [
+        &["--all", "-o", out][..],
+        &["--kind", "GPL"],
+        &["--id", "5"],
+        &["--cfg", out],
+        &["--entries"],
+        &["-o", out],
+    ] {
+        refused(
+            &[&[gff, "--global-cfg", out][..], more].concat(),
+            "--global-cfg",
+        );
+    }
+    let one = [gff, "--kind", "GPL", "--id", "5"];
+    for more in [
+        &["--entries", "--cfg", out][..],
+        &["--entries", "--json"],
+        &["--cfg", out, "--json"],
+        &["--cfg", out, "-o", out],
+    ] {
+        refused(&[&one[..], more].concat(), "for a single chunk");
+    }
+    assert!(!Path::new(out).exists());
+    // With --all every one of them has its own file.
+    let graphs = dir.join("graphs");
+    run(&[
+        gff,
+        "--all",
+        "--json",
+        "--entries",
+        "--cfg",
+        text(&graphs),
+        "-o",
+        out,
+    ]);
+    for file in ["out/GPL-5.json", "out/GPL-5.entries", "graphs/GPL-5.dot"] {
+        assert!(dir.join(file).is_file(), "{file}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_keeps_the_old_file() {
+    let dir = scratch("full");
+    let mut builder = GffBuilder::new();
+    builder.add_chunk(FourCC(*b"GPL "), 5, CHUNK.repeat(500));
+    for id in 6..40 {
+        builder.add_chunk(FourCC(*b"GPL "), id, CHUNK.to_vec());
+    }
+    std::fs::write(dir.join("t.gff"), builder.build().unwrap()).unwrap();
+    for args in [
+        "--kind GPL --id 5 -o old",
+        "--kind GPL --id 5 --json -o old",
+        "--global-cfg old",
+        "--global-cfg old --json",
+    ] {
+        std::fs::write(dir.join("old"), "old").unwrap();
+        // A file may not grow past one block; the write then fails.
+        let script = format!("trap '' XFSZ; ulimit -f 1; exec \"$0\" t.gff {args}");
+        let out = Command::new("sh")
+            .current_dir(&dir)
+            .args(["-c", &script, env!("CARGO_BIN_EXE_gpl-disasm")])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args}");
+        assert_eq!(std::fs::read(dir.join("old")).unwrap(), b"old", "{args}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "{args}");
     }
 }

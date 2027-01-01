@@ -210,6 +210,7 @@ adoption wave.
 | GPL string editing: `tools/gpl-text/src/lib.rs` ports the `GPLDocument` validate/apply layer (every string operand's packed span tracked as payload offset + length with a per-span self-check; a replacement validated to the fixed-length invariant, 7-bit only, no terminator; spliced in place; length changes refused, since that is a gpl-asm detour job) | `TimQuester/DarkSunTools` `DarkSunRE/Models/GPLDocument.cs` | Apache-2.0 (2026-11-17, gpl-text 0.1.0) |
 | Shorter GPL strings: `replace_strings_shorter` in `tools/gpl-text/src/lib.rs` rebuilds the instruction in place, then writes a `gpl jump` over the freed bytes and `gpl exit gpl` as filler; ours refuses menus and strings it cannot shorten | `TimQuester/DarkSunTools` `DarkSunRE/Models/GPLDocument.cs` `ApplyStringChangesToBytes` | Apache-2.0 (2026-12-29, gpl-text 0.3.0) |
 | JSON translation workflow (export, translate, import) in `tools/gpl-text/src/batch.rs`; the format and code are ours (gpl-text 0.2.0) | `TimQuester/DarkSunTools` | Apache-2.0 |
+| The idea of translating object and spell names through a JSON table (`ObjectNameViewModel`, `DataRecordViewModel`), in `tools/gpl-text/src/names.rs`; the format and code are ours (gpl-text 0.4.0) | `TimQuester/DarkSunTools` | Apache-2.0 |
 
 ## Community findings (Preserver Engine)
 

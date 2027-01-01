@@ -411,12 +411,6 @@ impl FourCC {
     pub fn as_bytes(&self) -> &[u8; 4] {
         &self.0
     }
-
-    /// Raw u32 representation as stored on disk (little-endian
-    /// interpretation of the four bytes).
-    pub fn as_u32_le(&self) -> u32 {
-        u32::from_le_bytes(self.0)
-    }
 }
 
 impl fmt::Display for FourCC {

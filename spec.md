@@ -336,7 +336,7 @@ Tool-by-tool assignment:
 | `save-inspect`                        | Python                                            |
 | `region-render` (maps, script overlays) | Rust                                            |
 | `gpl-asm`                             | Rust                                              |
-| `gpl-text` (GPL strings in place, JSON tables)     | Rust                                 |
+| `gpl-text` (GPL strings and names, JSON tables)    | Rust                                 |
 | `font-extract` (FONT codec)           | Rust                                              |
 | `image-extract`                       | Rust                                              |
 | `audio-extract`                       | Python                                            |

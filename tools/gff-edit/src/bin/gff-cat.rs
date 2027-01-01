@@ -390,7 +390,7 @@ fn cmd_extract(
 
     match output {
         Some(path) if path.as_os_str() != "-" => {
-            std::fs::write(&path, bytes)
+            write_atomic(&path, bytes)
                 .with_context(|| format!("writing chunk bytes to {}", path.display()))?;
         }
         _ => {
@@ -439,6 +439,16 @@ fn cmd_dump_text(file: PathBuf, output: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// `<kind>-<id>` in two; in `TEXT--1` the id is -1.
+fn split_stem(stem: &str) -> Option<(&str, &str)> {
+    let digits = stem.rfind('-')?;
+    let at = match stem[..digits].strip_suffix('-') {
+        Some(kind) => kind.len(),
+        None => digits,
+    };
+    Some((&stem[..at], &stem[at + 1..]))
+}
+
 fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
     let gff = Gff::open(&file).with_context(|| format!("opening {}", file.display()))?;
 
@@ -446,15 +456,14 @@ fn cmd_pack_text(file: PathBuf, dir: PathBuf, output: PathBuf) -> Result<()> {
     for entry in std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("txt") {
+        if path.extension().and_then(|e| e.to_str()) != Some("txt") || path.is_dir() {
             continue;
         }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(|| anyhow!("non-utf8 filename: {}", path.display()))?;
-        let (kind_str, id_str) = stem
-            .rsplit_once('-')
+        let (kind_str, id_str) = split_stem(stem)
             .ok_or_else(|| anyhow!("filename must be <kind>-<id>.txt: {}", path.display()))?;
         let id: i32 = id_str
             .parse()

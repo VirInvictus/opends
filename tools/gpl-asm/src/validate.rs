@@ -36,13 +36,14 @@ use thiserror::Error;
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
     #[error(
-        "instruction at offset {offset:#06x} (opcode 0x{opcode:02x} {mnemonic}) branches to {target:#06x}, which is outside chunk bounds [0, {total_bytes:#06x})"
+        "instruction at offset {offset:#06x} (opcode 0x{opcode:02x} {mnemonic}) branches to {}, which is outside chunk bounds [0, {total_bytes:#06x})",
+        signed_hex(*target)
     )]
     BranchTargetOutOfBounds {
         offset: usize,
         opcode: u8,
         mnemonic: String,
-        target: usize,
+        target: i64,
         total_bytes: usize,
     },
 
@@ -59,6 +60,11 @@ pub enum ValidationError {
         depth: usize,
         max: usize,
     },
+}
+
+fn signed_hex(value: i64) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    format!("{sign}{:#06x}", value.unsigned_abs())
 }
 
 /// Result of a [`validate`] pass: an empty `errors` vec means
@@ -112,7 +118,7 @@ fn check_branch_target(instr: &Instruction, total: usize, errors: &mut Vec<Valid
             offset: instr.offset,
             opcode: instr.opcode,
             mnemonic: instr.mnemonic.as_deref().unwrap_or("?").to_string(),
-            target: target as usize,
+            target,
             total_bytes: total,
         });
     }
@@ -340,5 +346,19 @@ mod tests {
         let r = validate(&dr(vec![too_deep], 0x100));
         assert_eq!(r.len(), 1);
         assert!(matches!(r.errors[0], ValidationError::RetValTooDeep { .. }));
+    }
+
+    #[test]
+    fn a_target_outside_the_chunk_is_named_as_it_is() {
+        for (value, shown) in [
+            (Expression::ImmediateByte { value: -5 }, "to -0x0005,"),
+            (Expression::Immediate14 { value: 3 }, "to 0x0003,"),
+        ] {
+            let mut instr = jump(0, 0);
+            instr.params = vec![vec![value]];
+            let report = validate(&dr(vec![instr], 3));
+            let text = report.errors[0].to_string();
+            assert!(text.contains(shown), "{text}");
+        }
     }
 }

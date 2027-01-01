@@ -25,7 +25,7 @@ authoring fixes is plumbing, not archaeology.
 Each phase ships a deliverable that is useful on its own,
 independent of whether later phases happen.
 
-## Where we are (snapshot 2026-12-30)
+## Where we are (snapshot 2027-01-01)
 
 All phases through 5.7 and the phase-6 pipeline are shipped.
 The patch program is live: darkfix-ds1 0.2.0-beta.11 carries nine
@@ -45,8 +45,9 @@ Open work: the backlog below, phases 7 to 10 (they need the game
 running), and the issue queue:
 
 - needs the game running: #18 (the QA that gates 0.2.0 final);
-- bugs from the late-December review: #160 to #171;
-- enhancements and proposals: #172 to #178;
+- bugs from the late-December review, being released since
+  January 1: #164, #166 to #171;
+- enhancements and proposals: #173, #174, #176 to #178;
 - community threads: #13, #14, #49, #66.
 
 ## Phases 0-5.7 (shipped, condensed)

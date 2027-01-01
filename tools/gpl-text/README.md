@@ -3,7 +3,9 @@
 Fixed-length GPL string editing for *Dark Sun: Shattered Lands* and
 *Wake of the Ravager*: list the string operands inside a GPL/MAS
 chunk, replace one with a text of the same length, or export every
-string to JSON, translate, and import them all at once.
+string to JSON, translate, and import them all at once. The names of
+creatures, objects and DS2 spells can be exported and imported the same
+way.
 
 Part of the [OpenDS](../../README.md) community toolkit. The
 editing rules are a port of TimQuester's DarkSunTools
@@ -95,8 +97,46 @@ gpl-text edit GPLDATA.GFF --id 141 --index 4 --text "Well fought!" \
 - It works for strings of `gpl print string` and `gpl string copy` in
   `GPL` chunks. Menu texts, strings inside an expression and `MAS` chunks
   are refused.
+- The last instruction of a script is refused: there is nothing after it
+  to jump to. Every shipped script ends in `gpl exit gpl`.
 - The jump needs three bytes. If the new text frees only one or two, the
   tool says so: pad it to the full length or shorten it further.
+
+### Names
+
+Some names are not in the scripts. Creatures and other named objects are
+in `SEGOBJEX.GFF` (DS1) and `OBJEX.GFF` (DS2), the DS2 spells in
+`RESOURCE.GFF` (`RESFLOP.GFF` on floppy).
+
+```sh
+gpl-text names-export OBJEX.GFF -o names.json
+# fill in "replacement" for the names to change
+gpl-text names-import OBJEX.GFF names.json --dry-run
+gpl-text names-import OBJEX.GFF names.json -o OBJEX-new.GFF
+```
+
+```json
+{
+  "kind": "RDFF",
+  "id": 403,
+  "field": "creature",
+  "offset": 43,
+  "max_len": 15,
+  "original": "Umber Hulk",
+  "replacement": null
+}
+```
+
+- `field` is `creature`, `object`, `spell` or `spell_short`.
+- A name may be shorter than the original, and as long as `max_len`: 15
+  characters for creatures and objects, 31 for a spell and 8 for its short
+  form. It needs printable 7-bit characters and cannot be empty.
+- As with strings, one bad entry stops the import, and a table from
+  another version of the game is refused. Nothing but the changed names
+  differs in the new file.
+- New names have not been tried in the running game yet.
+- Item names are text chunks: use `gff-cat dump-text` and `pack-text` with
+  `GPLDATA.GFF` (DS1) or `RESOURCE.GFF` (DS2).
 
 ## Tests
 
@@ -106,5 +146,5 @@ cargo test -p gpl-text
 
 They cover the refusals, single and batch edits on a small synthetic
 GFF, and, when the games are in `.games/`, an export and import of
-every shipped string that ends byte-identical, and shorter text for
-strings all over the shipped scripts.
+every shipped string and name that ends byte-identical, and shorter text
+for strings all over the shipped scripts.

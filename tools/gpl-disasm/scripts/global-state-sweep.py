@@ -116,14 +116,14 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
             reads, writes = classify_instruction(instruction)
             for var in reads:
                 kind, ident = var.get("var_kind"), var.get("id")
-                if kind in SWEEP_KINDS:
+                if kind in SWEEP_KINDS and ident is not None:
                     e = entry(kind, ident)
                     e["reads"] += 1
                     if chunk not in e["read_by"]:
                         e["read_by"].append(chunk)
             for var in writes:
                 kind, ident = var.get("var_kind"), var.get("id")
-                if kind in SWEEP_KINDS:
+                if kind in SWEEP_KINDS and ident is not None:
                     e = entry(kind, ident)
                     e["writes"] += 1
                     if chunk not in e["written_by"]:
@@ -293,6 +293,15 @@ def selftest() -> int:
         )
         check(report["totals"]["globals_seen"] == 3, "totals count")
 
+        nameless = {"kind": "variable", "var_kind": "gnum", "id": None}
+        rows = [
+            {"mnemonic": "gpl load accum", "params": [[nameless, var("gnum", 9)]]},
+            {"mnemonic": "gpl load variable", "params": [[imm(1)], [nameless]]},
+        ]
+        (Path(td) / "GPL-2.json").write_text(json.dumps({"instructions": rows}))
+        seen = sweep_dump_dir(Path(td))["totals"]["globals_seen"]
+        check(seen == 4, f"a variable without an id is skipped: {seen}")
+
     if failures:
         for f in failures:
             print(f"FAIL {f}", file=sys.stderr)
@@ -326,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("dump_dir is required (or pass --selftest)")
     try:
         report = sweep_dump_dir(args.dump_dir)
-    except (SweepError, json.JSONDecodeError) as e:
+    except (SweepError, OSError, ValueError) as e:
         print(f"global-state-sweep: {e}", file=sys.stderr)
         return 2
 

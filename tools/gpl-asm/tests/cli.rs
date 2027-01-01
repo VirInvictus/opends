@@ -13,7 +13,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpl-asm-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -190,4 +190,34 @@ fn a_kind2_string_is_refused() {
         assert!(err.contains("uncompressed (0x02) string"), "{err}");
     }
     assert_eq!(d.names(""), ["l.asm", "l.json"]);
+}
+
+#[test]
+fn options_that_would_be_ignored_are_refused() {
+    let d = Dir::new("conflicts");
+    fs::create_dir(d.0.join("in")).unwrap();
+    d.write("in/a.asm", ENDIF);
+    d.write("c.bin", [0x67]);
+    d.write("p.toml", edit("at_offset = 0", "67", "00"));
+    d.fails(2, &["in/a.asm", "--all-from", "in", "-o", "out"]);
+    d.fails(2, &["c.bin", "--patch", "p.toml", "--no-validate"]);
+    assert_eq!(d.read("c.bin"), [0x67]);
+    assert_eq!(d.names(""), ["c.bin", "in", "p.toml"]);
+}
+
+#[test]
+fn a_closed_pipe_ends_it_quietly() {
+    let d = Dir::new("pipe");
+    d.write("a.asm", ENDIF);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_gpl-asm"))
+        .current_dir(&d.0)
+        .args(["a.asm", "--validate-only"])
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert!(out.status.success());
 }

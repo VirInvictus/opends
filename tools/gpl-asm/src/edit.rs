@@ -21,8 +21,7 @@
 
 use crate::{EncodeError, encode_instruction};
 use gpl_disasm::{
-    DisasmResult, Expression, Instruction, MAX_KNOWN_OPCODE, PARAM_COUNTS, ParamSpec,
-    branch_target_slot, literal_target, opcode_name,
+    DisasmResult, Expression, Instruction, branch_target_slot, literal_target, opcode_name,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -358,15 +357,6 @@ fn retarget_in(slice: &mut [Instruction], cutoff: usize, delta: isize) -> Result
         slice[i].params[param_idx][0] = Expression::Immediate14 { value };
     }
     Ok(())
-}
-
-/// True if `opcode`'s `ParamSpec` is one the editor knows how to
-/// re-encode safely (currently every variant except `Custom`).
-pub fn can_edit_opcode(opcode: u8) -> bool {
-    if (opcode as usize) > MAX_KNOWN_OPCODE as usize {
-        return false;
-    }
-    !matches!(PARAM_COUNTS[opcode as usize], ParamSpec::Custom)
 }
 
 #[cfg(test)]

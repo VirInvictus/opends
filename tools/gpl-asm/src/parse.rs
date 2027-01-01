@@ -22,7 +22,7 @@
 use gpl_disasm::{
     DisasmResult, EXTENDED_VAR, Expression, GPL_GBIGNUM, GPL_GBYTE, GPL_GFLAG, GPL_GNAME, GPL_GNUM,
     GPL_GSTRING, GPL_LBIGNUM, GPL_LBYTE, GPL_LFLAG, GPL_LNAME, GPL_LNUM, GPL_LSTRING, Instruction,
-    MAX_KNOWN_OPCODE, OPCODES, Op, PARAM_COUNTS, ParamSpec, StringSubType, VarKind, opcode_name,
+    MAX_KNOWN_OPCODE, OPCODES, Op, ParamSpec, StringSubType, VarKind, opcode_name, param_spec,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -38,8 +38,6 @@ pub enum ParseError {
     MissingOpcode { line: usize },
     #[error("line {line}: bad opcode {got:?}")]
     BadOpcode { line: usize, got: String },
-    #[error("line {line}: column 10 expected mnemonic, got nothing")]
-    MissingMnemonic { line: usize },
     #[error("line {line}: opcode 0x{opcode:02x} expects {expected} params, found {found}")]
     ParamCount {
         line: usize,
@@ -76,6 +74,10 @@ pub enum ParseError {
     DuplicateSearchTail { line: usize },
     #[error("line {line}: %search-tail has no instruction after it")]
     DanglingSearchTail { line: usize },
+    #[error("line {line}: a second %search-tail before the instruction the first one is for")]
+    StackedSearchTail { line: usize },
+    #[error("line {line}: label {name:?} has no instruction after it")]
+    DanglingLabel { line: usize, name: String },
     #[error("line {line}: parameterised %define needs `<name>(<args>) <body>`")]
     BadParamMacroSyntax { line: usize },
     #[error("line {line}: parameterised %define {name:?}: parameter {param:?} appears twice")]
@@ -124,7 +126,6 @@ pub fn error_line(err: &ParseError) -> usize {
         | ParseError::BadOffset { line, .. }
         | ParseError::MissingOpcode { line }
         | ParseError::BadOpcode { line, .. }
-        | ParseError::MissingMnemonic { line }
         | ParseError::ParamCount { line, .. }
         | ParseError::BadExpression { line, .. }
         | ParseError::UnsupportedOpcode { line, .. }
@@ -134,6 +135,8 @@ pub fn error_line(err: &ParseError) -> usize {
         | ParseError::BadSearchTailSyntax { line }
         | ParseError::DuplicateSearchTail { line }
         | ParseError::DanglingSearchTail { line }
+        | ParseError::StackedSearchTail { line }
+        | ParseError::DanglingLabel { line, .. }
         | ParseError::BadParamMacroSyntax { line }
         | ParseError::DuplicateMacroParam { line, .. }
         | ParseError::MacroParamCount { line, .. }
@@ -165,7 +168,6 @@ pub fn error_span(err: &ParseError, source: &str) -> (usize, usize) {
         ParseError::BadOffset { got, .. } => (0, got.len().max(1)),
         ParseError::MissingOpcode { .. } => (6, 2),
         ParseError::BadOpcode { got, .. } => (6, got.len().max(1)),
-        ParseError::MissingMnemonic { .. } => (10, line_text.len().saturating_sub(10).max(1)),
         ParseError::UnsupportedOpcode { .. } => (6, 2),
         ParseError::ParamCount { .. } => {
             // Params start after the 22-wide mnemonic field, at
@@ -189,6 +191,8 @@ pub fn error_span(err: &ParseError, source: &str) -> (usize, usize) {
         | ParseError::BadSearchTailSyntax { .. }
         | ParseError::DuplicateSearchTail { .. }
         | ParseError::DanglingSearchTail { .. }
+        | ParseError::StackedSearchTail { .. }
+        | ParseError::DanglingLabel { .. }
         | ParseError::BadParamMacroSyntax { .. }
         | ParseError::DuplicateMacroParam { .. }
         | ParseError::MacroParamCount { .. }
@@ -677,7 +681,9 @@ fn preprocess_recursive(
             if bytes.is_empty() {
                 return Err(ParseError::BadSearchTailSyntax { line: line_no });
             }
-            *pending_tail = Some(bytes);
+            if pending_tail.replace(bytes).is_some() {
+                return Err(ParseError::StackedSearchTail { line: line_no });
+            }
             out_lines.push(String::new());
             continue;
         }
@@ -828,7 +834,7 @@ fn parse_with(
     include_root: &std::path::Path,
 ) -> Result<DisasmResult> {
     let processed = preprocess(input, include_root)?;
-    let labels = collect_labels_with_base(&processed.text, label_base);
+    let labels = collect_labels_with_base(&processed.text, label_base)?;
     let mut instructions: Vec<Instruction> = Vec::new();
     let mut total_bytes = 0usize;
     for (i, raw_line) in processed.text.lines().enumerate() {
@@ -885,7 +891,7 @@ fn label_declaration(line: &str) -> Option<&str> {
 /// `gpl-disasm` emits.
 ///
 /// The byte offset for a user-chosen label is the offset of the
-/// instruction that follows it (the line after the declaration).
+/// instruction that follows it. Several labels may share one.
 /// For `label_0xNNNN:` and `entry_0xNNNN:` the offset is the
 /// hex value baked into the name; this is faithful to what
 /// `gpl-disasm` emits.
@@ -896,11 +902,11 @@ fn label_declaration(line: &str) -> Option<&str> {
 /// `base` is the movable-assembly rebase (see [`assemble_movable`]):
 /// both self-encoding `label_0x` names and user-chosen labels
 /// resolve to their in-source offset plus `base`.
-fn collect_labels_with_base(input: &str, base: usize) -> HashMap<String, usize> {
+fn collect_labels_with_base(input: &str, base: usize) -> Result<HashMap<String, usize>> {
     let mut out: HashMap<String, usize> = HashMap::new();
-    let mut pending_label: Option<String> = None;
+    let mut pending: Vec<(usize, String)> = Vec::new();
 
-    for raw_line in input.lines() {
+    for (i, raw_line) in input.lines().enumerate() {
         let line = raw_line.trim();
 
         if let Some(bare) = label_declaration(line) {
@@ -916,25 +922,24 @@ fn collect_labels_with_base(input: &str, base: usize) -> HashMap<String, usize> 
             } else {
                 // User-chosen label; will be bound to the
                 // offset of the next instruction line.
-                pending_label = Some(bare.to_string());
+                pending.push((i + 1, bare.to_string()));
             }
             continue;
         }
 
-        // Non-label line. If it's an instruction line and we
-        // have a pending user-chosen label, bind it to the
-        // instruction's offset.
-        if let Some(name) = pending_label.take() {
-            if line.is_empty() || line.starts_with(';') {
-                pending_label = Some(name);
-                continue;
-            }
-            if let Some(offset) = leading_offset(line) {
+        // An instruction line gives the waiting labels its offset.
+        if !line.starts_with(';')
+            && let Some(offset) = leading_offset(line)
+        {
+            for (_, name) in pending.drain(..) {
                 out.insert(name, offset + base);
             }
         }
     }
-    out
+    match pending.into_iter().next() {
+        Some((line, name)) => Err(ParseError::DanglingLabel { line, name }),
+        None => Ok(out),
+    }
 }
 
 fn is_valid_label_ident(s: &str) -> bool {
@@ -1033,7 +1038,9 @@ fn parse_instruction_line(
         opcode,
         mnemonic: opcode_name(opcode).map(Cow::Borrowed),
         params,
-        best_effort: false,
+        // gpl-disasm's mark for an instruction it could not read in full.
+        best_effort: trailer
+            .is_some_and(|t| t.trim() == "best-effort" || t.starts_with(" best-effort  ;")),
         string_run: None,
         raw_tail,
         request_name: None,
@@ -1059,9 +1066,12 @@ fn split_mnemonic(area: &str) -> &str {
 /// Returns `None` for trailers that aren't a raw_tail
 /// annotation (e.g. `best-effort`, `"string"`).
 fn parse_raw_tail_trailer(trailer: &str) -> Option<Vec<u8>> {
-    let body = trailer.trim_start();
-    let hex = body.strip_prefix("raw_tail=")?;
-    // Hex digits only, up to whitespace / end.
+    parse_hex_run(trailer.trim_start().strip_prefix("raw_tail=")?)
+}
+
+/// The bytes of the hex digits `hex` starts with, or `None` if there
+/// are none or an odd number.
+fn parse_hex_run(hex: &str) -> Option<Vec<u8>> {
     let end = hex
         .find(|c: char| !c.is_ascii_hexdigit())
         .unwrap_or(hex.len());
@@ -1143,7 +1153,7 @@ fn check_param_count(opcode: u8, found: usize, line_no: usize) -> Result<()> {
     if opcode > MAX_KNOWN_OPCODE {
         return Ok(()); // the encoder refuses the opcode itself
     }
-    let (ok, expected) = match PARAM_COUNTS[opcode as usize] {
+    let (ok, expected) = match param_spec(opcode) {
         ParamSpec::None => (found == 0, "0".to_string()),
         ParamSpec::Fixed(n) => (found == n as usize, n.to_string()),
         ParamSpec::Log => (found == 1, "1".to_string()),
@@ -1173,7 +1183,8 @@ fn check_param_count(opcode: u8, found: usize, line_no: usize) -> Result<()> {
 }
 
 /// Split `s` on `", "` at the top level (not inside parens,
-/// brackets, or quoted strings).
+/// brackets, or quoted strings). A comma at the end is followed by an
+/// empty part, so the callers can refuse it.
 fn split_top_level_commas(s: &str) -> Vec<&str> {
     let bytes = s.as_bytes();
     let mut parts: Vec<&str> = Vec::new();
@@ -1216,9 +1227,7 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
         }
         i += 1;
     }
-    if start < bytes.len() {
-        parts.push(&s[start..]);
-    }
+    parts.push(&s[start..]);
     parts
 }
 
@@ -1465,6 +1474,31 @@ fn parse_compressed_string(s: &str, line_no: usize) -> Result<(Expression, usize
     })
 }
 
+/// What precedes the `)` that closes a parenthesis opened just before
+/// `body`; parentheses in strings do not count.
+fn until_closing_paren(body: &str) -> Option<&str> {
+    let bytes = body.as_bytes();
+    let mut depth = 1i32;
+    let mut in_string = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if in_string => i += 1,
+            b'"' => in_string = !in_string,
+            b'(' if !in_string => depth += 1,
+            b')' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&body[..i]);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn parse_retval(
     s: &str,
     body: &str,
@@ -1483,37 +1517,9 @@ fn parse_retval(
     // We scan to find the matching `)` (tracking paren depth +
     // string state), then split the contents into mnemonic +
     // params.
-    let bytes = body.as_bytes();
-    let mut depth = 1i32;
-    let mut in_string = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' => in_string = true,
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    let inner = &body[..i];
-                    let consumed = (s.len() - body.len()) + i + 1;
-                    return parse_retval_inner(inner, consumed, line_no, labels);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
+    if let Some(inner) = until_closing_paren(body) {
+        let consumed = s.len() - body.len() + inner.len() + 1;
+        return parse_retval_inner(inner, consumed, line_no, labels);
     }
     Err(ParseError::BadExpression {
         line: line_no,
@@ -1587,59 +1593,19 @@ fn split_retval_raw_tail(after_mn: &str) -> (&str, Option<Vec<u8>>) {
     let Some(marker_idx) = after_mn.rfind(" raw_tail=") else {
         return (after_mn, None);
     };
-    let hex = &after_mn[marker_idx + " raw_tail=".len()..];
-    let end = hex
-        .find(|c: char| !c.is_ascii_hexdigit())
-        .unwrap_or(hex.len());
-    let hex = &hex[..end];
-    if hex.is_empty() || !hex.len().is_multiple_of(2) {
-        return (after_mn, None);
+    match parse_hex_run(&after_mn[marker_idx + " raw_tail=".len()..]) {
+        Some(bytes) => (&after_mn[..marker_idx], Some(bytes)),
+        None => (after_mn, None),
     }
-    let mut bytes = Vec::with_capacity(hex.len() / 2);
-    for i in (0..hex.len()).step_by(2) {
-        match u8::from_str_radix(&hex[i..i + 2], 16) {
-            Ok(b) => bytes.push(b),
-            Err(_) => return (after_mn, None),
-        }
-    }
-    (&after_mn[..marker_idx], Some(bytes))
 }
 
 fn parse_complex(s: &str, body: &str, line_no: usize) -> Result<(Expression, usize)> {
     // body starts after `COMPLEX(`. Format:
     //   0xTT, CTX, depth=D[, [E0,E1,...]]
     // Find matching `)`.
-    let bytes = body.as_bytes();
-    let mut depth = 1i32;
-    let mut in_string = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' => in_string = true,
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    let inner = &body[..i];
-                    let consumed = (s.len() - body.len()) + i + 1;
-                    return parse_complex_inner(inner, consumed, line_no);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
+    if let Some(inner) = until_closing_paren(body) {
+        let consumed = s.len() - body.len() + inner.len() + 1;
+        return parse_complex_inner(inner, consumed, line_no);
     }
     Err(ParseError::BadExpression {
         line: line_no,
@@ -1658,11 +1624,11 @@ fn parse_complex_inner(
         .into_iter()
         .map(str::trim)
         .collect();
-    if parts.len() < 3 {
+    if !(3..=4).contains(&parts.len()) {
         return Err(ParseError::BadExpression {
             line: line_no,
             position: inner.to_string(),
-            detail: "COMPLEX needs at least tag,ctx,depth".to_string(),
+            detail: "COMPLEX needs tag, ctx, depth and at most one [..] list".to_string(),
         });
     }
     // tag = "0xTT"
@@ -1679,7 +1645,7 @@ fn parse_complex_inner(
         detail: format!("COMPLEX tag: {e}"),
     })?;
     // ctx = "POV" | "ACTIVE" | "PASSIVE" | "OTHER" | "OTHER1" |
-    // "THING" | "?" | "id={N}"
+    // "THING" | "id={N}", or "?" for a tag the listing cannot name
     let obj_name: i32 = match parts[1] {
         "POV" => 0x8025_u32 as i32,
         "ACTIVE" => 0x8026_u32 as i32,
@@ -1687,7 +1653,14 @@ fn parse_complex_inner(
         "OTHER" => 0x8028_u32 as i32,
         "THING" => 0x802B_u32 as i32,
         "OTHER1" => 0x802C_u32 as i32,
-        "?" => 0x8000_u32 as i32, // best-effort; we don't know the original tag value
+        "?" => {
+            return Err(ParseError::BadExpression {
+                line: line_no,
+                position: "?".to_string(),
+                detail: "the listing does not say which object this is; use the JSON form"
+                    .to_string(),
+            });
+        }
         other => {
             let body = other
                 .strip_prefix("id=")
@@ -2031,11 +2004,72 @@ mod tests {
             "0000  4f  gpl print string        , 0",
             "0000  4f  gpl print string        0, , 0",
             "0000  4f  gpl print string        0, RETVAL(gpl rand ,)",
+            "0000  4f  gpl print string        0, 1,",
+            "0000  4f  gpl print string        0, 1, ",
+            "0000  4f  gpl print string        0, RETVAL(gpl rand 1,)",
         ] {
             let err = parse(line).unwrap_err();
             assert!(err.to_string().contains("a param is empty"), "{err}");
             assert!(format_with_caret(&err, line).contains('^'));
         }
+    }
+
+    #[test]
+    fn several_labels_can_share_an_instruction() {
+        let src = "first:\n\n; a comment\nsecond:\n0000  12  gpl jump                first\n\
+                   0003  12  gpl jump                second\nthird:\n0006  12  gpl jump  third\n";
+        for (base, want) in [(0, [0, 0, 6]), (0x100, [0x100, 0x100, 0x106])] {
+            let got = assemble_movable(src, base).unwrap();
+            let targets: Vec<_> = got.instructions.iter().map(|i| &i.params[0][0]).collect();
+            let want = want.map(|value| Expression::Immediate14 { value });
+            assert_eq!(targets, want.iter().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_label_with_nothing_after_it_is_an_error() {
+        let src = "0000  67  gpl endif\nend:\nalso:\n; the end\n";
+        let err = parse(src).unwrap_err();
+        assert!(matches!(&err, ParseError::DanglingLabel { line: 2, name } if name == "end"));
+        assert!(format_with_caret(&err, src).contains("^^^^"));
+        // gpl-disasm's own labels carry their offset.
+        assert!(parse("0000  67  gpl endif\nlabel_0x0001:\n").is_ok());
+    }
+
+    #[test]
+    fn a_second_search_tail_is_an_error() {
+        let src = format!("%search-tail 01\n%search-tail 02\n{SEARCH}\n");
+        let err = parse(&src).unwrap_err();
+        assert!(matches!(err, ParseError::StackedSearchTail { line: 2 }));
+    }
+
+    #[test]
+    fn a_complex_that_cannot_be_read_in_full_is_an_error() {
+        let line = |inner| format!("0000  4f  gpl print string        0, COMPLEX({inner})");
+        assert!(parse(&line("0x10, POV, depth=1, [5]")).is_ok());
+        for bad in [
+            "0x10, POV, depth=1, [5],",
+            "0x10, POV, depth=1, [5], [6]",
+            "0x10, POV, depth=0,",
+            "0x10, ?, depth=0",
+        ] {
+            assert!(parse(&line(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_instruction_marked_best_effort_is_not_encoded() {
+        for cut in [&[0x12, 0x87][..], &[0x48, 0x8F, 1]] {
+            let listing = gpl_disasm::render_text(&gpl_disasm::disassemble(cut), true);
+            let parsed = parse(&listing).unwrap();
+            assert!(matches!(
+                crate::encode(&parsed),
+                Err(crate::EncodeError::BestEffortInstruction { .. })
+            ));
+        }
+        // Anything else after the semicolon is the author's comment.
+        let own = parse("0000  67  gpl endif  ; best-effort fix\n").unwrap();
+        assert_eq!(crate::encode(&own).unwrap(), [0x67]);
     }
 
     #[test]

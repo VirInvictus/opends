@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::{CommandFactory, Parser, error::ErrorKind};
-use gff_edit::write_atomic;
+use gff_edit::{install_pipe_exit_hook, write_atomic};
 use gpl_asm::{encode, format_with_caret, parse_with_root, validate};
-use gpl_disasm::{DisasmResult, Symbols, build_cfg, disassemble};
+use gpl_disasm::{DisasmResult, Symbols, disassemble};
 use serde::Deserialize;
 
 #[derive(Parser)]
@@ -23,7 +23,7 @@ struct Cli {
     /// Bulk mode: read every input file in this directory and
     /// write a matching `*.bin` per chunk into `--output <dir>`.
     /// Auto-detects format per file.
-    #[arg(long = "all-from", requires = "output")]
+    #[arg(long = "all-from", requires = "output", conflicts_with = "input")]
     all_from: Option<PathBuf>,
     /// Output path: file in single-chunk mode, directory in
     /// `--all-from` mode. Single-chunk default is stdout.
@@ -53,7 +53,7 @@ struct Cli {
     /// (v0.9.0: `at = "label_0x0042 + 3"` or `at = "<name> + N"`
     /// with names resolved from `syms/functions.toml`); the
     /// `bytes_old` fingerprint check applies to both forms.
-    #[arg(long, conflicts_with_all = ["all_from", "validate_only", "json", "text"])]
+    #[arg(long, conflicts_with_all = ["all_from", "validate_only", "no_validate", "json", "text"])]
     patch: Option<PathBuf>,
     /// With --patch: report what would change without writing.
     #[arg(long)]
@@ -274,14 +274,13 @@ fn cmd_patch(
     // build it once, and only when some edit actually uses `at`.
     let labels: Option<BTreeMap<usize, String>> = if script.edits.iter().any(|e| e.at.is_some()) {
         let result = disassemble(&chunk);
-        if !result.aligned {
-            return Err(anyhow!(
+        let cfg = result.cfg.ok_or_else(|| {
+            anyhow!(
                 "{}: chunk does not disassemble aligned, so labels cannot be \
                  resolved; use at_offset for this chunk",
                 chunk_path.display()
-            ));
-        }
-        let (cfg, _) = build_cfg(&result.instructions, chunk.len());
+            )
+        })?;
         Some(cfg.labels)
     } else {
         None
@@ -448,6 +447,7 @@ fn report_validation(disasm: &DisasmResult, label: &str) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    install_pipe_exit_hook();
     let cli = Cli::parse();
     // Not `requires`: clap ignores that next to an option --patch
     // conflicts with, such as --all-from.

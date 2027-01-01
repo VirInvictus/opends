@@ -7,7 +7,7 @@ use font_extract::{FontGlyph, FontResource, GLYPH_COUNT, GLYPH_DATA_START, GLYPH
 use gff_edit::{FourCC, GffBuilder};
 
 fn setup(name: &str) -> (PathBuf, PathBuf) {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("font-extract-{name}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let mut header = vec![0u8; GLYPH_DATA_START];

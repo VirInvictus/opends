@@ -18,7 +18,11 @@ For every registration the sweep checks the handler chunk:
 - TRIVIAL: the entry offset holds only an exit/ret instruction (the
   handler was stubbed out; the trigger fires into nothing).
 - OFFSET-PAST-END: the entry offset is beyond the chunk's bytes.
+- OFFSET-NEGATIVE: the entry offset is below zero.
 - otherwise ALIVE.
+
+A registration whose handler or entry is computed at run time cannot be
+checked; those are listed on their own (`computed` in the JSON).
 
 Coordinate triggers (tile/boxtrigger) have no handler chunk and are
 out of scope. The "enemies refuse to engage" DS1 community reports
@@ -65,7 +69,11 @@ class SweepError(Exception):
 
 def _immediate(param: list[dict[str, Any]]) -> int | None:
     """The plain immediate value of a parameter group, if it is one."""
-    if len(param) == 1 and param[0].get("kind") in ("immediate14", "immediate_byte"):
+    if len(param) == 1 and param[0].get("kind") in (
+        "immediate14",
+        "immediate_byte",
+        "immediate_big_num",
+    ):
         return int(param[0]["value"])
     return None
 
@@ -87,10 +95,9 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
         chunks[path.stem] = {"instructions": insts, "end": end, "by_offset": by_offset}
 
     registrations: list[dict[str, Any]] = []
-    for path in files:
-        registrar = path.stem
-        data = json.loads(path.read_text())
-        for instruction in data.get("instructions", []):
+    computed: list[dict[str, Any]] = []
+    for registrar, registrar_chunk in chunks.items():
+        for instruction in registrar_chunk["instructions"]:
             positions = TRIGGER_OPS.get(instruction.get("mnemonic", ""))
             if positions is None:
                 continue
@@ -101,7 +108,14 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
             handler_id = _immediate(params[handler_pos])
             entry_offset = _immediate(params[entry_pos])
             if handler_id is None or entry_offset is None:
-                continue  # computed handler: flag as unresolvable below
+                computed.append(
+                    {
+                        "registrar": registrar,
+                        "offset": instruction["offset"],
+                        "mnemonic": instruction["mnemonic"],
+                    }
+                )
+                continue
             registrations.append(
                 {
                     "registrar": registrar,
@@ -130,7 +144,10 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
             continue
         inst = chunk["by_offset"].get(reg["entry_offset"])
         if inst is None:
-            if reg["entry_offset"] >= chunk["end"]:
+            if reg["entry_offset"] < 0:
+                reg["verdict"] = "OFFSET-NEGATIVE"
+                dead.append(reg)
+            elif reg["entry_offset"] >= chunk["end"]:
                 reg["verdict"] = "OFFSET-PAST-END"
                 dead.append(reg)
             else:
@@ -148,6 +165,7 @@ def sweep_dump_dir(dump_dir: Path) -> dict[str, Any]:
         "registrations": len(registrations),
         "alive": alive,
         "null_handler": null_handler,
+        "computed": computed,
         "dead": dead,
     }
 
@@ -275,6 +293,28 @@ def selftest() -> int:
         check(("GPL-9", "MISSING") in verdicts, "missing chunk detected")
         check(("GPL-3", "TRIVIAL") in verdicts, "trivial handler detected")
         check(("GPL-2", "MID-SEQUENCE") not in verdicts, "mid-sequence not dead")
+        check(report["computed"] == [], "no computed handler")
+
+        name = [{"kind": "immediate_name", "value": -81}]
+        big = [{"kind": "immediate_big_num", "value": 0x20}]
+        gnum = [{"kind": "variable", "var_kind": "gnum", "id": 1}]
+        minus = [{"kind": "immediate_byte", "value": -5}]
+        rows = [
+            inst("gpl looktrigger", 0, 8, [big, imm(3), name]),
+            inst("gpl looktrigger", 8, 8, [gnum, imm(2), name]),
+            inst("gpl looktrigger", 16, 8, [imm(0x10), gnum, name]),
+            inst("gpl looktrigger", 24, 8, [minus, imm(2), name]),
+        ]
+        (root / "MAS-1.json").write_text(json.dumps({"instructions": rows}))
+        report = sweep_dump_dir(root)
+        found = [(d["offset"], d["verdict"]) for d in report["dead"]]
+        check(
+            found == [(0, "TRIVIAL"), (24, "OFFSET-NEGATIVE")],
+            f"32-bit and negative entry offsets: {found}",
+        )
+        offsets = [c["offset"] for c in report["computed"]]
+        check(offsets == [8, 16], f"computed handlers are listed: {offsets}")
+        check(report["alive"] == 0, "neither counts as alive")
 
     if failures:
         for f in failures:
@@ -309,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("dump_dir is required (or pass --selftest)")
     try:
         report = sweep_dump_dir(args.dump_dir)
-    except (SweepError, json.JSONDecodeError) as e:
+    except (SweepError, OSError, ValueError) as e:
         print(f"dead-trigger-sweep: {e}", file=sys.stderr)
         return 2
 
@@ -319,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"registrations: {report['registrations']}  alive: {report['alive']}  "
-        f"null-handler: {report['null_handler']}  dead: {len(report['dead'])}"
+        f"null-handler: {report['null_handler']}  "
+        f"computed: {len(report['computed'])}  dead: {len(report['dead'])}"
     )
     if report["dead"]:
         print("\nDEAD TRIGGERS:")
@@ -328,6 +369,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"  {d['verdict']:15s} {d['mnemonic']}  handler {d['handler']}"
                 f" entry 0x{d['entry_offset']:x}  registered in {d['registrar']}"
                 f"@0x{d['offset']:x}"
+            )
+    if report["computed"]:
+        print("\nCOMPUTED AT RUN TIME (not checked):")
+        for c in report["computed"]:
+            print(
+                f"  {c['mnemonic']}  registered in {c['registrar']}@0x{c['offset']:x}"
             )
     return 0
 

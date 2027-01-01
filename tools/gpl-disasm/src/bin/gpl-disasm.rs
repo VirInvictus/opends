@@ -2,8 +2,8 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow};
-use clap::Parser;
-use gff_edit::{FourCC, Gff, install_pipe_exit_hook};
+use clap::{CommandFactory, Parser, error::ErrorKind};
+use gff_edit::{FourCC, Gff, install_pipe_exit_hook, write_atomic};
 use gpl_disasm::{
     ChunkSummary, DisasmResult, OPCODES, Symbols, build_global_cfg, disassemble, render_text,
     write_dot, write_global_cfg_dot,
@@ -79,9 +79,12 @@ struct Cli {
     /// are GPL/MAS chunks, edges are `gpl global sub` (0x14) call
     /// sites. Argument is the output path (or `-` for stdout).
     /// Output format follows `--json`: DOT by default, JSON when
-    /// `--json` is set. Mutually exclusive with the single-chunk
-    /// (`--kind`/`--id`) path.
-    #[arg(long = "global-cfg")]
+    /// `--json` is set. It is the only output, so it takes none of
+    /// the options that select a chunk or another output.
+    #[arg(
+        long = "global-cfg",
+        conflicts_with_all = ["all", "kind", "id", "cfg", "entries", "output"]
+    )]
     global_cfg: Option<PathBuf>,
     /// Disassemble a bare GPL/MAS payload instead of a chunk inside
     /// a GFF file: pass a file path, or `-` for stdin. Built for
@@ -99,6 +102,20 @@ struct Cli {
 fn main() -> Result<()> {
     install_pipe_exit_hook();
     let cli = Cli::parse();
+    // One chunk has one output; with --all each kind has its own file.
+    if !cli.all && cli.global_cfg.is_none() {
+        let entries = cli.entries.then_some("--entries");
+        let cfg = cli.cfg.as_ref().map(|_| "--cfg");
+        let json = cli.json.then_some("--json");
+        let output = cli.output.as_ref().and(cfg).map(|_| "--output");
+        let used: Vec<&str> = [entries, cfg, json, output].into_iter().flatten().collect();
+        if let [first, second, ..] = used[..] {
+            let message = format!("{first} cannot be used with {second} for a single chunk");
+            Cli::command()
+                .error(ErrorKind::ArgumentConflict, message)
+                .exit();
+        }
+    }
 
     if cli.opcodes {
         for (i, name) in OPCODES.iter().enumerate() {
@@ -184,7 +201,7 @@ fn main() -> Result<()> {
                 .write_all(body.as_bytes())
                 .context("writing global CFG to stdout")?;
         } else {
-            std::fs::write(out_path, body)
+            write_atomic(out_path, body.as_bytes())
                 .with_context(|| format!("writing global CFG to {}", out_path.display()))?;
         }
         eprintln!(
@@ -321,7 +338,7 @@ fn render_single_chunk(
                 .write_all(&buf)
                 .context("writing DOT to stdout")?;
         } else {
-            std::fs::write(cfg_path, &buf)
+            write_atomic(cfg_path, &buf)
                 .with_context(|| format!("writing DOT to {}", cfg_path.display()))?;
         }
         return Ok(());
@@ -351,7 +368,7 @@ fn read_raw_chunk(raw: &str) -> Result<Vec<u8>> {
 
 fn write_or_stdout(target: Option<&std::path::Path>, body: &[u8], label: &str) -> Result<()> {
     match target {
-        Some(path) if path.as_os_str() != "-" => std::fs::write(path, body)
+        Some(path) if path.as_os_str() != "-" => write_atomic(path, body)
             .with_context(|| format!("writing {label} to {}", path.display())),
         _ => std::io::stdout()
             .write_all(body)

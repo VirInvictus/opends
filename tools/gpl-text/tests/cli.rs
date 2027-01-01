@@ -37,7 +37,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpl-text-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = Self(dir);
@@ -217,43 +217,50 @@ fn a_bad_entry_stops_the_whole_import() {
 }
 
 #[test]
-fn every_shipped_string_survives_a_round_trip() {
+fn every_ds1_string_survives_a_round_trip() {
+    round_trip_shipped("ds1");
+}
+
+#[test]
+fn every_ds2_string_survives_a_round_trip() {
+    round_trip_shipped("ds2");
+}
+
+fn round_trip_shipped(game: &str) {
     let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.games");
-    for game in ["ds1", "ds2"] {
-        let Ok(bytes) = std::fs::read(games.join(game).join("GPLDATA.GFF")) else {
-            eprintln!("skipping {game}: no game files");
-            continue;
-        };
-        let gff = Gff::from_bytes(bytes.clone()).unwrap();
-        let chunks: Vec<_> = gff
-            .chunks()
-            .iter()
-            .filter(|c| matches!(&c.kind.0, b"GPL " | b"MAS "))
-            .map(|c| (c.kind, c.id))
-            .collect();
-        let (mut table, _) = export(&gff, &chunks).unwrap();
-        assert!(table.strings.len() > 10_000);
-        for entry in &mut table.strings {
-            entry.replacement = Some(entry.original.clone());
-        }
-        let (same, changed) = import(&gff, &table, false).unwrap();
-        assert!(same == bytes && changed == 0, "{game}");
-        // Change every packed string with an e, then change it back.
-        for entry in &mut table.strings {
-            if entry.sub_type != StringSubType::Compressed {
-                continue;
-            }
-            entry.replacement = Some(entry.original.replace('e', "3"));
-        }
-        let (new, changed) = import(&gff, &table, false).unwrap();
-        assert!(changed > 1000 && new.len() == bytes.len());
-        let (mut back, _) = export(&Gff::from_bytes(new.clone()).unwrap(), &chunks).unwrap();
-        for (entry, old) in back.strings.iter_mut().zip(&table.strings) {
-            entry.replacement = Some(old.original.clone());
-        }
-        let (restored, _) = import(&Gff::from_bytes(new).unwrap(), &back, false).unwrap();
-        assert!(restored == bytes, "{game}");
+    let Ok(bytes) = std::fs::read(games.join(game).join("GPLDATA.GFF")) else {
+        eprintln!("skipping {game}: no game files");
+        return;
+    };
+    let gff = Gff::from_bytes(bytes.clone()).unwrap();
+    let chunks: Vec<_> = gff
+        .chunks()
+        .iter()
+        .filter(|c| matches!(&c.kind.0, b"GPL " | b"MAS "))
+        .map(|c| (c.kind, c.id))
+        .collect();
+    let (mut table, _) = export(&gff, &chunks).unwrap();
+    assert!(table.strings.len() > 10_000);
+    for entry in &mut table.strings {
+        entry.replacement = Some(entry.original.clone());
     }
+    let (same, changed) = import(&gff, &table, false).unwrap();
+    assert!(same == bytes && changed == 0, "{game}");
+    // Change every packed string with an e, then change it back.
+    for entry in &mut table.strings {
+        if entry.sub_type != StringSubType::Compressed {
+            continue;
+        }
+        entry.replacement = Some(entry.original.replace('e', "3"));
+    }
+    let (new, changed) = import(&gff, &table, false).unwrap();
+    assert!(changed > 1000 && new.len() == bytes.len());
+    let (mut back, _) = export(&Gff::from_bytes(new.clone()).unwrap(), &chunks).unwrap();
+    for (entry, old) in back.strings.iter_mut().zip(&table.strings) {
+        entry.replacement = Some(old.original.clone());
+    }
+    let (restored, _) = import(&Gff::from_bytes(new).unwrap(), &back, false).unwrap();
+    assert!(restored == bytes, "{game}");
 }
 
 #[test]
@@ -312,41 +319,274 @@ fn list_ends_quietly_when_the_pipe_closes() {
     assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
 }
 
-/// Shorten every string that qualifies in the shipped scripts.
 #[test]
-fn shipped_strings_can_be_shortened() {
+fn ds1_strings_can_be_shortened() {
+    shorten_shipped("ds1");
+}
+
+#[test]
+fn ds2_strings_can_be_shortened() {
+    shorten_shipped("ds2");
+}
+
+/// Shorten every string that qualifies in the shipped scripts.
+fn shorten_shipped(game: &str) {
     let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.games");
-    for game in ["ds1", "ds2"] {
-        let Ok(gff) = Gff::open(games.join(game).join("GPLDATA.GFF")) else {
-            eprintln!("skipping {game}: no game files");
-            continue;
+    let Ok(gff) = Gff::open(games.join(game).join("GPLDATA.GFF")) else {
+        eprintln!("skipping {game}: no game files");
+        return;
+    };
+    let (mut done, mut refused) = (0, 0);
+    for chunk in gff.chunks().iter().filter(|c| c.kind.0 == *b"GPL ") {
+        let bytes = gff.read_chunk(chunk);
+        let (spans, _) = gpl_text::collect_spans(bytes);
+        let short: Vec<_> = spans
+            .iter()
+            .filter(|s| s.sub_type == StringSubType::Compressed && s.text.len() > 12)
+            .map(|s| (s.index, s.text.chars().take(5).collect::<String>()))
+            .collect();
+        let shorten = |edits: &[(usize, &str)]| {
+            let out = gpl_text::replace_strings_shorter(chunk.kind, bytes, edits)?;
+            let report = gpl_asm::validate(&gpl_disasm::disassemble(&out));
+            assert!(
+                report.is_ok(),
+                "{game} GPL {}: {:?}",
+                chunk.id,
+                report.errors
+            );
+            Ok(out)
         };
-        let (mut done, mut refused) = (0, 0);
-        for chunk in gff.chunks().iter().filter(|c| c.kind.0 == *b"GPL ") {
-            let bytes = gff.read_chunk(chunk);
-            let (spans, _) = gpl_text::collect_spans(bytes);
-            let short: Vec<_> = spans
-                .iter()
-                .filter(|s| s.sub_type == StringSubType::Compressed && s.text.len() > 12)
-                .map(|s| (s.index, s.text.chars().take(5).collect::<String>()))
-                .collect();
-            let shorten = |edits: &[(usize, &str)]| {
-                gpl_text::replace_strings_shorter(chunk.kind, bytes, edits)
-            };
-            let all: Vec<_> = short.iter().map(|(i, t)| (*i, t.as_str())).collect();
-            // All at once where a chunk has no menu, else a few by themselves.
-            if shorten(&all).is_ok() {
-                done += all.len();
-            } else {
-                for edit in all.iter().take(8) {
-                    match shorten(&[*edit]) {
-                        Ok(_) => done += 1,
-                        Err(gpl_text::TextEditError::CannotShorten { .. }) => refused += 1,
-                        Err(e) => panic!("{game} GPL {} {edit:?}: {e}", chunk.id),
-                    }
+        let all: Vec<_> = short.iter().map(|(i, t)| (*i, t.as_str())).collect();
+        // All at once where a chunk has no menu, else a few by themselves.
+        if shorten(&all).is_ok() {
+            done += all.len();
+        } else {
+            for edit in all.iter().take(8) {
+                match shorten(&[*edit]) {
+                    Ok(_) => done += 1,
+                    Err(gpl_text::TextEditError::CannotShorten { .. }) => refused += 1,
+                    Err(e) => panic!("{game} GPL {} {edit:?}: {e}", chunk.id),
                 }
             }
         }
-        assert!(done > 500 && refused > 100, "{game}: {done} / {refused}");
+    }
+    assert!(done > 500 && refused > 100, "{game}: {done} / {refused}");
+}
+
+/// The header that ends a chain of RDFF blocks.
+const END: [u8; 10] = [0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// One RDFF block: its header and payload.
+fn block(kind: i16, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![1, 0];
+    for word in [kind, 0, 0, payload.len() as i16] {
+        out.extend(word.to_le_bytes());
+    }
+    out.extend(payload);
+    out
+}
+
+/// `len` marker bytes with `name` at `at`; as in the shipped files, old
+/// bytes may follow its NUL.
+fn record(len: usize, at: usize, name: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xEE; len];
+    out[at..at + name.len()].copy_from_slice(name);
+    out
+}
+
+fn names_gff(ds1: &[u8], ds2: &[u8], mini: &[u8], spell: &[u8], short: &[u8]) -> Vec<u8> {
+    let mut b = GffBuilder::new();
+    let rdff = FourCC(*b"RDFF");
+    // The chain ends at the -1 header; what follows it is not read.
+    let end = [END.to_vec(), block(5, &record(23, 5, b"Stale\0"))].concat();
+    let item = block(1, &[7; 21]);
+    b.add_chunk(
+        rdff,
+        1,
+        [item, block(2, &record(58, 40, ds1)), end].concat(),
+    );
+    let (ds2, mini) = (record(49, 33, ds2), record(23, 5, mini));
+    b.add_chunk(
+        rdff,
+        2,
+        [block(2, &ds2), block(5, &mini), END.to_vec()].concat(),
+    );
+    let mut record = record(73, 32, spell);
+    record[64..64 + short.len()].copy_from_slice(short);
+    b.add_chunk(FourCC(*b"DATA"), 0, record);
+    b.add_chunk(FourCC(*b"DATA"), 1000, vec![9; 320]);
+    b.build().unwrap()
+}
+
+#[test]
+fn names_are_exported_translated_and_imported() {
+    let d = Dir::new("names");
+    let old = names_gff(
+        b"Mountain Stalker",
+        b"Umber Hulk\0",
+        b"Miner\0",
+        b"ARMOR\0",
+        b"ARMOR\0",
+    );
+    std::fs::write(d.path("in.gff"), &old).unwrap();
+    d.ok(&["names-export", "in.gff", "-o", "s.json"]);
+    let mut table = d.table();
+    let rows: Vec<_> = table["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| {
+            (
+                n["field"].as_str().unwrap(),
+                n["original"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("creature", "Mountain Stalker"),
+            ("creature", "Umber Hulk"),
+            ("object", "Miner"),
+            ("spell", "ARMOR"),
+            ("spell_short", "ARMOR"),
+        ]
+    );
+    assert_eq!(
+        table["names"][2],
+        json!({
+            "kind": "RDFF", "id": 2, "field": "object", "offset": 74, "max_len": 15,
+            "original": "Miner", "replacement": null,
+        })
+    );
+    d.fails(&["names-export", "in.gff", "-o", "s.json"]);
+
+    let import = ["names-import", "in.gff", "s.json", "-o", "out.gff"];
+    d.ok(&import);
+    assert_eq!(std::fs::read(d.path("out.gff")).unwrap(), old);
+
+    // Names as long as they can be. The rest of a field is cleared.
+    for (i, text) in ["Bergpirscher 15", "Umber", "Kumpel", "Ruestung", "RUESTUNG"]
+        .iter()
+        .enumerate()
+    {
+        table["names"][i]["replacement"] = json!(text);
+    }
+    d.set_table(&table);
+    std::fs::remove_file(d.path("out.gff")).unwrap();
+    d.ok(&["names-import", "in.gff", "s.json", "--dry-run"]);
+    assert!(!d.path("out.gff").exists());
+    d.ok(&import);
+    fn pad<const N: usize>(text: &str) -> [u8; N] {
+        let mut out = [0; N];
+        out[..text.len()].copy_from_slice(text.as_bytes());
+        out
+    }
+    let want = names_gff(
+        &pad::<16>("Bergpirscher 15"),
+        &pad::<16>("Umber"),
+        &pad::<16>("Kumpel"),
+        &pad::<32>("Ruestung"),
+        &pad::<9>("RUESTUNG"),
+    );
+    assert!(std::fs::read(d.path("out.gff")).unwrap() == want);
+}
+
+#[test]
+fn a_bad_name_stops_the_whole_import() {
+    let d = Dir::new("names-bad");
+    let old = names_gff(
+        b"Slig\0",
+        b"Umber Hulk\0",
+        b"Miner\0",
+        b"ARMOR\0",
+        b"ARMOR\0",
+    );
+    std::fs::write(d.path("in.gff"), &old).unwrap();
+    d.ok(&["names-export", "in.gff", "-o", "s.json"]);
+    let mut good = d.table();
+    good["names"][3]["replacement"] = json!("Shield");
+    let import = ["names-import", "in.gff", "s.json", "-o", "out.gff"];
+    for (field, value, message) in [
+        ("replacement", json!("NINECHARS"), "only 8 fit"),
+        ("replacement", json!("R\u{fc}st"), "7-bit"),
+        ("replacement", json!("a\u{0}b"), "7-bit"),
+        ("replacement", json!(""), "null"),
+        ("original", json!("SHIELD"), "as it was exported"),
+        ("offset", json!(65), "as it was exported"),
+        ("offset", json!(32), "twice"),
+        ("max_len", json!(20), "as it was exported"),
+        ("field", json!("creature"), "as it was exported"),
+        ("kind", json!("TEXT"), "RDFF or DATA"),
+        ("id", json!(1000), "as it was exported"),
+        ("id", json!(7), "7"),
+        ("typo", json!(1), "typo"),
+    ] {
+        let mut table = good.clone();
+        table["names"][4][field] = value;
+        d.set_table(&table);
+        let error = d.fails(&import);
+        assert!(error.contains(message), "{field}: {error}");
+    }
+    good["schema_version"] = json!(2);
+    d.set_table(&good);
+    assert!(d.fails(&import).contains("schema_version 2"));
+    // A table of script strings is not a table of names.
+    d.set_table(&json!({"schema_version": 1, "strings": []}));
+    assert!(d.fails(&import).contains("strings"));
+    assert_eq!(d.names(), ["in.gff", "s.json"]);
+
+    std::fs::write(d.path("in.gff"), gff(["Hello", "World"], "Hi")).unwrap();
+    let none = d.fails(&["names-export", "in.gff", "-o", "none.json"]);
+    assert!(none.contains("no object or spell names"), "{none}");
+}
+
+#[test]
+fn a_damaged_record_is_reported_and_the_rest_exported() {
+    let d = Dir::new("names-damaged");
+    let whole = block(5, &record(23, 5, b"Miner\0"));
+    for cut in [whole.len() - 1, 5] {
+        let mut b = GffBuilder::new();
+        let chunk = [&whole[..], &whole[..cut]].concat();
+        b.add_chunk(FourCC(*b"RDFF"), 7, chunk);
+        std::fs::write(d.path("in.gff"), b.build().unwrap()).unwrap();
+        let _ = std::fs::remove_file(d.path("s.json"));
+        let out = d.run(&["names-export", "in.gff", "-o", "s.json"]);
+        assert!(out.status.success());
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("RDFF 7") && err.contains("0x21"), "{err}");
+        assert_eq!(d.table()["names"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn every_shipped_name_survives_a_round_trip() {
+    use gpl_text::names::{export, import};
+    let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.games");
+    for (file, count) in [
+        ("ds1/SEGOBJEX.GFF", 291),
+        ("ds2/OBJEX.GFF", 410),
+        ("ds2/RESOURCE.GFF", 640),
+    ] {
+        let Ok(bytes) = std::fs::read(games.join(file)) else {
+            eprintln!("skipping {file}: no game files");
+            continue;
+        };
+        let gff = Gff::from_bytes(bytes.clone()).unwrap();
+        let (mut table, warnings) = export(&gff);
+        assert_eq!((table.names.len(), warnings.len()), (count, 0), "{file}");
+        let (same, changed) = import(&gff, &table).unwrap();
+        assert!(same == bytes && changed == 0, "{file}");
+        // A new name changes nothing outside its own field.
+        for entry in &mut table.names {
+            entry.replacement = Some("x".repeat(entry.max_len));
+        }
+        let (new, changed) = import(&gff, &table).unwrap();
+        let fields: usize = table.names.iter().map(|n| n.max_len + 1).sum();
+        let differ = new.iter().zip(&bytes).filter(|(a, b)| a != b).count();
+        assert!(new.len() == bytes.len() && changed == count, "{file}");
+        assert!(differ > 0 && differ <= fields, "{file}: {differ}");
+        let (back, _) = export(&Gff::from_bytes(new).unwrap());
+        assert!(back.names.iter().all(|n| n.original.len() == n.max_len));
     }
 }

@@ -83,7 +83,11 @@ arguments, called as `<name>(a, b)`. Both work in the operands:
 ```
 
 `%search-tail <hex bytes>` gives the next `gpl search` line the bytes
-after its first parameter. Having no instruction after it is an error.
+after its first parameter. Having no instruction after it is an error,
+and so is a second `%search-tail` before that instruction.
+
+Several labels may stand before one instruction. A label of your own with
+no instruction after it is an error.
 
 ### Symbol catalogue lookup
 
@@ -181,7 +185,8 @@ Per `Expression` token:
   `obj_name` BE + `depth` byte + `depth` element bytes.
 - `AccmError` / `ImmediWordUnimplemented` / `Unknown`: defensive
   encoders; `Unknown` errors because it only appears in
-  best-effort disassemblies (which `encode` already rejects).
+  best-effort disassemblies (which `encode` already rejects, also from
+  a listing with the `; best-effort` mark).
 
 The 7-bit packed-string encoder (`pack_compressed_string`)
 emits 7 bits per character MSB-first into a bitstream, appends

@@ -14,7 +14,8 @@
 //! in to shorter strings, and a longer one is a gpl-asm job (see
 //! `docs/reference/detour-repairs.md`), not a string edit.
 //!
-//! [`batch`] adds the JSON export/import used for translations.
+//! [`batch`] adds the JSON export/import used for translations, and
+//! [`names`] the same for names outside the scripts.
 
 use gff_edit::FourCC;
 use gpl_disasm::{
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 pub mod batch;
+pub mod names;
 
 #[derive(Debug, Error)]
 pub enum TextEditError {
@@ -274,8 +276,14 @@ pub fn replace_strings_shorter(
         }
         let freed = ins.length - code.len();
         if freed > 0 {
+            let index = strings[0].0;
+            if end == chunk.len() {
+                return Err(TextEditError::CannotShorten {
+                    index,
+                    reason: "its instruction is the last one of the script, so a jump has nowhere to go",
+                });
+            }
             if freed < SKIP_LEN {
-                let index = strings[0].0;
                 return Err(TextEditError::TooLittleFreed {
                     index,
                     freed,
@@ -549,7 +557,12 @@ mod tests {
         ));
         // The last offset a 15-bit jump reaches, and one past it.
         let near = [vec![0x67; 0x7FF0], long.clone()].concat();
-        assert!(shorten(b"GPL ", &near[..0x7FFF], "Hi").is_ok());
+        assert!(shorten(b"GPL ", &near, "Hi").is_ok());
+        // Nothing follows the instruction, so the jump has no target.
+        assert!(matches!(
+            shorten(b"GPL ", &near[..0x7FFF], "Hi"),
+            Err(TextEditError::CannotShorten { .. })
+        ));
         let far = [vec![0x67; 0x7FF1], long].concat();
         assert!(matches!(
             shorten(b"GPL ", &far, "Hi"),

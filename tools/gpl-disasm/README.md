@@ -93,6 +93,14 @@ gpl-disasm <file> --all -o <dir> --entries    # ... → <kind>-<id>.entries besi
 gpl-disasm --opcodes                          # dump the embedded opcode catalogue
 ```
 
+One chunk has one output: `--entries`, `--cfg` and `--json` exclude each
+other there, and with `--all` they can be combined. Single files are
+replaced only once the new one is complete.
+
+An instruction that the end of the chunk cuts off is marked
+`; best-effort` and the chunk counts as not aligned (`"aligned": false`).
+In strings, a backslash is written as `\\`.
+
 `--kind` accepts `GPL` (compiled bytecode) or `MAS` (compiled
 master scripts). Both are flat byte streams.
 

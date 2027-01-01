@@ -1,6 +1,6 @@
 [package]
 name = "gff-edit"
-version = "0.8.1"
+version = "0.9.0"
 description = "Pure-Rust reader and writer for SSI's GFF container format (Dark Sun)."
 readme = "README.md"
 edition.workspace = true

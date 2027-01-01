@@ -1480,7 +1480,6 @@ impl Symbols {
         var_kind: VarKind,
         id: u16,
     ) -> Option<&str> {
-        let target = file_basename.to_ascii_lowercase();
         self.locals
             .iter()
             .find(|l| {
@@ -1488,7 +1487,7 @@ impl Symbols {
                     && l.id == id
                     && l.chunk_id == chunk_id
                     && l.kind == kind
-                    && l.file.to_ascii_lowercase() == target
+                    && l.file.eq_ignore_ascii_case(file_basename)
             })
             .map(|l| l.name.as_str())
     }
@@ -1557,11 +1556,10 @@ impl Symbols {
         chunk_id: i32,
         offset: usize,
     ) -> Option<&str> {
-        let target = file_basename.to_ascii_lowercase();
         self.functions
             .iter()
             .find(|f| {
-                f.file.to_ascii_lowercase() == target
+                f.file.eq_ignore_ascii_case(file_basename)
                     && f.kind == kind
                     && f.chunk_id == chunk_id
                     && f.offset == offset
@@ -1889,8 +1887,9 @@ fn read_expression_with_depth(
 
             // Variable-type dispatch (GPL_LSTRING..=GPL_LFLAG).
             if let Some(var_kind) = VarKind::from_tag(tag) {
-                let (id, consumed) = read_simple_num_var(bytes, pos, extended);
+                let (id, consumed, cut_off) = read_simple_num_var(bytes, pos, extended);
                 pos += consumed;
+                best_effort |= cut_off;
                 tokens.push(Expression::Variable {
                     var_kind,
                     id,
@@ -2077,28 +2076,29 @@ fn read_expression_with_depth(
 
 /// Read a variable reference's id from `bytes` starting at
 /// `cursor`. 1 byte without `EXTENDED_VAR`, 2 bytes (big-endian)
-/// with. Returns `(id, bytes_consumed)`.
+/// with. Returns `(id, bytes_consumed, cut_off)`; `cut_off` means the
+/// chunk ends before the id does.
 ///
 /// Ported from libgff `src/gpl/parse.c` `gpl_read_simple_num_var`
 /// (MIT). libgff's GNAME special case (rewriting temps16 by
 /// `- 0x20` when in range 0x20..0x2F) is a render-time
 /// concern, not a storage one; we keep the raw id and render
 /// the offset in Display.
-fn read_simple_num_var(bytes: &[u8], cursor: usize, extended: bool) -> (u16, usize) {
+fn read_simple_num_var(bytes: &[u8], cursor: usize, extended: bool) -> (u16, usize, bool) {
     let mut pos = cursor;
     if pos >= bytes.len() {
-        return (0, 0);
+        return (0, 0, true);
     }
     let mut id: u16 = bytes[pos] as u16;
     pos += 1;
     if extended {
         if pos >= bytes.len() {
-            return (id, pos - cursor);
+            return (id, pos - cursor, true);
         }
         id = id.wrapping_mul(0x100).wrapping_add(bytes[pos] as u16);
         pos += 1;
     }
-    (id, pos - cursor)
+    (id, pos - cursor, false)
 }
 
 /// Decode a packed-string parameter starting at `cursor`. The
@@ -2352,8 +2352,9 @@ fn read_instruction_params_with_depth(
                 pos += 1;
                 if datatype < 0x10 {
                     if let Some(var_kind) = VarKind::from_tag(datatype) {
-                        let (id, n) = read_simple_num_var(bytes, pos, extended);
+                        let (id, n, cut_off) = read_simple_num_var(bytes, pos, extended);
                         pos += n;
+                        be |= cut_off;
                         params.push(vec![Expression::Variable {
                             var_kind,
                             id,
@@ -2429,6 +2430,8 @@ fn read_instruction_params_with_depth(
             }
             if pos < bytes.len() && bytes[pos] == 0x4A {
                 pos += 1;
+            } else {
+                be = true;
             }
         }
         ParamSpec::Search => {
@@ -3212,6 +3215,7 @@ fn escape_text(s: &str) -> String {
             '\n' => "\\n".to_string(),
             '\t' => "\\t".to_string(),
             '"' => "\\\"".to_string(),
+            '\\' => "\\\\".to_string(),
             c if c.is_ascii_graphic() || c == ' ' => c.to_string(),
             c => format!("\\x{:02x}", c as u8),
         })
@@ -4867,5 +4871,54 @@ name = "hp_temp"
         let sym = syms.requests.get(&19).expect("GAME_OVER row loaded");
         assert_eq!(sym.name, "GAME_OVER");
         assert_eq!(sym.doc.as_deref(), Some("the game is over"));
+    }
+
+    #[test]
+    fn an_operand_cut_off_by_the_end_is_best_effort() {
+        for cut in [
+            &[0x12, 0x87][..],         // gpl jump GNUM, no id
+            &[0x12, 0xC7, 0x01],       // gpl jump GNUM+, half an id
+            &[0x16, 0x8F, 1, 0x87],    // gpl load variable 1, GNUM, no id
+            &[0x16, 0x8F, 1, 0xC7, 1], // the same, half an id
+            &[0x48, 0x8F, 1],          // gpl menu, no 0x4A
+        ] {
+            let r = disassemble(cut);
+            assert!(!r.aligned && r.instructions[0].best_effort, "{cut:02x?}");
+            assert!(r.cfg.is_none());
+            let text = render_text(&r, true);
+            assert!(text.contains("; best-effort"), "{text}");
+        }
+        for whole in [
+            &[0x12, 0x87, 0][..],
+            &[0x12, 0xC7, 1, 0],
+            &[0x16, 0x8F, 1, 0x87, 0],
+            &[0x48, 0x8F, 1, 0x4A],
+        ] {
+            assert!(disassemble(whole).aligned, "{whole:02x?}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_is_escaped() {
+        assert_eq!(escape_text("a\\"), "a\\\\");
+        assert_eq!(escape_text("\\n\n\""), "\\\\n\\n\\\"");
+    }
+
+    #[test]
+    fn names_are_found_whatever_the_case_of_the_file() {
+        let syms = Symbols {
+            functions: vec![FunctionSymbol {
+                file: "GplData.gff".into(),
+                kind: "GPL ".into(),
+                chunk_id: 5,
+                offset: 1,
+                name: "found".into(),
+                notes: None,
+            }],
+            ..Default::default()
+        };
+        let name = |file| syms.function_name(file, "GPL ", 5, 1);
+        assert_eq!(name("GPLDATA.GFF"), Some("found"));
+        assert_eq!(name("GPLDATA.GF"), None);
     }
 }

@@ -166,10 +166,15 @@ fn a_failed_write_leaves_the_old_file() {
     let before = fs::read(&gff).unwrap();
     let (gff, big, dump) = (text(&gff), text(&big), text(&dump));
     let new = dir.join("new.gff");
+    let (big_dir, padded) = scratch("failed-write-big");
+    ok(&["replace", gff, "GPL", "7", big, "-o", text(&padded)]);
+    assert!(big_dir.is_dir());
+    let padded = text(&padded);
     for output in [gff, text(&new)] {
         for args in [
             &["replace", gff, "GPL", "7", big, "-o", output][..],
             &["pack-text", gff, dump, "-o", output],
+            &["extract", padded, "GPL", "7", "-o", output],
         ] {
             let run = gff_cat_small_files(args);
             let err = String::from_utf8_lossy(&run.stderr).into_owned();
@@ -233,4 +238,77 @@ fn info_counts_what_the_table_holds() {
         info.contains("2 total (1 indexed, 1 resolved segmented)"),
         "{info}"
     );
+}
+
+#[test]
+fn negative_ids_survive_dump_and_pack() {
+    let (dir, gff) = scratch("negative");
+    let name = FourCC(*b"NAME");
+    let mut builder = GffBuilder::new();
+    builder.add_chunk(TEXT, -1, b"minus one".to_vec());
+    builder.add_chunk(TEXT, 1, b"one".to_vec());
+    builder.add_chunk(name, i32::MIN, b"least".to_vec());
+    builder.add_chunk(GPL, -7, vec![0x67]);
+    fs::write(&gff, builder.build().unwrap()).unwrap();
+    let (dump, out) = (dir.join("dump"), dir.join("out.gff"));
+    ok(&["dump-text", text(&gff), "-o", text(&dump)]);
+    assert!(dump.join("TEXT--1.txt").is_file());
+    // A folder is no chunk, whatever its name.
+    fs::create_dir(dump.join("notes.txt")).unwrap();
+    let pack = ["pack-text", text(&gff), text(&dump), "-o", text(&out)];
+    ok(&pack);
+    assert_eq!(fs::read(&out).unwrap(), fs::read(&gff).unwrap());
+
+    fs::write(dump.join("TEXT--1.txt"), "MINUS ONE").unwrap();
+    fs::write(dump.join("NAME--2147483648.txt"), "LEAST").unwrap();
+    fs::write(dump.join("GPL--7.txt"), [0x31]).unwrap();
+    ok(&pack);
+    assert_eq!(chunk(&out, TEXT, -1), b"MINUS ONE");
+    assert_eq!(chunk(&out, TEXT, 1), b"one");
+    assert_eq!(chunk(&out, name, i32::MIN), b"LEAST");
+    assert_eq!(chunk(&out, GPL, -7), [0x31]);
+
+    for bad in ["TEXT.txt", "TEXT-.txt", "TEXT---1.txt"] {
+        fs::write(dump.join(bad), "x").unwrap();
+        assert!(!gff_cat(&pack).status.success(), "{bad}");
+        fs::remove_file(dump.join(bad)).unwrap();
+    }
+}
+
+/// `-o /dev/stdout` with stdout sent to a file: the file is written
+/// through the open stream, not replaced behind the shell's back.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_stream_is_written_not_replaced() {
+    let (dir, gff) = scratch("stream");
+    std::os::unix::fs::symlink("/dev/stdout", dir.join("link")).unwrap();
+    let to = dir.join("to.bin");
+    for output in [
+        "/dev/stdout",
+        "/dev/fd/1",
+        "/proc/self/fd/1",
+        "link",
+        "/dev/fd/3",
+    ] {
+        let fd = if output.ends_with('3') { "3" } else { "1" };
+        let script = format!(
+            "{{ printf 'a '; \"$0\" extract game.gff TEXT 1 -o {output}; printf ' b'; }} 1>to.bin {}",
+            if fd == "3" { "3>>to.bin" } else { "" }
+        );
+        let run = Command::new("sh")
+            .current_dir(&dir)
+            .args(["-c", &script, env!("CARGO_BIN_EXE_gff-cat")])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success() && err.is_empty(), "{output}: {err}");
+        let got = fs::read(&to).unwrap();
+        if fd == "1" {
+            assert_eq!(got, b"a Hello\r\n b", "{output}");
+        } else {
+            assert!(got.starts_with(b"a "), "{output}");
+        }
+    }
+    assert!(gff.is_file() && dir.join("link").is_symlink());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "nothing left over");
 }

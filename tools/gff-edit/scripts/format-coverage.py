@@ -21,9 +21,12 @@ Exit codes: 0 ok, 2 bad input paths.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import struct
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -94,6 +97,14 @@ def parse_gff_toc(data: bytes) -> dict[str, int] | None:
     return kinds
 
 
+def read_gff(path: Path) -> bytes | None:
+    """The file's bytes, or None if it is no GFF. Only the first four
+    bytes of such a file are read: a games tree holds CD images too."""
+    with path.open("rb") as f:
+        magic = f.read(4)
+        return magic + f.read() if magic == b"GFFI" else None
+
+
 def game_label(path: Path, roots: list[Path]) -> str:
     """Where a file sits below its root: at most two folders deep."""
     path = path.resolve()
@@ -132,6 +143,20 @@ def selftest() -> int:
         ("games/A.GFF", "."),
     ):
         checks.append((f"label {path}", game_label(Path(path), roots) == want))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "a"
+        path.write_bytes(whole)
+        checks.append(("a GFF is read whole", read_gff(path) == whole))
+        path.write_bytes(b"")
+        checks.append(("an empty file is no GFF", read_gff(path) is None))
+        # Sparse, and far larger than any memory: only its start is read.
+        with path.open("wb") as f:
+            f.truncate(1 << 42)
+        checks.append(("a huge other file", read_gff(path) is None))
+        missing = ["--roots", tmp, "--kinds-file", str(Path(tmp) / "none")]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(missing)
+        checks.append(("no kinds file", code == 2 and "none" in err.getvalue()))
     for label, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'}: {label}")
     return 0 if all(ok for _, ok in checks) else 1
@@ -166,9 +191,14 @@ def main(argv: list[str] | None = None) -> int:
 
     known = set(KNOWN_KINDS)
     if args.kinds_file:
+        try:
+            lines = args.kinds_file.read_text().splitlines()
+        except (OSError, ValueError) as exc:
+            print(f"error: {args.kinds_file}: {exc}", file=sys.stderr)
+            return 2
         known = {
             line.split()[0]
-            for line in args.kinds_file.read_text().splitlines()
+            for line in lines
             if line.strip() and not line.startswith("#")
         }
 
@@ -183,11 +213,10 @@ def main(argv: list[str] | None = None) -> int:
             if not path.is_file():
                 continue
             try:
-                data = path.read_bytes()
+                data = read_gff(path)
             except OSError:
-                skipped += 1
-                continue
-            if data[:4] != b"GFFI":
+                data = None
+            if data is None:
                 skipped += 1
                 continue
             kinds = parse_gff_toc(data)

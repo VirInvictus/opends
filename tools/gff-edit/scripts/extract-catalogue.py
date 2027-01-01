@@ -907,7 +907,7 @@ def extract_triggers(
     if disasm is None or not disasm.is_file():
         return [], "skipped (gpl-disasm binary not built)"
     proc = subprocess.run(
-        [str(disasm), str(gpldata), "--kind", "MAS", "--id", str(rid), "--json"],
+        [str(disasm), "--kind", "MAS", f"--id={rid}", "--json", "--", str(gpldata)],
         capture_output=True,
         text=True,
     )
@@ -1778,7 +1778,7 @@ class Exit:
 def read_scripts(disasm: Path, gpldata: Path) -> dict[str, Script]:
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.run(
-            [str(disasm), str(gpldata), "--all", "--json", "-o", tmp],
+            [str(disasm), "--all", "--json", "-o", tmp, "--", str(gpldata)],
             capture_output=True,
             text=True,
         )
@@ -1844,11 +1844,12 @@ def walk_script(
         if op == 0x31:  # exit gpl
             continue
         if op in (0x13, 0x14):  # local sub, global sub
-            to = (
-                name if op == 0x13 else f"GPL-{literal(params[1])}",
-                literal(params[0]),
-            )
-            if (name, nxt) not in calls:  # else: already inside this call
+            entry = literal(params[0])
+            other = literal(params[1]) if op == 0x14 else None
+            to = (name if op == 0x13 else f"GPL-{other}", entry)
+            known = entry is not None and (op == 0x13 or other is not None)
+            # Skip a call computed at run time, and one we are inside of.
+            if known and (name, nxt) not in calls:
                 after[state] = [(*to, (*calls, (name, nxt)), env)]
                 todo += after[state]
                 continue
@@ -2173,12 +2174,25 @@ def graph_failures() -> list[tuple[str, bool, str]]:
         (4, "walk", "N", "0x0004", (5, 8, 9, True)),
         (99, "on entry", None, "0x0000", (4, 1, 1, False)),
     ]
+    # Calls whose chunk or entry is computed at run time are stepped over.
+    called = {
+        "GPL-1": script(
+            (0x13, var(1)),
+            (0x14, var(1), num(2)),
+            (0x14, num(0), var(1)),
+            (0x14, num(0), num(2)),
+            (0x31,),
+        ),
+        "GPL-2": script((0x5E, num(PARTY), num(5), num(8), num(9), num(0)), (0x19,)),
+    }
+    moves = [move[:2] for move in walk_script(called, "GPL-1", 0, set())[0]]
     sides = [
         exit_side(b) for b in ((1, 90, 1, 3), (46, 1, 6, 1), (126, 80), (9, 95, 9, 1))
     ]
     return [
         ("world graph", exits == want and found == reached == 3, f"{exits}"),
         ("conditional exits", told == want_told, f"{told}"),
+        ("computed calls", moves == [("GPL-2", 0)], f"{moves}"),
         ("exit sides", sides == ["W", "N", "E", "S"], f"{sides}"),
     ]
 
@@ -2270,6 +2284,29 @@ def main_failures() -> list[tuple[str, bool, str]]:
                     ok = rc == want and out.exists() == written
                     label = f"main {selected}, only {game}, anchor {anchor}"
                     results.append((label, ok, f"exit {rc}"))
+
+            def unreadable(_games: Path) -> GameData:
+                raise FileNotFoundError(2, "not there", "RESOURCE.GFF")
+
+            globals()["extract_ds1"] = unreadable
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                games = str(Path(tmp, "only-ds1"))
+                rc = main(["--games", games, "--game", "ds1", "--stdout"])
+            said = err.getvalue()
+            ok = rc == 2 and "RESOURCE.GFF" in said
+            results.append(("main, a second file is missing", ok, said.strip()))
+
+            globals()["extract_ds1"] = stand_ins["extract_ds1"]
+            program = Path(tmp, "disasm")
+            program.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >&2\nexit 1\n')
+            program.chmod(0o755)
+            try:
+                read_scripts(program, Path("-dash.gff"))
+                said = ""
+            except ValueError as exc:
+                said = str(exc)
+            ok = said.endswith("--\n-dash.gff")
+            results.append(("a file name with a dash", ok, repr(said)))
     finally:
         globals().update(real)
     return results
@@ -2447,7 +2484,7 @@ def main(argv: list[str] | None = None) -> int:
             return 3
         try:
             print(exits_json(world_graph(read_scripts(disasm, args.exits))[0]))
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         return 0
@@ -2468,7 +2505,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             g = extractor(args.games)
             g.regions = extract_world(game, args.games, g, disasm)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         games.append(g)
@@ -2491,7 +2528,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 scripts = read_scripts(disasm, args.games / "ds1" / "GPLDATA.GFF")
                 found = world_graph(scripts)
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
             lines = []

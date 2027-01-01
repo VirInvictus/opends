@@ -9,7 +9,7 @@ use image_extract::{Bitmap, Frame, FrameType, RowOrder, encode_bitmap_rle_in};
 const BMP: FourCC = FourCC(*b"BMP ");
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("image-extract-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

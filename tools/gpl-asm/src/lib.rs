@@ -31,8 +31,8 @@
 use gpl_disasm::{
     DisasmResult, EXTENDED_VAR, Expression, GPL_ACCM, GPL_COMPLEX_LOW, GPL_HI_CLOSE_PAREN,
     GPL_HI_OPEN_PAREN, GPL_IMMED_BIGNUM, GPL_IMMED_BYTE, GPL_IMMED_NAME, GPL_IMMED_STRING,
-    GPL_IMMED_WORD, GPL_RETVAL, Instruction, MAX_KNOWN_OPCODE, PARAM_COUNTS, ParamSpec,
-    STRING_COMPRESSED, STRING_INTRODUCE, StringSubType, darksun_tools_codec,
+    GPL_IMMED_WORD, GPL_RETVAL, Instruction, ParamSpec, STRING_COMPRESSED, STRING_INTRODUCE,
+    StringSubType, darksun_tools_codec, param_spec,
 };
 use thiserror::Error;
 
@@ -42,7 +42,7 @@ pub use parse::{
 };
 
 pub mod edit;
-pub use edit::{EditError, Editor, can_edit_opcode, retarget_branches};
+pub use edit::{EditError, Editor, retarget_branches};
 
 pub mod validate;
 pub use validate::{ValidationError, ValidationReport, validate};
@@ -88,6 +88,20 @@ pub enum EncodeError {
         "Immediate14 value {value} ({value:#06x}) exceeds the 15-bit range (max 32767 / 0x7FFF): a bare GPL immediate whose high byte has bit 7 set decodes as an opcode, corrupting the instruction stream"
     )]
     Immediate14OutOfRange { value: u16 },
+    #[error(
+        "instruction at offset {offset}: NAME value {value} is out of range (-65535 to 0); a name is stored as a negated 16-bit number"
+    )]
+    NameOutOfRange { offset: usize, value: i32 },
+    #[error("instruction at offset {offset}: object {value} of a COMPLEX does not fit in 16 bits")]
+    ObjectOutOfRange { offset: usize, value: i32 },
+    #[error(
+        "instruction at offset {offset}: a COMPLEX of depth {depth} has {found} element(s); the numbers must match"
+    )]
+    ComplexDepthMismatch {
+        offset: usize,
+        depth: u8,
+        found: usize,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, EncodeError>;
@@ -130,12 +144,7 @@ pub fn encode_instruction(out: &mut Vec<u8>, instr: &Instruction) -> Result<()> 
         });
     }
     out.push(instr.opcode);
-    let spec = if (instr.opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-        PARAM_COUNTS[instr.opcode as usize]
-    } else {
-        ParamSpec::Custom
-    };
-    match spec {
+    match param_spec(instr.opcode) {
         ParamSpec::None => {}
         ParamSpec::Fixed(n) => {
             if instr.params.len() != n as usize {
@@ -219,7 +228,7 @@ pub fn encode_instruction(out: &mut Vec<u8>, instr: &Instruction) -> Result<()> 
                     elements,
                 } => {
                     out.push(*tag | 0x80);
-                    encode_complex_body(out, *obj_name, *depth, elements);
+                    encode_complex_body(out, instr.offset, *obj_name, *depth, elements)?;
                 }
                 _ => {
                     return Err(EncodeError::BadParamShape {
@@ -234,12 +243,12 @@ pub fn encode_instruction(out: &mut Vec<u8>, instr: &Instruction) -> Result<()> 
         ParamSpec::Menu => {
             // gpl_menu: 1 expression (menu name) followed by 3-expression
             // entries, terminated by byte 0x4A.
-            if instr.params.is_empty() {
+            if instr.params.len() % 3 != 1 {
                 return Err(EncodeError::BadParamShape {
                     offset: instr.offset,
                     opcode: instr.opcode,
                     param_index: 0,
-                    detail: "gpl_menu needs at least the name param",
+                    detail: "gpl_menu needs a title plus 3 params per item",
                 });
             }
             for param in &instr.params {
@@ -276,7 +285,7 @@ pub fn encode_instruction(out: &mut Vec<u8>, instr: &Instruction) -> Result<()> 
                     // the access_complex body is read raw after the
                     // opcode (per the decoder's ParamSpec::SetRecord
                     // case at lib.rs ~1729).
-                    encode_complex_body(out, *obj_name, *depth, elements);
+                    encode_complex_body(out, instr.offset, *obj_name, *depth, elements)?;
                 }
                 _ => {
                     return Err(EncodeError::BadParamShape {
@@ -373,10 +382,15 @@ pub fn encode_expression(out: &mut Vec<u8>, instr_offset: usize, expr: &Expressi
             out.extend_from_slice(&lo);
         }
         Expression::ImmediateName { value } => {
-            out.push(GPL_IMMED_NAME | 0x80);
             // libgff decoder: cval = -(h as i32) where h = u16 BE.
-            // Inverse: h = (-value) as u16.
-            let h: u16 = (-(*value)) as u16;
+            let h = value
+                .checked_neg()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or(EncodeError::NameOutOfRange {
+                    offset: instr_offset,
+                    value: *value,
+                })?;
+            out.push(GPL_IMMED_NAME | 0x80);
             out.extend_from_slice(&h.to_be_bytes());
         }
         Expression::ImmediateString { sub_type, value } => {
@@ -413,12 +427,7 @@ pub fn encode_expression(out: &mut Vec<u8>, instr_offset: usize, expr: &Expressi
             // The inner opcode's params follow, encoded with the
             // same per-opcode logic as a top-level instruction
             // (minus the leading opcode byte).
-            let spec = if (*inner_opcode as usize) <= MAX_KNOWN_OPCODE as usize {
-                PARAM_COUNTS[*inner_opcode as usize]
-            } else {
-                ParamSpec::Custom
-            };
-            match spec {
+            match param_spec(*inner_opcode) {
                 ParamSpec::None => {}
                 ParamSpec::Fixed(n) => {
                     if inner_params.len() != n as usize {
@@ -476,7 +485,7 @@ pub fn encode_expression(out: &mut Vec<u8>, instr_offset: usize, expr: &Expressi
             // appears as a typed token, dispatch byte = tag | 0x80,
             // followed by the access_complex body.
             out.push((*tag & 0x7F) | 0x80);
-            encode_complex_body(out, *obj_name, *depth, elements);
+            encode_complex_body(out, instr_offset, *obj_name, *depth, elements)?;
         }
         Expression::AccmError => {
             // libgff aborts on this; our decoder marks best_effort
@@ -509,12 +518,28 @@ fn encode_var_id(out: &mut Vec<u8>, id: u16, extended: bool) {
 
 /// Encode an access_complex body: word obj_name (big-endian) + byte
 /// depth + depth bytes of elements.
-fn encode_complex_body(out: &mut Vec<u8>, obj_name: i32, depth: u8, elements: &[u8]) {
-    let on = obj_name as u16;
-    out.push((on >> 8) as u8);
-    out.push((on & 0xFF) as u8);
+fn encode_complex_body(
+    out: &mut Vec<u8>,
+    offset: usize,
+    obj_name: i32,
+    depth: u8,
+    elements: &[u8],
+) -> Result<()> {
+    let object = u16::try_from(obj_name).map_err(|_| EncodeError::ObjectOutOfRange {
+        offset,
+        value: obj_name,
+    })?;
+    if depth as usize != elements.len() {
+        return Err(EncodeError::ComplexDepthMismatch {
+            offset,
+            depth,
+            found: elements.len(),
+        });
+    }
+    out.extend_from_slice(&object.to_be_bytes());
     out.push(depth);
     out.extend_from_slice(elements);
+    Ok(())
 }
 
 /// Encode the body of an `IMMED_STRING` (or `ParamSpec::Log`): one
@@ -590,6 +615,71 @@ mod tests {
             "round-trip mismatch\n  orig: {:02x?}\n  ours: {:02x?}",
             bytes, encoded
         );
+    }
+
+    /// Through the text listing as well.
+    #[test]
+    fn strings_with_backslashes_roundtrip() {
+        for text in [
+            "a\\",
+            "\\",
+            "\\n",
+            "a\\nb",
+            "\\x41",
+            "say \\\"hi\\\"",
+            "\n\t\r\\\\",
+        ] {
+            let mut chunk = vec![0x4F, 0x8F, 1, 0x92, 0x05];
+            pack_compressed_string(&mut chunk, 0, text).unwrap();
+            roundtrip(&chunk);
+            let listing = gpl_disasm::render_text(&disassemble(&chunk), true);
+            let parsed = parse(&listing).unwrap_or_else(|e| panic!("{listing}: {e}"));
+            assert_eq!(encode(&parsed).unwrap(), chunk, "{listing}");
+        }
+    }
+
+    #[test]
+    fn values_that_do_not_fit_are_refused() {
+        let encode_one = |expr| {
+            let mut out = Vec::new();
+            encode_expression(&mut out, 0, &expr).map(|()| out)
+        };
+        let name = |value| encode_one(Expression::ImmediateName { value });
+        assert_eq!(name(0).unwrap(), [0x91, 0, 0]);
+        assert_eq!(name(-65535).unwrap(), [0x91, 0xFF, 0xFF]);
+        for value in [1, -65536, i32::MIN, i32::MAX] {
+            let err = name(value).unwrap_err();
+            assert!(matches!(err, EncodeError::NameOutOfRange { value: v, .. } if v == value));
+        }
+        let complex = |obj_name, depth, elements: &[u8]| {
+            encode_one(Expression::ComplexAccess {
+                tag: 0x10,
+                obj_name,
+                depth,
+                elements: elements.to_vec(),
+            })
+        };
+        assert_eq!(complex(0x8025, 1, &[7]).unwrap(), [0x90, 0x80, 0x25, 1, 7]);
+        for (depth, elements) in [(0, &[7][..]), (2, &[7]), (1, &[])] {
+            let err = complex(1, depth, elements).unwrap_err();
+            assert!(matches!(err, EncodeError::ComplexDepthMismatch { .. }));
+        }
+        for object in [-1, 65536] {
+            let err = complex(object, 0, &[]).unwrap_err();
+            assert!(matches!(err, EncodeError::ObjectOutOfRange { .. }));
+        }
+    }
+
+    #[test]
+    fn a_menu_needs_whole_items() {
+        let mut result = disassemble(&[0x48, 0x8F, 1, 0x8F, 2, 0x8F, 3, 0x8F, 4, 0x4A]);
+        assert!(encode(&result).is_ok());
+        for _ in 0..4 {
+            result.instructions[0].params.pop();
+            let whole = result.instructions[0].params.len() == 1;
+            result.total_bytes = 0; // not under test
+            assert_eq!(encode(&result).is_ok(), whole);
+        }
     }
 
     #[test]

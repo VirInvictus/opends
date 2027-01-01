@@ -4,6 +4,71 @@ Released versions appear here, newest first: one heading per
 tagged release or dated batch. A `<tool>-vX.Y.Z` tag's message
 is that release's entry here, verbatim (see `docs/reference/versioning.md`).
 
+## gpl-text v0.4.0 (2027-01-01): Translate object and spell names
+
+- New: `gpl-text names-export` and `names-import`. They put the names of
+  creatures and objects (`SEGOBJEX.GFF`, `OBJEX.GFF`) and of the DS2 spells
+  (`RESOURCE.GFF`) in a JSON table and write the translations back, all or
+  none. Names of the wrong length, and tables from another version of the
+  game, are refused (#175). The idea is from TimQuester's DarkSunTools.
+- `--allow-shorter` refuses the last instruction of a script. Its jump led
+  past the end, which `gpl-asm` rejects. No shipped string is affected (#165).
+
+New names have not been tried in the running game yet.
+
+## gpl-asm v0.12.0 (2027-01-01): Refuse malformed script text
+
+These mistakes were assembled into something else without a word. Each is an
+error now (#165):
+
+- a comma after the last parameter, and a third part after a COMPLEX's depth;
+- a second `%search-tail` for one instruction;
+- a label with no instruction after it;
+- a name number, object number or element count that does not fit;
+- a menu item with parameters missing;
+- an instruction that `gpl-disasm` marked `; best-effort`;
+- an object that the listing only shows as `?` (the JSON form has it).
+
+Other changes:
+
+- Two labels can stand before one instruction. The first one got lost.
+- A branch to a negative offset is reported as such, not as a huge number.
+- An input file next to `--all-from`, and `--no-validate` next to `--patch`,
+  are refused. They had no effect.
+- A closed pipe (`| head`) no longer ends in a panic message.
+- Library: `can_edit_opcode` and `ParseError::MissingMnemonic` are gone; nothing
+  used them (#178). `BranchTargetOutOfBounds` has a signed `target`.
+
+## gpl-disasm v0.12.2 (2027-01-01): Escape backslashes and flag cut-off scripts
+
+- A backslash in a string is written as `\\`. Before, `gpl-asm` refused such a
+  listing or read it as a different text. No shipped string has one (#165).
+- A script that ends inside a variable or a menu is marked `; best-effort` and
+  not aligned. It looked complete and was assembled to different bytes (#165).
+- Options that had no effect are refused: a chunk or second output next to
+  `--global-cfg`, and two of `--entries`, `--cfg` and `--json` for one
+  chunk (#165).
+- A single output file is replaced only when the new one is complete (#173).
+- `dead-trigger-sweep.py` reads 32-bit numbers, reports an entry below zero as
+  dead, and lists the handlers that are computed at run time. The results for
+  both games are the same. `global-state-sweep.py` skips a variable without an
+  id (#171).
+
+## gff-edit v0.9.0 (2027-01-01): Repack negative chunk ids and write extracts safely
+
+- `gff-cat pack-text` takes back every file that `dump-text` writes, also those
+  of chunks with a negative id, such as `TEXT--1.txt`. It skips folders whose
+  name ends in `.txt` (#166).
+- `gff-cat extract -o` replaces the file only when the new one is complete (#173).
+- `-o /dev/stdout` with the output sent to a file writes into that file. It used
+  to put a new file in its place (#166). All our Rust tools share this code.
+- `extract-catalogue.py` accepts a file name that starts with a dash, steps over
+  calls that are computed at run time, and names a game file it cannot
+  read (#171).
+- `format-coverage.py` reads four bytes of a file that is no GFF, not all of a
+  CD image (#173).
+- Library: `FourCC::as_u32_le` is gone; nothing used it (#178).
+
 ## darkfix-ds1 v0.2.0-beta.11 (2027-01-01): Keep every write inside the game folder
 
 The fixes patch exactly the same bytes as in beta.10. What changed is the

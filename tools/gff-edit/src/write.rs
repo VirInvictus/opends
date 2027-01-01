@@ -10,9 +10,14 @@ use std::path::{Path, PathBuf};
 /// failed or interrupted write leaves the old file whole. A symlink's
 /// target is replaced, not the link; an existing file keeps its
 /// permissions, and one that may not be written is refused. Anything
-/// that is not a regular file, such as `/dev/stdout`, is written
-/// directly.
+/// that is not a regular file is written directly, and so is a path
+/// for an open stream, such as `/dev/stdout`, also when the shell has
+/// redirected it to a file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let target = link_target(path)?;
+    if let Some(fd) = stream_fd(&target) {
+        return write_stream(&fd, &target, bytes);
+    }
     let existing = match fs::metadata(path) {
         Ok(meta) if !meta.is_file() => return fs::write(path, bytes),
         Ok(meta) => {
@@ -23,7 +28,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let target = link_target(path)?;
     let (temp, mut file) = create_beside(&target)?;
     let result = (|| {
         if let Some(meta) = existing {
@@ -39,10 +43,42 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-/// Follow symlinks to the file to write, which need not exist yet.
+/// The name of the descriptor that `/dev/stdout`, `/dev/fd/N` or
+/// `/proc/self/fd/N` stands for.
+fn stream_fd(path: &Path) -> Option<String> {
+    match path.to_str()? {
+        "/dev/stdout" => Some("1".into()),
+        "/dev/stderr" => Some("2".into()),
+        other => ["/dev/fd/", "/proc/self/fd/"]
+            .iter()
+            .find_map(|dir| other.strip_prefix(dir))
+            .map(String::from),
+    }
+}
+
+/// Write to a stream that is already open. Opening its path again would
+/// start at the beginning of a redirected file, so stdout and stderr are
+/// used as they are and any other one is appended to.
+fn write_stream(fd: &str, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fd {
+        "1" => {
+            let mut out = io::stdout().lock();
+            out.write_all(bytes)?;
+            out.flush()
+        }
+        "2" => io::stderr().write_all(bytes),
+        _ => OpenOptions::new().append(true).open(path)?.write_all(bytes),
+    }
+}
+
+/// Follow symlinks to the file to write, which need not exist yet. An
+/// open stream's path is where it ends: its own link is the kernel's.
 fn link_target(path: &Path) -> io::Result<PathBuf> {
     let mut target = path.to_path_buf();
     for _ in 0..40 {
+        if stream_fd(&target).is_some() {
+            return Ok(target);
+        }
         match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_symlink() => {
                 let next = fs::read_link(&target)?;

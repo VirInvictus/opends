@@ -67,15 +67,17 @@ gff-cat replace <file> <kind> <id> <bytes-file> -o <out>
                                         # swap a chunk and write modified GFF to <out>
 gff-cat dump-text <file> -o <dir>       # write TEXT/ETME/MERR/NAME/SPIN as .txt files
 gff-cat pack-text <file> <dir> -o <out> # repack <kind>-<id>.txt files into a new GFF
-                                        # (two files for one chunk are refused)
+                                        # (two files for one chunk are refused;
+                                        # TEXT--1.txt is chunk -1)
 gff-cat kind <FOURCC>                   # print the FOURCC's catalogue entry
 gff-cat kind --list                     # print every catalogue entry
 gff-cat what  <file> <kind> <id>        # describe one chunk: purpose, header-derived
                                         # facts, and a next-step tool pointer
 ```
 
-`replace` and `pack-text` write a temporary file first and then put it in
-place, so `-o` may name the input, and a failed write leaves it whole.
+`replace`, `pack-text` and `extract -o` write a temporary file first and
+then put it in place, so a failed write leaves the old file whole. For
+`replace` and `pack-text`, `-o` may name the input.
 
 ## Build
 

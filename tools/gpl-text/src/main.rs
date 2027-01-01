@@ -1,5 +1,5 @@
 //! `gpl-text`: fixed-length GPL string editing, one string at a time
-//! or as a JSON table. The editing rules are GPLDocument's
+//! or as a JSON table, and the same for object and spell names. The editing rules are GPLDocument's
 //! (DarkSunTools, Apache-2.0): same character count implies the same
 //! packed byte count, 7-bit symbols only. `--allow-shorter` also
 //! takes shorter text; longer text is gpl-asm detour territory, see
@@ -9,7 +9,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser};
 use gff_edit::{FourCC, Gff, install_pipe_exit_hook, write_atomic};
 use gpl_text::batch::{self, StringTable, read_chunk, script_kind};
+use gpl_text::names::{self, NameTable};
 use gpl_text::{collect_spans, replace_strings, replace_strings_shorter};
+use serde::{Serialize, de::DeserializeOwned};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -100,6 +102,27 @@ enum Command {
         #[command(flatten)]
         shorter: ShorterArgs,
     },
+    /// Export creature, object and DS2 spell names to a JSON table.
+    NamesExport {
+        /// SEGOBJEX.GFF (DS1), or OBJEX.GFF or RESOURCE.GFF (DS2).
+        gff: PathBuf,
+        /// New JSON file. An existing file is never overwritten.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Apply the replacements in a JSON table of names, all or none.
+    NamesImport {
+        /// The GFF file the table was exported from.
+        gff: PathBuf,
+        /// The JSON table.
+        names: PathBuf,
+        /// GFF file to write.
+        #[arg(short, long, required_unless_present = "dry_run")]
+        output: Option<PathBuf>,
+        /// Check everything and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 fn load(gff: &Path) -> Result<Gff> {
@@ -109,6 +132,39 @@ fn load(gff: &Path) -> Result<Gff> {
 
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Write a new JSON file. One that exists may hold someone's
+/// translations already, so it is refused.
+fn create_json(path: &Path, table: &impl Serialize) -> Result<()> {
+    let mut json = serde_json::to_string_pretty(table)?;
+    json.push('\n');
+    fs::File::create_new(path)
+        .and_then(|mut f| f.write_all(json.as_bytes()))
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let json = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&json).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// Write an import's result, or only say what it would change.
+fn finish_import(
+    what: &str,
+    bytes: &[u8],
+    changed: usize,
+    output: Option<PathBuf>,
+    dry_run: bool,
+) -> Result<()> {
+    match output {
+        Some(output) if !dry_run => {
+            save(&output, bytes)?;
+            println!("{changed} {what}(s) changed; {} written", output.display());
+        }
+        _ => println!("dry run: {changed} {what}(s) would change"),
+    }
+    Ok(())
 }
 
 fn warn(warnings: impl IntoIterator<Item = String>) {
@@ -190,12 +246,7 @@ fn main() -> Result<()> {
             }
             let (table, warnings) = batch::export(&parsed, &chunks)?;
             warn(warnings);
-            let mut json = serde_json::to_string_pretty(&table)?;
-            json.push('\n');
-            // The file may hold someone's translations already.
-            fs::File::create_new(&output)
-                .and_then(|mut f| f.write_all(json.as_bytes()))
-                .with_context(|| format!("creating {}", output.display()))?;
+            create_json(&output, &table)?;
             println!(
                 "{} string(s) from {} chunk(s); {} written",
                 table.strings.len(),
@@ -211,18 +262,32 @@ fn main() -> Result<()> {
             shorter: ShorterArgs { allow_shorter },
         } => {
             let parsed = load(&gff)?;
-            let json = fs::read_to_string(&strings)
-                .with_context(|| format!("reading {}", strings.display()))?;
-            let table: StringTable = serde_json::from_str(&json)
-                .with_context(|| format!("parsing {}", strings.display()))?;
+            let table: StringTable = read_json(&strings)?;
             let (bytes, changed) = batch::import(&parsed, &table, allow_shorter)?;
-            match output {
-                Some(output) if !dry_run => {
-                    save(&output, &bytes)?;
-                    println!("{changed} string(s) changed; {} written", output.display());
-                }
-                _ => println!("dry run: {changed} string(s) would change"),
+            finish_import("string", &bytes, changed, output, dry_run)?;
+        }
+        Command::NamesExport { gff, output } => {
+            let (table, warnings) = names::export(&load(&gff)?);
+            warn(warnings);
+            if table.names.is_empty() {
+                bail!("{} has no object or spell names", gff.display());
             }
+            create_json(&output, &table)?;
+            println!(
+                "{} name(s); {} written",
+                table.names.len(),
+                output.display()
+            );
+        }
+        Command::NamesImport {
+            gff,
+            names,
+            output,
+            dry_run,
+        } => {
+            let table: NameTable = read_json(&names)?;
+            let (bytes, changed) = names::import(&load(&gff)?, &table)?;
+            finish_import("name", &bytes, changed, output, dry_run)?;
         }
     }
     Ok(())
